@@ -339,6 +339,7 @@
     linear-gradient(transparent, var(--rail-shade)) bottom / 100% 16px no-repeat scroll;
 }
 
+.rail .rail-find,
 .rail .nav button {
   position: relative;
   display: flex;
@@ -362,6 +363,7 @@
     background var(--fast) var(--ease);
 }
 @media (hover: hover) {
+  .rail .rail-find:hover,
   .rail .nav button:hover {
     color: var(--rail-ink-on);
     background: var(--rail-hover);
@@ -386,6 +388,7 @@
   border-radius: 0 3px 3px 0;
 }
 
+.rail .rail-find svg,
 .rail .nav svg {
   flex-shrink: 0;
   width: 20px;
@@ -421,6 +424,7 @@
 }
 
 /* Развёрнутая колонка: пункт в строку, значок слева, полное имя справа (D-166). */
+.rail-wide .rail .rail-find,
 .rail-wide .rail .nav button {
   flex-direction: row;
   gap: 12px;
@@ -531,7 +535,8 @@
 
 /* Ноутбук: имена разделов остаются на виду, строки чуть теснее. Значок без имени новому
    сотруднику ничего не говорит (T62). */
-@media (max-height: 679px) {
+@media (max-height: 733px) {
+  .shell:not(.rail-wide) .rail .rail-find,
   .shell:not(.rail-wide) .rail .nav button {
     gap: 2px;
     min-height: 44px;
@@ -541,14 +546,16 @@
 
 /* Совсем невысокое окно, и разделы с именами не вошли (data-tight, hooks.ts): только значки.
    Имя раздела — во всплывающей подсказке и для чтения с экрана (S62). У кладовщика 3 раздела:
-   места хватает, имена остаются. */
-@media (max-height: 609px) {
+   места хватает, имена остаются. «Найти» стоит над списком и сжимается вместе с ним. */
+@media (max-height: 663px) {
+  .shell:not(.rail-wide) .rail .rail-find:has(+ .nav[data-tight]),
   .shell:not(.rail-wide) .rail .nav[data-tight] button {
     min-height: 40px;
     padding: 0;
     justify-content: center;
   }
 
+  .shell:not(.rail-wide) .rail .rail-find:has(+ .nav[data-tight]) span,
   .shell:not(.rail-wide) .rail .nav[data-tight] button span {
     position: absolute;
     width: 1px;
@@ -1151,6 +1158,23 @@
   .topbar .mark {
     width: 34px;
     height: 34px;
+  }
+
+  .topbar-find {
+    display: grid;
+    flex-shrink: 0;
+    place-items: center;
+    width: 44px;
+    height: 44px;
+    color: var(--ink);
+    background: none;
+    border: 0;
+    border-radius: var(--r-m);
+  }
+
+  .topbar-find svg {
+    width: 22px;
+    height: 22px;
   }
 
   .topbar-title {

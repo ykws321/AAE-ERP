@@ -3,7 +3,7 @@ import { useEffect, useState } from "react";
 import { getJson } from "./api";
 import { formatDate, today } from "./format";
 import { t } from "./strings";
-import type { Agreed, DealsMeta, TaskItem, WorkOf } from "./types";
+import type { Agreed, DealEvent, DealsMeta, TaskItem, WorkOf } from "./types";
 
 let cache: Promise<DealsMeta> | null = null;
 // Справочник не пришёл: следующая попытка через 3 с.
@@ -70,8 +70,26 @@ export const needsSample = (task: Pick<TaskItem, "kind">) =>
   ["sample_feedback", "sample_missing"].includes(task.kind);
 
 // Текст задачи: задача человека хранит свой текст, задача этапа — код этапа своей воронки.
-export function taskText(task: TaskItem): string {
+export function taskText(task: Pick<TaskItem, "title" | "funnel" | "kind">): string {
   return task.title || t.dealTasks[`${task.funnel}_${task.kind}`] || task.kind;
+}
+
+// Строка истории сделки: что сделали и с чем — этап, причина, кому передали, какая задача.
+export function eventText(funnel: string, event: DealEvent): string {
+  const code = event.action.split(".")[1] ?? event.action;
+  const { to, reason, outcome, on } = event.data;
+  // Журнал говорит, о чём договорились тогда: «Спросите снова» — дело сигнала, а не истории.
+  const deal = { outcome: String(outcome), on: typeof on === "string" ? on : null };
+  return [
+    t.dealEvents[code] ?? code,
+    typeof to === "string" ? stageName(funnel, to) : "",
+    typeof reason === "string" ? (t.dealReasons[reason] ?? "") : "",
+    code === "reassigned" && event.whom !== undefined ? event.whom || t.deals.toNobody : "",
+    event.task ? taskText({ funnel, ...event.task }) : "",
+    code === "outcome" && deal.on ? agreedText(deal, "") : "",
+  ]
+    .filter(Boolean)
+    .join(": ");
 }
 
 // Роли, которые ведут сделки: OWNER_ROLES сервера. В другой роли сотрудник их не видит.

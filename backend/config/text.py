@@ -8,6 +8,7 @@ str.isdigit() и re «\\d» берут не только 0–9: «１２» (по
 
 import re
 import unicodedata
+from decimal import Decimal
 
 from django.db.models import CharField, Q, TextField
 from django.db.models.lookups import Contains
@@ -118,6 +119,14 @@ def number_text(text: str, longest: int = LONGEST_NUMBER) -> str | None:
 def record_number(text: str) -> str | None:
     """Номер записи, как его набирают и копируют с экрана: «327», «№ 327», «Заказ № 327»."""
     return number_text(re.sub(r"^\D*№\s*", "", str(text or "")))
+
+
+def money_text(text: str) -> Decimal | None:
+    """Сумма, как её говорят и копируют: «423 550», «423550,00», «423 550 ₸». Иначе None."""
+    clean = re.sub(r"\s", "", str(text or "")).removesuffix("₸").replace(",", ".")
+    if not re.fullmatch(r"[0-9]{1,12}(\.[0-9]{1,2})?", clean):
+        return None
+    return Decimal(clean)
 
 
 def phone_like(field: str, text: str, least: int = 4) -> Q | None:

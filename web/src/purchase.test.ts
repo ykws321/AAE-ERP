@@ -134,7 +134,7 @@ test.each<[Supply, string[], string, boolean]>([
 
 test.each<[string | null | undefined, string[], boolean]>([
   ["20000.00", ["остаток 20 000 ₸", "оплата до 07.01.2026"], true],
-  ["0.00", ["остаток 0 ₸"], false], // вернул товар: ждать оплату не о чем
+  ["0.00", ["платить нечего"], false], // вернул товар: ждать оплату не о чем
   [null, ["оплата до 07.01.2026"], true],
   [undefined, ["оплата до 07.01.2026"], true], // открытая вкладка со старым ответом сервера
 ])("метка остатка в списке заказов (T78): %s", async (left_sum, labels, red) => {
@@ -145,6 +145,23 @@ test.each<[string | null | undefined, string[], boolean]>([
   const badges = [...document.querySelectorAll(".badge")];
   expect(badges.map((badge) => badge.textContent.replaceAll("\u00a0", " "))).toEqual(labels);
   expect(badges.at(-1)!.classList.contains("status-refused")).toBe(red);
+});
+
+test("заказ закрыт по возврату, а склад срока оплаты не видит (круг 98)", async () => {
+  const { OrderMarks } = await import("./sections/Orders");
+  const marks = async (extra: object) => {
+    const row = { stage: "payment", due_on: "2026-01-07", missing: 0, reasons: [], ...extra };
+    await act(async () =>
+      root.render(createElement(OrderMarks, { row: row as unknown as OrderRow })),
+    );
+    return [...document.querySelectorAll(".badge")].map((badge) => badge.textContent);
+  };
+  expect(await marks({ stage: "closed", total: "700.00", left_sum: "0.00" })).toEqual([
+    t.orders.goodsBack,
+  ]);
+  expect(await marks({ total: "700.00", left_sum: null })).toHaveLength(1);
+  // Сумм склад не видит: красное «оплата до…» стояло у него и там, где долга нет.
+  expect(await marks({ total: null, left_sum: null })).toEqual([]);
 });
 
 test("товар едет, а другая причина остаётся своей и красной", async () => {

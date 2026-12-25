@@ -9,6 +9,7 @@ import {
   remindDue,
   saveHiddenAt,
   stateText,
+  stateTone,
   whoText,
 } from "./paycheck";
 import type { PayCheck } from "./types";
@@ -82,6 +83,18 @@ describe("проверка оплат", () => {
     );
     expect(text({ state: "paid" })).toBe(""); // наличные: в 1С их ещё нет
     expect(onecText(row({ total: "62000.00", onec_paid: "62000.00", state: "paid" }))).toBe("");
+  });
+
+  it("возвращённый товар не зовёт отмечать (D-317)", () => {
+    const back = row({
+      ...{ state: "waiting", wait_until: "2026-12-08", source: "person", checked_by: "Айгуль" },
+      ...{ returned: "62000.00", nothing_due: true },
+    });
+    expect([stateText(back), whoText(back), stateTone(back)]).toEqual([
+      ...["Товар вернули", "Платить нечего, отметка не нужна", "back"],
+    ]);
+    expect(onecText(back).replaceAll("\u00a0", " ")).toBe("В 1С возврат 62 000 ₸, осталось 0 ₸");
+    expect(stateTone(row({ state: "unpaid" }))).toBe("unpaid");
   });
 
   it("напоминает снова через час после «Скрыть»", () => {

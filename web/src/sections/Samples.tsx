@@ -108,8 +108,8 @@ export function SampleWindow(props: {
   // склада.
   sample?: SampleRequest;
   store?: boolean;
-  // Открыть сделку заявки. В окне самой сделки не нужно.
-  onDeal?: (dealId: number) => void;
+  // Заявка открывает свою сделку поверх себя. В окне самой сделки не нужно.
+  openDeal?: boolean;
   onClose: (changed: boolean) => void;
 }) {
   const can = (action: string) => props.me.actions.includes(action);
@@ -128,6 +128,9 @@ export function SampleWindow(props: {
   const [again, retry] = useAgain(setError);
   const [note, setNote] = useState<Note>(null);
   const [changed, setChanged] = useState(false);
+  // Сделка встаёт поверх заявки: «Назад» возвращает к заявке, набранное в ней на месте (T62).
+  const [deal, setDeal] = useState<number | null>(null);
+  const read = useRef(false);
 
   useEffect(() => {
     if (props.sample) return;
@@ -136,7 +139,8 @@ export function SampleWindow(props: {
       .then((data) => {
         if (!active) return;
         setItem(data);
-        setTech(data.tech_note);
+        if (!read.current) setTech(data.tech_note);
+        read.current = true;
       })
       .catch((problem) => active && setError(problemText(problem)));
     return () => {
@@ -186,216 +190,225 @@ export function SampleWindow(props: {
   const asks = !store && can("samples.result");
   const writes = asks && (item?.status === "issued" || (item?.status === "done" && fixing));
   return (
-    <Modal title={s.title(props.sampleId)} onClose={() => props.onClose(changed)} wide>
-      {!item && <Reading error={error} onRetry={retry} />}
-      {item && (
-        <>
-          <section className="card-part">
-            <p className="card-line">
-              <b>
-                <ClientName id={item.client.id} name={item.client.name} />
-              </b>
-              <span className="badge">{s.status[item.status]}</span>
-              {props.onDeal && item.deal_id !== null && (
-                <button
-                  className="link"
-                  type="button"
-                  onClick={() => props.onDeal?.(item.deal_id as number)}
-                >
-                  {s.openDeal}
-                </button>
-              )}
-            </p>
-            <ul className="sample-lines">
-              {item.lines.map((line) => (
-                <li key={line.product_id}>
-                  <span>
-                    {line.name}
-                    {line.missing && (
-                      <small className="late">
-                        {item.status === "requested" ? s.missingLine : s.notIssued}
-                      </small>
-                    )}
-                    {store && item.status === "requested" && (
-                      <button
-                        className="link"
-                        type="button"
-                        disabled={busy}
-                        onClick={() =>
-                          void run(
-                            "issue",
-                            `${home}/missing`,
-                            { product_id: line.product_id, missing: !line.missing },
-                            line.missing ? s.foundDone : s.missingDone,
-                          )
-                        }
-                      >
-                        {line.missing ? s.found : s.missing}
-                      </button>
-                    )}
-                  </span>
-                  <b className="num">{formatPack(line.quantity, line.unit)}</b>
-                </li>
-              ))}
-            </ul>
-            {item.note && (
-              <p className="lines">
-                {s.note}: {item.note}
-              </p>
-            )}
-            {!store && <Feedback row={item} />}
-            <p className="muted num">
-              {[
-                `${s.owner}: ${item.owner}`,
-                momentFact(s.created, item.created_at),
-                momentFact(s.issuedAt, item.issued_at),
-                momentFact(s.doneAt, item.done_at),
-              ]
-                .filter(Boolean)
-                .join(DOT)}
-            </p>
-          </section>
-          {/* Перед шагом: под полосой кнопок у края окна строку не видно (T62, круг 74). */}
-          <NoteLine note={note} />
-          {!store && item.status === "requested" && gone.length > 0 && (
-            <p className="form-hint">{s.missingHint}</p>
-          )}
-          {store && (
-            <>
-              <FaultLine fault={fault} at="issue" />
-              {item.status === "requested" && gone.length === item.lines.length && (
-                <p className="form-hint">{s.nothing}</p>
-              )}
-              <div className="actions">
-                {item.status === "issued" && (
-                  <button
-                    className="ghost"
-                    type="button"
-                    disabled={busy}
-                    onClick={() => void run("issue", `${home}/back`, {}, s.backDone)}
-                  >
-                    {s.back}
-                  </button>
-                )}
-                {item.status === "requested" && gone.length < item.lines.length && (
-                  <button
-                    className="primary"
-                    type="button"
-                    disabled={busy}
-                    onClick={() => void run("issue", `${home}/issue`, {}, s.issueDone)}
-                  >
-                    {s.issue}
-                  </button>
-                )}
-              </div>
-            </>
-          )}
-          {/* Склад выдаёт образцы, отзыв клиента — не его дело. При правке отзыв стоит в форме. */}
-          {item.status === "done" && !store && !fixing && (
+    <>
+      <Modal title={s.title(props.sampleId)} onClose={() => props.onClose(changed)} wide>
+        {!item && <Reading error={error} onRetry={retry} />}
+        {item && (
+          <>
             <section className="card-part">
-              <h3>{s.result}</h3>
-              <p>
-                <b>{s.results[item.result]}</b>
+              <p className="card-line">
+                <b>
+                  <ClientName id={item.client.id} name={item.client.name} />
+                </b>
+                <span className="badge">{s.status[item.status]}</span>
+                {props.openDeal && item.deal_id !== null && (
+                  <button className="link" type="button" onClick={() => setDeal(item.deal_id)}>
+                    {s.openDeal}
+                  </button>
+                )}
               </p>
-              {item.result_note && <p className="lines">{item.result_note}</p>}
-              {!item.deal_closed && s.next[item.result] && (
-                <p className="form-hint">{s.next[item.result]}</p>
+              <ul className="sample-lines">
+                {item.lines.map((line) => (
+                  <li key={line.product_id}>
+                    <span>
+                      {line.name}
+                      {line.missing && (
+                        <small className="late">
+                          {item.status === "requested" ? s.missingLine : s.notIssued}
+                        </small>
+                      )}
+                      {store && item.status === "requested" && (
+                        <button
+                          className="link"
+                          type="button"
+                          disabled={busy}
+                          onClick={() =>
+                            void run(
+                              "issue",
+                              `${home}/missing`,
+                              { product_id: line.product_id, missing: !line.missing },
+                              line.missing ? s.foundDone : s.missingDone,
+                            )
+                          }
+                        >
+                          {line.missing ? s.found : s.missing}
+                        </button>
+                      )}
+                    </span>
+                    <b className="num">{formatPack(line.quantity, line.unit)}</b>
+                  </li>
+                ))}
+              </ul>
+              {item.note && (
+                <p className="lines">
+                  {s.note}: {item.note}
+                </p>
               )}
-              {asks && (
+              {!store && <Feedback row={item} />}
+              <p className="muted num">
+                {[
+                  `${s.owner}: ${item.owner}`,
+                  momentFact(s.created, item.created_at),
+                  momentFact(s.issuedAt, item.issued_at),
+                  momentFact(s.doneAt, item.done_at),
+                ]
+                  .filter(Boolean)
+                  .join(DOT)}
+              </p>
+            </section>
+            {/* Перед шагом: под полосой кнопок у края окна строку не видно (T62, круг 74). */}
+            <NoteLine note={note} />
+            {!store && item.status === "requested" && gone.length > 0 && (
+              <p className="form-hint">{s.missingHint}</p>
+            )}
+            {store && (
+              <>
+                <FaultLine fault={fault} at="issue" />
+                {item.status === "requested" && gone.length === item.lines.length && (
+                  <p className="form-hint">{s.nothing}</p>
+                )}
                 <div className="actions">
-                  <button
-                    className="ghost"
-                    type="button"
-                    onClick={() => {
-                      setResult(item.result);
-                      setAnswer(item.result_note);
-                      setFixing(true);
+                  {item.status === "issued" && (
+                    <button
+                      className="ghost"
+                      type="button"
+                      disabled={busy}
+                      onClick={() => void run("issue", `${home}/back`, {}, s.backDone)}
+                    >
+                      {s.back}
+                    </button>
+                  )}
+                  {item.status === "requested" && gone.length < item.lines.length && (
+                    <button
+                      className="primary"
+                      type="button"
+                      disabled={busy}
+                      onClick={() => void run("issue", `${home}/issue`, {}, s.issueDone)}
+                    >
+                      {s.issue}
+                    </button>
+                  )}
+                </div>
+              </>
+            )}
+            {/* Склад выдаёт образцы, отзыв клиента — не его дело. При правке отзыв стоит в форме. */}
+            {item.status === "done" && !store && !fixing && (
+              <section className="card-part">
+                <h3>{s.result}</h3>
+                <p>
+                  <b>{s.results[item.result]}</b>
+                </p>
+                {item.result_note && <p className="lines">{item.result_note}</p>}
+                {!item.deal_closed && s.next[item.result] && (
+                  <p className="form-hint">{s.next[item.result]}</p>
+                )}
+                {asks && (
+                  <div className="actions">
+                    <button
+                      className="ghost"
+                      type="button"
+                      onClick={() => {
+                        setResult(item.result);
+                        setAnswer(item.result_note);
+                        setFixing(true);
+                      }}
+                    >
+                      {s.fixResult}
+                    </button>
+                  </div>
+                )}
+              </section>
+            )}
+            {!store && (item.tech_note || writesTech) && (
+              <section className="card-part">
+                <h3>{s.techNote}</h3>
+                {writesTech ? (
+                  <form
+                    className="form"
+                    onSubmit={(event) => {
+                      event.preventDefault();
+                      const path = `${API}/${item.id}/tech-note`;
+                      void run("tech", path, { note: tech }, t.saved, event.currentTarget);
                     }}
                   >
-                    {s.fixResult}
-                  </button>
-                </div>
-              )}
-            </section>
-          )}
-          {!store && (item.tech_note || writesTech) && (
-            <section className="card-part">
-              <h3>{s.techNote}</h3>
-              {writesTech ? (
-                <form
-                  className="form"
-                  onSubmit={(event) => {
-                    event.preventDefault();
-                    const path = `${API}/${item.id}/tech-note`;
-                    void run("tech", path, { note: tech }, t.saved, event.currentTarget);
-                  }}
-                >
-                  <label className="field">
-                    {s.techHint}
-                    <textarea rows={3} value={tech} onChange={(e) => setTech(e.target.value)} />
-                  </label>
-                  <FaultLine fault={fault} at="tech" />
+                    <label className="field">
+                      {s.techHint}
+                      <textarea rows={3} value={tech} onChange={(e) => setTech(e.target.value)} />
+                    </label>
+                    <FaultLine fault={fault} at="tech" />
+                    <div className="actions">
+                      <button className="ghost" type="submit" disabled={busy}>
+                        {s.saveTech}
+                      </button>
+                    </div>
+                  </form>
+                ) : (
+                  <p className="lines">{item.tech_note}</p>
+                )}
+              </section>
+            )}
+            {writes && (
+              <section className="card-part step">
+                <form className="form" onSubmit={saveResult}>
+                  <fieldset className="checks">
+                    <legend>{s.result}</legend>
+                    {Object.entries(s.results).map(([key, label]) => (
+                      <label key={key}>
+                        <input
+                          type="radio"
+                          name="sample-result"
+                          value={key}
+                          checked={result === key}
+                          onChange={() => setResult(key)}
+                        />
+                        {label}
+                      </label>
+                    ))}
+                  </fieldset>
+                  <TextField label={s.resultNote} value={answer} onChange={setAnswer} />
+                  <FaultLine fault={fault} at="result" />
                   <div className="actions">
-                    <button className="ghost" type="submit" disabled={busy}>
-                      {s.saveTech}
+                    <button className="primary" type="submit" disabled={busy}>
+                      {s.saveResult}
                     </button>
                   </div>
                 </form>
-              ) : (
-                <p className="lines">{item.tech_note}</p>
-              )}
-            </section>
-          )}
-          {writes && (
-            <section className="card-part step">
-              <form className="form" onSubmit={saveResult}>
-                <fieldset className="checks">
-                  <legend>{s.result}</legend>
-                  {Object.entries(s.results).map(([key, label]) => (
-                    <label key={key}>
-                      <input
-                        type="radio"
-                        name="sample-result"
-                        value={key}
-                        checked={result === key}
-                        onChange={() => setResult(key)}
-                      />
-                      {label}
-                    </label>
-                  ))}
-                </fieldset>
-                <TextField label={s.resultNote} value={answer} onChange={setAnswer} />
-                <FaultLine fault={fault} at="result" />
+              </section>
+            )}
+            {!store && item.status === "requested" && can("samples.request") && (
+              <>
+                <FaultLine fault={fault} at="cancel" />
                 <div className="actions">
-                  <button className="primary" type="submit" disabled={busy}>
-                    {s.saveResult}
+                  <button
+                    className="ghost danger"
+                    type="button"
+                    disabled={busy}
+                    onClick={async () => {
+                      if (await askFirst(s.cancelAsk)) {
+                        void run("cancel", `${API}/${item.id}/cancel`, {}, s.status.cancelled);
+                      }
+                    }}
+                  >
+                    {s.cancel}
                   </button>
                 </div>
-              </form>
-            </section>
-          )}
-          {!store && item.status === "requested" && can("samples.request") && (
-            <>
-              <FaultLine fault={fault} at="cancel" />
-              <div className="actions">
-                <button
-                  className="ghost danger"
-                  type="button"
-                  disabled={busy}
-                  onClick={async () => {
-                    if (await askFirst(s.cancelAsk)) {
-                      void run("cancel", `${API}/${item.id}/cancel`, {}, s.status.cancelled);
-                    }
-                  }}
-                >
-                  {s.cancel}
-                </button>
-              </div>
-            </>
-          )}
-        </>
+              </>
+            )}
+          </>
+        )}
+      </Modal>
+      {deal !== null && (
+        <DealWindow
+          me={props.me}
+          dealId={deal}
+          onClose={() => {
+            setDeal(null);
+            setChanged(true);
+            retry();
+          }}
+        />
       )}
-    </Modal>
+    </>
   );
 }
 
@@ -520,7 +533,6 @@ export default function Samples({ me }: { me: Me }) {
   const shown = ofView(data, view);
   const [error, setError] = useState("");
   const [open, setOpen] = useState<number | null>(null);
-  const [deal, setDeal] = useState<number | null>(null);
   const [turn, setTurn] = useState(0);
   usePulse(() => setTurn((value) => value + 1));
   const ask = useRef(0);
@@ -572,27 +584,10 @@ export default function Samples({ me }: { me: Me }) {
           key={open}
           me={me}
           sampleId={open}
-          onDeal={
-            me.menu.includes("clients")
-              ? (id) => {
-                  setOpen(null);
-                  setDeal(id);
-                }
-              : undefined
-          }
+          openDeal={me.menu.includes("clients")}
           onClose={(changed) => {
             setOpen(null);
             if (changed) setTurn((value) => value + 1);
-          }}
-        />
-      )}
-      {deal !== null && (
-        <DealWindow
-          me={me}
-          dealId={deal}
-          onClose={() => {
-            setDeal(null);
-            setTurn((value) => value + 1);
           }}
         />
       )}

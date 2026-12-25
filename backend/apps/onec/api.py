@@ -2,6 +2,7 @@
 
 import base64
 from datetime import datetime
+from decimal import Decimal
 from typing import Literal
 
 from ninja import Router, Schema
@@ -108,8 +109,9 @@ class ResultIn(Schema):
 
 @router.get("/tasks", auth=ConnectorAuth())
 def tasks(request):
-    """Задания записи в 1С (S10). Коннектор берёт их в начале прогона."""
-    return {"tasks": service.take_tasks(request.auth)}
+    """Задания записи в 1С (S10). Коннектор берёт их в начале прогона. Последними — накладные,
+    которые бухгалтерия сейчас исправляет в 1С (T82)."""
+    return {"tasks": service.take_tasks(request.auth) + orders.onec_looks(request.auth.base)}
 
 
 @router.post("/tasks/{task_id}", auth=ConnectorAuth())
@@ -135,6 +137,26 @@ def task_file(request, task_id: int, body: PrintIn):
         raise ApiProblem(422, "bad_file") from None
     item = orders.onec_file(request.auth, task_id, name=body.name, data=data)
     return {"file": item.pk}
+
+
+class LookLine(Schema):
+    product: str = Field("", max_length=36)
+    quantity: Decimal
+    price: Decimal
+
+
+class LookIn(Schema):
+    """Накладная глазами коннектора (T82): её удалили или вот её строки."""
+
+    gone: bool
+    lines: list[LookLine] = Field([], max_length=1000)
+
+
+@router.post("/tasks/{task_id}/look", auth=ConnectorAuth())
+def task_look(request, task_id: int, body: LookIn):
+    lines = [line.dict() for line in body.lines]
+    fixed = orders.onec_looked(request.auth, task_id, gone=body.gone, lines=lines)
+    return {"fixed": fixed}
 
 
 class ActIn(Schema):

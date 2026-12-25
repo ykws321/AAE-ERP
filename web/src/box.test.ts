@@ -269,3 +269,24 @@ test("список заказов: метка коробки есть, а у о�
     t.orderAttention.take_apart,
   ]);
 });
+
+test("файлов не видно: складу — про накладную, отделу — про счёт и накладную", async () => {
+  await open({ stage: "shipment" });
+  expect(text()).toContain(t.orders.noWaybill);
+  expect(text()).not.toContain(t.orders.noFiles);
+  await act(async () => root?.unmount());
+  document.body.innerHTML = "";
+  await open({ stage: "shipment", total: "8000.00" });
+  expect(text()).toContain(t.orders.noFiles);
+  expect(text()).not.toContain(t.orders.noWaybill);
+});
+
+test("в отменённый заказ файлов уже не ждут: строки о них нет, накладная 1С видна", async () => {
+  await open({ stage: "cancelled", box: null });
+  expect(text()).not.toContain(t.orders.files);
+  await act(async () => root?.unmount());
+  document.body.innerHTML = "";
+  const sale = { status: "done", number: "КА-1", error: "", left: true, base: "main" };
+  await open({ stage: "cancelled", box: null, total: "8000.00", onec_sale: sale });
+  expect(text()).toContain(t.orders.files);
+});

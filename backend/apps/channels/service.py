@@ -1305,6 +1305,7 @@ def dialogs(
     text = one_line(query)
     if text:
         found = all_words("title", text) | clients.named(text, "client__")
+        found |= Q(clients.signed(text))
         if "@" in text:
             # Письмо в ящик: диалог ищется по адресу отправителя (S25).
             found |= Q(chat_id__icontains=text, channel__kind=Channel.Kind.EMAIL)

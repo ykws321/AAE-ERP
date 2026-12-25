@@ -903,7 +903,11 @@ function Lines(props: {
   return (
     <section className="card-part">
       <h3>{o.lines}</h3>
-      <LinesNote count={order.lines_items.length} stockAt={order.stock_at} />
+      <LinesNote
+        count={order.lines_items.length}
+        // У отгруженного заказа остатка в строках нет: и час остатка ни к чему (круг 98).
+        stockAt={order.lines_items.some((row) => stockText(row, row.unit)) ? order.stock_at : null}
+      />
       {/* Склад видит товар сам: строка нужна тому, кто решает по числу в CRM. */}
       {prices && ["check", "reserve"].includes(order.stage) && <OnecLate what="stock" />}
       {/* Вместо «Собран» и «Отгружено»: почему этих кнопок сейчас нет (T62, круг 45). */}
@@ -1764,14 +1768,17 @@ function OrderClaims(props: { order: Order; turn: number; onOpen: (id: number) =
 
 function Files(props: { order: Order; canSend: boolean; onSend: () => void }) {
   const { order } = props;
-  if (order.stage === "draft" && order.files.length === 0) return null;
+  // В черновик файлы ещё рано класть, в отменённый заказ — уже незачем.
+  const idle = order.stage === "draft" || order.stage === "cancelled";
+  const sale = order.onec_sale ?? order.onec_sale_second;
+  if (idle && order.files.length === 0 && !sale) return null;
   return (
     <section className="card-part">
       <h3>{o.files}</h3>
       {order.onec_sale && <OnecSaleLine sale={order.onec_sale} />}
       {order.onec_sale_second && <OnecSaleLine sale={order.onec_sale_second} />}
       {order.files.length === 0 ? (
-        <p className="muted">{o.noFiles}</p>
+        <p className="muted">{order.total === null ? o.noWaybill : o.noFiles}</p>
       ) : (
         <ul className="merges">
           {order.files.map((item) => (

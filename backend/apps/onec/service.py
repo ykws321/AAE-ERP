@@ -6,6 +6,7 @@
 
 import hashlib
 import json
+import re
 import secrets
 from collections.abc import Iterator
 from datetime import date, timedelta
@@ -22,6 +23,7 @@ from apps.ledger import service as ledger
 from config import files
 from config.bases import Base
 from config.errors import ApiProblem
+from config.text import record_number
 
 from .models import ActTask, ConnectorToken, RawRecord, SyncRun, WriteTask
 
@@ -507,11 +509,38 @@ def renew_sale(order_id: int, base: str, payload: dict) -> None:
 
 
 def stop_print(order_id: int) -> None:
-    """Состав заказа сменился: форму прежней накладной в заказ не кладём (D-304). Исправленную
-    кладёт бухгалтерия."""
+    """Состав заказа сменился: форму прежней накладной в заказ не кладём (D-304). Новую CRM
+    попросит, когда бухгалтерия исправит документ (T82)."""
     busy = (WriteTask.Status.TAKEN, WriteTask.Status.DONE)
-    rows = WriteTask.objects.filter(order_id=order_id, status__in=busy, file_id=None)
-    rows.update(print_form=False)
+    rows = WriteTask.objects.filter(order_id=order_id, status__in=busy)
+    rows.update(reprint_at=None)
+    rows.filter(file_id=None).update(print_form=False)
+
+
+def look_task(task_id: int, token: ConnectorToken) -> WriteTask:
+    """Созданный документ, на который коннектор посмотрел в 1С (T82). Внутри транзакции."""
+    task = WriteTask.objects.select_for_update().filter(pk=task_id).first()
+    if task is None:
+        raise ApiProblem(404, "not_found")
+    _same_base(token, task)
+    if task.status != WriteTask.Status.DONE:
+        raise ApiProblem(409, "task_not_done")
+    return task
+
+
+def sale_deleted(task: WriteTask) -> None:
+    """Документа в 1С больше нет. Сырой слой узнаёт это сразу; снимут пометку — обмен вернёт."""
+    key = {"base": task.base, "entity": SALE_ENTITY, "key": task.onec_ref}
+    if not RawRecord.objects.filter(**key).update(gone=True):
+        RawRecord.objects.create(**key, payload={"Ref_Key": task.onec_ref, "DeletionMark": True},
+                                 gone=True)  # fmt: skip
+
+
+def sale_fixed(task: WriteTask, lines: list[dict], *, print_form: bool) -> None:
+    """Документ в 1С исправлен под нынешний состав заказа (T82). print_form — нужна новая форма."""
+    task.payload = {**task.payload, "lines": lines}
+    task.reprint_at = timezone.now() if print_form else None
+    task.save(update_fields=["payload", "reprint_at"])
 
 
 # Задание сняла сама CRM или бухгалтерия в 1С. Это не отказ 1С: нажимать кнопку никто не зовёт.
@@ -565,8 +594,9 @@ def take_tasks(token: ConnectorToken) -> list[dict]:
     tasks = [{"id": task.pk, "kind": "sale", **task.payload} for task in rows]
     # Печать (S90): созданный документ без файла в заказе. Сбой печати даёт повтор сам.
     since = timezone.now() - timedelta(hours=PRINT_HOURS)
-    unprinted = mine.filter(status=WriteTask.Status.DONE, file_id__isnull=True, print_form=True,
-                            done_at__gte=since).order_by("id")[:20]  # fmt: skip
+    first = Q(file_id__isnull=True, print_form=True, done_at__gte=since)
+    unprinted = mine.filter(first | Q(reprint_at__gte=since), status=WriteTask.Status.DONE)
+    unprinted = unprinted.order_by("id")[:20]
     tasks += [{"id": task.pk, "kind": "print", "ref": task.onec_ref, "number": task.onec_number}
               for task in unprinted]  # fmt: skip
     return tasks + (_take_acts() if token.base == Base.MAIN else [])
@@ -591,6 +621,20 @@ def done_sales(order_ids) -> dict[int, WriteTask]:
     return {task.order_id: task for task in rows}
 
 
+def numbered(text: str) -> dict[int, str]:
+    """Заказы, чья накладная 1С имеет такой номер: заказ → номер накладной. Номер называют и
+    целиком — «00000004770», и коротко — «4770» (T62, круг 100)."""
+    raw = re.sub(r"^\D*№\s*", "", text)
+    if not raw:
+        return {}
+    same = Q(onec_number__iexact=raw)
+    number = record_number(text)
+    if number:
+        same |= Q(onec_number__regex=rf"^\D*0*{int(number)}$")
+    rows = WriteTask.objects.filter(same, status=WriteTask.Status.DONE).order_by("id")
+    return dict(rows.values_list("order_id", "onec_number"))
+
+
 def sale_orders(refs) -> dict[str, int]:
     """Заказы по документам 1С, которые создал коннектор (T10): ссылка 1С → заказ. Ссылка
     второй базы — с меткой базы (ledger.qualified): ссылки 2 баз не связаны (T43)."""
@@ -612,8 +656,9 @@ def draft_files() -> dict[int, str]:
     )  # fmt: skip
     made = Q(status=WriteTask.Status.DONE) & (Q(posted=False) | Exists(dead))
     rows = WriteTask.objects.filter(made | Q(error="onec_deleted"), file_id__isnull=False)
-    return {file_id: ledger.qualified(base, ref) for file_id, base, ref in
-            rows.values_list("file_id", "base", "onec_ref")}  # fmt: skip
+    fields = rows.values_list("file_id", "old_files", "base", "onec_ref")
+    return {pk: ledger.qualified(base, ref) for file_id, old, base, ref in fields
+            for pk in (file_id, *old)}  # fmt: skip
 
 
 def print_order(task_id: int) -> int | None:
@@ -632,14 +677,16 @@ def print_task(task_id: int, token: ConnectorToken) -> WriteTask:
     if task.status != WriteTask.Status.DONE:
         raise ApiProblem(409, "task_not_done")
     # Пока коннектор печатал, состав заказа сменился: форма — на прежний (D-304).
-    if task.file_id is None and not task.print_form:
+    if task.file_id is None and not task.print_form and task.reprint_at is None:
         raise ApiProblem(409, "print_cancelled")
     return task
 
 
 def set_print_file(task: WriteTask, file_id: int) -> None:
-    task.file_id = file_id
-    task.save(update_fields=["file_id"])
+    if task.file_id:
+        task.old_files = [*task.old_files, task.file_id]
+    task.file_id, task.reprint_at = file_id, None
+    task.save(update_fields=["file_id", "old_files", "reprint_at"])
 
 
 def finish_task(token: ConnectorToken, task_id: int, *, ref: str = "", number: str = "",

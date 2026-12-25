@@ -149,24 +149,25 @@ def _wait_on(row: Waiting) -> None:
         setattr(row, name, value)
 
 
-def join_clients(source_id: int, target_id: int) -> list[list[int]]:
+def join_clients(source_id: int, target_id: int) -> list[list]:
     """Слияние карточек: обе ждут 1 товар. Остаётся 1 открытая запись с большим количеством,
-    вторая снята и видна в истории. Ответ: [снятая, оставшаяся] для split_clients."""
+    вторая снята и видна в истории. Ответ для split_clients: [снятая, оставшаяся, приход снятой
+    перешёл на оставшуюся, прежнее количество оставшейся]."""
     open_rows = Waiting.objects.filter(state__in=OPEN)
     own = {(row.product_id, row.docs): row for row in open_rows.filter(client_id=target_id)}
     joined = []
     for row in open_rows.filter(client_id=source_id):
         kept = own.get((row.product_id, row.docs))
         if kept is not None:
-            _join(row, kept)
-            joined.append([row.pk, kept.pk])
+            joined.append([row.pk, kept.pk, _join(row, kept), str(kept.quantity)])
     return joined
 
 
-def split_clients(client_id: int, data: list[list[int]]) -> None:
+def split_clients(client_id: int, data: list[list]) -> None:
     """Отмена слияния: карточка снова ждёт товар. Общую запись уже закрыли — клиенту сказали."""
-    waits = set(Waiting.objects.filter(state__in=OPEN).values_list("pk", flat=True))
-    for row_id, kept_id in data:
+    waits = Waiting.objects.filter(state__in=OPEN).in_bulk([pair[1] for pair in data])
+    for row_id, kept_id, *rest in data:  # до круга 99 запись хранила только 2 номера
+        passed, was = rest or (False, "")
         row = Waiting.objects.filter(
             pk=row_id, client_id=client_id, state=Waiting.State.CANCELLED
         ).first()
@@ -174,14 +175,34 @@ def split_clients(client_id: int, data: list[list[int]]) -> None:
             row.state = Waiting.State.ARRIVED if row.arrived_at else Waiting.State.WAITING
             row.closed_at = None
             row.save(update_fields=["state", "closed_at"])
+            kept = waits[kept_id]
+            if was and kept.quantity == row.quantity:  # число снятой записи уходит с ней
+                kept.quantity = Decimal(was)
+            if passed:  # приход был у этой карточки: общая снова ждёт товар
+                _wait_on(kept)
+            elif row.task_id:
+                deals.unsettle_task(row.task_id)
+            kept.save()
 
 
-def _join(row: Waiting, kept: Waiting) -> None:
+def _join(row: Waiting, kept: Waiting) -> bool:
+    """Из 2 записей клиента об 1 товаре остаётся kept. Товар пришёл только для снятой — о нём
+    скажет оставшаяся, задача идёт с ней (ответ True). Иначе задача снятой лишняя: клиенту
+    звонят 1 раз."""
+    values = {}
     if row.quantity > kept.quantity and not catalog.other_unit(row.unit, kept.unit):
-        Waiting.objects.filter(pk=kept.pk).update(quantity=row.quantity)
+        values["quantity"] = row.quantity
+    passed = row.state == Waiting.State.ARRIVED and kept.state == Waiting.State.WAITING
+    if passed:
+        values |= {"state": row.state, "arrived_at": row.arrived_at, "task_id": row.task_id}
+    elif row.task_id:
+        deals.settle_task(row.task_id, done=False)
+    if values:
+        Waiting.objects.filter(pk=kept.pk).update(**values)
     Waiting.objects.filter(pk=row.pk).update(
         state=Waiting.State.CANCELLED, closed_at=timezone.now()
     )
+    return passed
 
 
 def join_products(moves: dict[int, int]) -> None:

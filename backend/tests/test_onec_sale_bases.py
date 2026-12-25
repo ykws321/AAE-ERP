@@ -14,8 +14,10 @@ from apps.onec import service as onec
 from apps.onec.models import WriteTask
 from apps.orders.models import Order
 
+from . import test_channels as chat
 from .test_onec_sale import NEW_PARTY, REF, TASKS, connector, ordered, press, send_file  # noqa: F401
 from .test_orders import API, cafe, kinds, people, shop  # noqa: F401
+from .test_reduce import less, look, reasons, view
 
 SECOND_REF = "aaaaaaaa-ee5a-11f1-9c1a-b047e9c3b29c"
 TWIN_REF = "bbbbbbbb-ee57-11f1-9c1a-b047e9c3b29c"
@@ -70,6 +72,36 @@ def test_order_with_documents_goes_to_both_bases(client, keys, ordered, shop, tw
     # Форму печатает своя база заказа: с документами — официальная. Вторая не печатает.
     assert [task["id"] for task in tasks(client, keys.main, "print")] == [main[0]["id"]]
     assert tasks(client, keys.second, "print") == []
+
+
+def test_each_base_waits_for_its_own_correction(client, keys, people, ordered, twin):  # noqa: F811
+    """Официальную накладную исправили, форма в заказе, а вторая база прежняя: дело не закрыто."""
+    from apps.orders.models import Order as Row
+
+    press(client, ordered["id"])
+    main, second = tasks(client, keys.main)[0], tasks(client, keys.second)[0]
+    finish(client, keys.main, main["id"], REF, "00000004762")
+    finish(client, keys.second, second["id"], SECOND_REF, "00000000071")
+    order = less(client, ordered, 0, "13").json()
+    price = order["lines_items"][0]["price"]
+    assert tasks(client, keys.main, "look") == [{"id": main["id"], "kind": "look", "ref": REF}]
+    assert [task["id"] for task in tasks(client, keys.second, "look")] == [second["id"]]
+    assert look(client, keys.main, main["id"],
+                [(main["lines"][0]["product"], "13", price)]).json() == {"fixed": True}  # fmt: skip
+    assert send_file(client, keys.main, main["id"]).status_code == 200
+    order = view(client, ordered)
+    assert (order["stage"], order["onec_sale"]["old"], order["onec_sale_second"]["old"]) == (
+        "documents", False, True)  # fmt: skip
+    chat.login(client, people["accountant"])
+    assert "fix_waybill" in reasons(client)[ordered["id"]]
+    assert tasks(client, keys.main, "look") == []
+    assert (
+        look(client, keys.second, second["id"], [(TWIN_REF, "13", price)]).json()["fixed"] is True
+    )
+    assert view(client, ordered)["onec_sale_second"]["old"] is False
+    assert tasks(client, keys.second, "print") == []  # форму даёт только своя база заказа
+    assert ordered["id"] not in reasons(client)
+    assert Row.objects.get(pk=ordered["id"]).files.count() == 1
 
 
 def test_order_without_documents_goes_only_to_the_second_base(client, keys, ordered, twin):  # noqa: F811

@@ -576,7 +576,7 @@ export const payLate = (order: Pick<OrderRow, "stage" | "due_on" | "left_sum">):
 type Shipping = Pick<OrderRow, "stage" | "shipped" | "ship_on" | "ship_way" | "ship_to">;
 const leaves = (order: Shipping): boolean =>
   !order.shipped && order.stage !== "cancelled" && order.stage !== "closed";
-// mark — метка в списке: метки пишутся с маленькой буквы, как «оплата до».
+// mark — короткая метка в списке, без «Отгрузка» словами. Заглавную букву метке даёт .badge.
 export const shipDay = (order: Shipping, mark = false): string =>
   order.ship_on && leaves(order)
     ? t.orders.shipping[mark ? "mark" : "on"](formatDate(order.ship_on))
@@ -591,6 +591,12 @@ export function shipPlace(order: Shipping): string {
 // Остаток долга, когда клиент должен не всю сумму (T78). Должен всю или ничего — пусто.
 export function payLeft(order: Pick<OrderRow, "left_sum">): string {
   return order.left_sum ? money(order.left_sum) : "";
+}
+
+// Метка о долге: «остаток 20 000 ₸», «платить нечего», «товар вернули». Должен всю сумму — пусто.
+export function leftMark(order: Pick<OrderRow, "stage" | "left_sum">): string {
+  if (payNothing(order)) return order.stage === "closed" ? t.orders.goodsBack : t.orders.payNone;
+  return order.left_sum ? t.orders.payLeft(payLeft(order)) : "";
 }
 
 // Из чего вышел остаток: «Оплачено 40 ₸, возврат или скидка в 1С 10 ₸, осталось 50 ₸.»
@@ -615,6 +621,7 @@ export function stageHint(
   // «Товар в резерве» спорило бы с записью «Резерв снят» (D-306).
   if (order.stage === "reserve" && order.reserve_released) return t.orders.hold.papers;
   if (order.stage === "payment" && payNothing(order)) return t.orders.payNothing;
+  if (order.stage === "closed" && payNothing(order)) return t.orders.closedBack;
   if (order.stage !== "payment" || !order.due_on) return t.orderStageHints[order.stage];
   const day = formatDate(order.due_on);
   return payLate(order) ? t.orders.payLate(day) : t.orders.payTill(day);

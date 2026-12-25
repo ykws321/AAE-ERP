@@ -87,6 +87,9 @@ ENTITIES = [
      ["Ref_Key"], [*PAY_FIELDS, "Контрагент_Key"], "Date"),
 ]  # fmt: skip
 WINDOW_DAYS = 62
+# Документы днём (D-318): оплата, проводка и возврат видны в CRM через 5 минут, а не ночью.
+# В тестовой базе за 10 дней около 150 реализаций: 1 страница на сущность.
+DAY_WINDOW = 10
 # Полное чтение документов повторяется раз в 7 дней вне рабочего времени: правка старого
 # документа в 1С (перепроведение прошлого месяца) не теряется за окном.
 FULL_EVERY_DAYS = 7
@@ -443,18 +446,31 @@ def run_read(onec, sink, *, full=None, today=None, sleep=None, log=print):
     since = (today or date.today()) - timedelta(days=WINDOW_DAYS)
     done, windows = [], {}
     for entity, path, key_fields, fields, day_field in ENTITIES:
-        windowed = day_field is not None and full is not None and entity not in full
-        where = window_filter(day_field, since) if windowed else ""
-        for records in read_entity(onec.get_json, path, key_fields, fields, where=where,
-                                   sleep=sleep, log=log):  # fmt: skip
-            sink(entity, records, since.isoformat() if windowed else "")
-        if windowed:
-            windows[entity] = since.isoformat()
-        else:
-            done.append(entity)
+        if day_field is not None and full is not None and entity not in full:
+            windows |= read_window(onec, sink, since, only=entity, sleep=sleep, log=log)
+            continue
+        for records in read_entity(onec.get_json, path, key_fields, fields, sleep=sleep, log=log):
+            sink(entity, records, "")
+        done.append(entity)
         sleep(PAUSE_SECONDS)
     done += read_stock(onec.get_json, sink, sleep=sleep, log=log)
     return done, windows
+
+
+def read_window(onec, sink, since: date, *, only="", sleep=None, log=print) -> dict:
+    """Документы и регистр продаж с даты since: все такие сущности или 1 (only). Отдаёт окна:
+    документ с датой внутри окна, которого нет в чтении, CRM считает удалённым из 1С."""
+    sleep = sleep or time.sleep
+    windows = {}
+    for entity, path, key_fields, fields, day_field in ENTITIES:
+        if day_field is None or only not in ("", entity):
+            continue
+        for records in read_entity(onec.get_json, path, key_fields, fields, sleep=sleep, log=log,
+                                   where=window_filter(day_field, since)):  # fmt: skip
+            sink(entity, records, since.isoformat())
+        windows[entity] = since.isoformat()
+        sleep(PAUSE_SECONDS)
+    return windows
 
 
 def _spec(entity: str):
@@ -530,7 +546,7 @@ def main(argv=None, *, now=None) -> int:
     parser.add_argument(
         "--changes",
         action="store_true",
-        help="только изменения товаров и контрагентов и срез цен: запуск каждые 15 минут",
+        help="изменения товаров и контрагентов, срез цен, документы последних дней: каждые 5 минут",
     )
     parser.add_argument("--state", default="connector-state.json", help="файл состояния")
     args = parser.parse_args(argv)
@@ -618,11 +634,18 @@ def main(argv=None, *, now=None) -> int:
                     except Stop as problem:
                         print("Запись в 1С остановлена:", problem, file=sys.stderr)
                 if args.changes:
-                    # Изменения: справочники по версиям, срез цен. Целиком — только склады и
-                    # остатки: CRM ищет пропавшие записи только у них.
-                    windows = {}
+                    # Изменения: справочники по версиям, срез цен, документы последних дней.
+                    # Целиком — только склады, остатки и долги: пропавшие записи CRM ищет у них
+                    # и у документов внутри окна.
                     seen_versions = read_changes(onec, sink, state.get("versions") or {})
                     done = read_stock(onec.get_json, sink)
+                    windows = {}
+                    day = moment.date() - timedelta(days=DAY_WINDOW)
+                    try:
+                        windows = read_window(onec, sink, day)
+                    except Stop as problem:  # товары, цены и остатки из-за документов не ждут
+                        print("Документы дня не прочитаны, придут ночью:", problem,
+                              file=sys.stderr)  # fmt: skip
                 else:
                     done, windows = run_read(onec, sink, full=full, today=moment.date())
             finally:

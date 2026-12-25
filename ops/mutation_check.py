@@ -1736,6 +1736,44 @@ MUTATIONS = [
         "    order.reserved_until, order.refund_asked_at = None, None\n",
         "    order.reserved_until = None\n",
     ),
+    # Вернули весь товар (D-317): заказ закрыт без «Оплачено», оплату человека CRM не возвращает.
+    (
+        "apps/orders/service.py",
+        "if whole and order.stage == Stage.PAYMENT and order.shipped_at is not None:",
+        "if whole and order.shipped_at is not None:",
+    ),
+    (
+        "apps/payments/service.py",
+        "and strong and (new or part) and",
+        "and strong and",
+    ),
+    (
+        "apps/payments/service.py",
+        "whole = returned > ZERO and due < CENT",
+        "whole = returned > ZERO",
+    ),
+    # Исправленная накладная (D-319): состав сверяется, каждая база — отдельно.
+    (
+        "apps/orders/service.py",
+        "if _composition(now) != _composition(lines):",
+        "if False:",
+    ),
+    (
+        "apps/orders/service.py",
+        "    if task.base != _own_base(order):  # форму",
+        "    if False:  # форму",
+    ),
+    # Общий поиск (D-320): складу суммы не подтверждает, чужой номер накладной не находит.
+    (
+        "apps/orders/service.py",
+        "money_text(text) if sees_prices(user) else None",
+        "money_text(text)",
+    ),
+    (
+        "apps/onec/service.py",
+        "WriteTask.objects.filter(same, status=WriteTask.Status.DONE)",
+        "WriteTask.objects.filter(same)",
+    ),
     # Долг по 1С (D-316): «не знаем» — не ноль, пропавший покупатель без долга, заказ не держит.
     (
         "apps/ledger/service.py",

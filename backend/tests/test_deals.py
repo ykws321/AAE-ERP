@@ -7,6 +7,7 @@ from django.utils import timezone
 
 from apps.accounts.models import Role
 from apps.audit.models import AuditLog
+from apps.audit.service import record
 from apps.clients import dedup
 from apps.clients.models import Client, ClientPair, Contact, MergeRecord
 from apps.deals import funnels
@@ -355,6 +356,36 @@ def test_head_passes_a_deal_to_another_manager(client, staff):
     assert AuditLog.objects.filter(action="deals.reassigned").count() == 1
     login(client, manager)
     assert client.get(f"{DEALS}/{deal['id']}").status_code == 404
+
+
+def test_history_names_the_person_and_the_task(client, staff):
+    """История говорит, кому передали сделку и какую задачу сделали (круг 98)."""
+    login(client, staff["head"])
+    deal = new_lead(client, owner_id=staff["other"].id).json()
+    url = f"{DEALS}/{deal['id']}"
+    post_json(client, f"{url}/owner", {"owner_id": staff["manager"].id})
+    later = (timezone.now() + timedelta(days=3)).isoformat()
+    post_json(client, f"{url}/tasks", {"title": "Позвонить про образцы", "due_at": later})
+    post_json(client, f"{DEALS}/tasks/{Task.objects.get(kind='new').id}/done")
+    other = Task.objects.create(deal=Deal.objects.create(client=Client.objects.create(name="Б"),
+                                funnel="new_client", stage="new", stage_at=timezone.now()),
+                                title="Чужая", due_at=timezone.now())  # fmt: skip
+    row = Deal.objects.get(pk=deal["id"])
+    record("deals.reassigned", actor=staff["head"], obj=row,
+           data={"from": staff["manager"].id, "to": None})  # fmt: skip
+    record("deals.task_done", actor=staff["head"], obj=row, data={"task": other.id})
+    record("deals.stage_changed", obj=row, data={"from": "new", "to": "qualification"})
+    seen = [(e["action"].split(".")[1], e["whom"], e["task"])
+            for e in client.get(url).json()["events"]]  # fmt: skip
+    assert seen == [
+        ("stage_changed", "", None),  # «to» здесь — этап, а не сотрудник
+        ("task_done", "", None),  # задачу другой сделки история не называет
+        ("reassigned", "", None),  # сделка осталась без менеджера
+        ("task_done", "", {"title": "", "kind": "new"}),
+        ("task_added", "", {"title": "Позвонить про образцы", "kind": ""}),
+        ("reassigned", "Тимур", None),
+        ("created", "", None),
+    ]
 
 
 # --- Задачи и «Мой день» -------------------------------------------------------------

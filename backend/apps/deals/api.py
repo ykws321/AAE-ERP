@@ -87,6 +87,8 @@ class EventOut(Schema):
     at: datetime
     by: str
     data: dict
+    whom: str = ""  # кому передали сделку: пусто — стала без менеджера
+    task: dict | None = None  # какую задачу поставили, сделали, вернули: {title, kind}
 
 
 class RefusalOut(Schema):
@@ -311,6 +313,23 @@ def _refusal(found: dict | None) -> dict | None:
     return found and {**found, "owner": _name(found["owner"])}
 
 
+def _events(deal) -> list[dict]:
+    """История сделки. Журнал хранит номера: имя и название задачи даёт service.told_in."""
+    rows = service.timeline(deal)
+    people, tasks = service.told_in(deal, rows)
+    return [
+        {
+            "action": row.action,
+            "at": row.created_at,
+            "by": _name(row.actor),
+            "data": row.data,
+            "whom": _name(people.get(row.data.get("to"))),
+            "task": tasks.get(row.data.get("task")),
+        }
+        for row in rows
+    ]
+
+
 def _full(deal, user) -> dict:
     return {
         "can_return": service.can_return(deal),
@@ -325,10 +344,7 @@ def _full(deal, user) -> dict:
         "lost_note": deal.lost_note,
         "closed_chat": service.closed_chat(user, deal),
         "tasks": _tasks(service.tasks_of(deal), user),
-        "events": [
-            {"action": row.action, "at": row.created_at, "by": _name(row.actor), "data": row.data}
-            for row in service.timeline(deal)
-        ],
+        "events": _events(deal),
     }
 
 

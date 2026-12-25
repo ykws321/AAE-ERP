@@ -1,6 +1,7 @@
 """Отгрузить меньше, чем заказали (T62, круг 89, D-304): товара не хватило или клиент берёт меньше.
 Документы на прежний состав не уходят клиенту, а накладную в 1С бухгалтерия видит делом."""
 
+from datetime import timedelta
 from decimal import Decimal
 
 import pytest
@@ -33,6 +34,11 @@ from .test_orders import (  # noqa: F401
 )
 
 SALE = "Document_РеализацияТоваровУслуг"
+
+
+def watch(task_id):
+    """Задание коннектору: посмотреть накладную, которую исправляет бухгалтерия (T82)."""
+    return {"id": task_id, "kind": "look", "ref": REF}
 
 
 @pytest.fixture
@@ -215,8 +221,8 @@ def test_accountant_fixes_the_waybill_made_for_the_old_lines(client, key, people
     task = connector(client, key, TASKS).json()["tasks"][0]
     less(client, placed, 1, "4")  # коннектор уже пишет документ
     connector(client, key, f"{TASKS}/{task['id']}", {"ref": REF, "number": "7"})
-    # Форму прежней накладной 1С в заказ не кладёт: она сошла бы за новую.
-    assert connector(client, key, TASKS).json()["tasks"] == []
+    # Форму прежней накладной 1С в заказ не кладёт: она сошла бы за новую. Коннектор только смотрит.
+    assert connector(client, key, TASKS).json()["tasks"] == [watch(task["id"])]
     order = view(client, placed)
     assert order["onec_sale"]["old"] is True and "onec_sale" not in order["actions"]
     assert placed["id"] not in reasons(client)  # менеджеру тут делать нечего
@@ -225,6 +231,108 @@ def test_accountant_fixes_the_waybill_made_for_the_old_lines(client, key, people
     order = upload(client, placed["id"], name="Накладная 7.pdf", kind="waybill").json()
     assert (order["stage"], order["onec_sale"]["old"]) == ("documents", False)
     assert placed["id"] not in reasons(client)
+    # Файл положил человек: смотреть нечего.
+    assert connector(client, key, TASKS).json()["tasks"] == []
+
+
+def look(client, key, task_id, lines=(), gone=False):  # noqa: F811
+    """Коннектор посмотрел накладную в 1С: вот её строки."""
+    rows = [dict(zip(("product", "quantity", "price"), row, strict=True)) for row in lines]
+    return connector(client, key, f"{TASKS}/{task_id}/look", {"gone": gone, "lines": rows})
+
+
+def test_fixed_waybill_brings_its_new_form(client, key, people, placed, shop):  # noqa: F811
+    """Бухгалтер исправил накладную в 1С (T82): CRM видит это сама и просит новую форму."""
+    task = made(client, key, placed)
+    first = send_file(client, key, task).json()["file"]
+    order = less(client, placed, 1, "4").json()
+    glaze, salt = shop["glaze"].onec_ref, shop["salt"].onec_ref
+    price = {row["code"]: row["price"] for row in order["lines_items"]}
+    good = [(glaze, "26", price[shop["glaze"].code]), (salt, "4.0", price[shop["salt"].code])]
+    assert connector(client, key, TASKS).json()["tasks"] == [watch(task)]
+    # Ещё не исправили, исправили не всё или добавили своё: дело остаётся у бухгалтерии.
+    for wrong in ([good[0], (salt, "10", good[1][2])], good[:1], [*good, (salt, "1", "5")],
+                  [good[0], (salt, "4", "1.01")]):  # fmt: skip
+        assert look(client, key, task, wrong).json() == {"fixed": False}
+    chat.login(client, people["accountant"])
+    assert reasons(client)[placed["id"]] == ["fix_waybill"]
+
+    assert look(client, key, task, good[::-1]).json() == {"fixed": True}  # порядок строк не важен
+    order = view(client, placed)
+    assert (order["stage"], order["onec_sale"]["old"]) == ("reserve", False)
+    assert order["files"][0]["outdated"] is True  # новой формы ещё нет: прежнюю не отправить
+    wanted = connector(client, key, TASKS).json()["tasks"]
+    assert wanted == [{"id": task, "kind": "print", "ref": REF, "number": "7"}]
+    second = send_file(client, key, task, name="Накладная 7.pdf").json()["file"]
+    assert second != first
+    assert send_file(client, key, task).json()["file"] == second  # повтор второй раз не кладёт
+    order = view(client, placed)
+    assert [(row["id"], row["outdated"]) for row in order["files"]] in (
+        [(first, True), (second, False)], [(second, False), (first, True)])  # fmt: skip
+    assert order["stage"] == "documents" and placed["id"] not in reasons(client)
+    assert connector(client, key, TASKS).json()["tasks"] == []
+    told = AuditLog.objects.filter(object_id=str(placed["id"]), action="orders.onec_sale_fixed")
+    assert [row.data["number"] for row in told] == ["7"]
+    assert look(client, key, task, good).json() == {"fixed": False}  # второй ответ молчит
+    assert told.count() == 1
+    # Черновик 1С товар не списал: ни прежняя, ни новая форма резерв не снимает.
+    SyncRun.objects.create(run="r1", finished_at=timezone.now(), stats={"entities": {}})
+    ids = [shop["salt"].pk]
+    assert service._reserved(ids, "with") == {ids[0]: 4}
+
+
+def test_order_changed_again_does_not_take_the_form_in_between(client, key, placed, shop):  # noqa: F811
+    task = made(client, key, placed)
+    lines = less(client, placed, 1, "4").json()["lines_items"]
+    refs = (shop["glaze"].onec_ref, shop["salt"].onec_ref)
+    rows = [(ref, row["quantity"], row["price"]) for ref, row in zip(refs, lines, strict=True)]
+    assert look(client, key, task, rows).json() == {"fixed": True}
+    less(client, view(client, placed), 1, "2")  # форму ещё не напечатали, а клиент передумал снова
+    assert send_file(client, key, task).json() == {"error": "print_cancelled"}
+    assert connector(client, key, TASKS).json()["tasks"] == [watch(task)]
+    assert view(client, placed)["onec_sale"]["old"] is True
+
+
+def test_new_form_is_asked_for_a_day_only(client, key, placed, shop):  # noqa: F811
+    task = made(client, key, placed)
+    lines = less(client, placed, 1, "4").json()["lines_items"]
+    refs = (shop["glaze"].onec_ref, shop["salt"].onec_ref)
+    look(client, key, task, [(ref, row["quantity"], row["price"])
+                             for ref, row in zip(refs, lines, strict=True)])  # fmt: skip
+    assert [row["kind"] for row in connector(client, key, TASKS).json()["tasks"]] == ["print"]
+    WriteTask.objects.update(reprint_at=timezone.now() - timedelta(hours=25))
+    assert connector(client, key, TASKS).json()["tasks"] == []
+
+
+def test_deleted_waybill_is_seen_without_the_night_exchange(client, key, people, placed):  # noqa: F811
+    task = made(client, key, placed)
+    less(client, placed, 1, "4")
+    assert look(client, key, task, gone=True).json() == {"fixed": False}
+    order = view(client, placed)
+    assert (order["onec_sale"]["gone"], "onec_sale" in order["actions"]) == (True, True)
+    assert connector(client, key, TASKS).json()["tasks"] == []
+    raw = RawRecord.objects.get(entity=SALE, key=REF)
+    raw.gone = False
+    raw.save()  # пометку сняли, обмен вернул документ
+    assert view(client, placed)["onec_sale"]["gone"] is True  # а пометка в записи ещё стоит
+    RawRecord.objects.filter(pk=raw.pk).update(payload={"DeletionMark": False})
+    assert view(client, placed)["onec_sale"]["old"] is True
+    assert look(client, key, task, gone=True).status_code == 200  # запись уже есть: второй нет
+    assert RawRecord.objects.get(entity=SALE, key=REF).gone is True
+
+
+def test_look_answers_only_for_its_own_document(client, key, placed):  # noqa: F811
+    press(client, placed["id"])
+    waiting = connector(client, key, TASKS).json()["tasks"][0]["id"]
+    assert look(client, key, waiting, gone=True).json() == {"error": "task_not_done"}
+    assert look(client, key, 99999, gone=True).status_code == 404
+    connector(client, key, f"{TASKS}/{waiting}", {"ref": REF, "number": "7"})
+    less(client, placed, 1, "4")
+    other = service.onec.issue_token("office-pc-2", "second")
+    assert look(client, other, waiting, gone=True).json() == {"error": "wrong_base"}
+    assert RawRecord.objects.count() == 0
+    bad = client.post(f"{TASKS}/{waiting}/look", data="{}", content_type="application/json")
+    assert bad.status_code == 401
 
 
 def test_waybill_deleted_in_1c_is_made_again(client, key, people, placed):  # noqa: F811
@@ -256,7 +364,8 @@ def test_cancelled_order_gets_no_waybill(client, key, placed):  # noqa: F811
     assert (sale["status"], sale["error"], sale["left"]) == ("failed", "order_cancelled", False)
 
 
-def test_accountant_drops_the_waybill_of_a_cancelled_order(client, key, people, placed):  # noqa: F811
+def test_accountant_drops_the_waybill_of_a_cancelled_order(client, key, people, placed,  # noqa: F811
+                                                           monkeypatch):  # fmt: skip
     press(client, placed["id"])
     task = connector(client, key, TASKS).json()["tasks"][0]
     connector(client, key, f"{TASKS}/{task['id']}", {"ref": REF, "number": "7"})
@@ -270,8 +379,18 @@ def test_accountant_drops_the_waybill_of_a_cancelled_order(client, key, people, 
     assert placed["id"] not in reasons(client)
     chat.login(client, people["accountant"])
     assert reasons(client) == {placed["id"]: ["drop_waybill"]}
+    assert connector(client, key, TASKS).json()["tasks"] == [watch(task["id"])]
+    # За 1 запуск коннектор смотрит не больше LOOKS накладных, а отмену 3 месяца назад не ищет.
+    with monkeypatch.context() as patch:
+        patch.setattr(service, "LOOKS", 0)
+        assert connector(client, key, TASKS).json()["tasks"] == []
+    long_ago = timezone.now() - timedelta(days=service.RECONCILE_DAYS + 1)
+    Order.objects.filter(pk=placed["id"]).update(stage_at=long_ago)
+    assert connector(client, key, TASKS).json()["tasks"] == []
+    Order.objects.filter(pk=placed["id"]).update(stage_at=timezone.now())
     RawRecord.objects.create(entity=SALE, key=REF, payload={"DeletionMark": True})
     assert reasons(client) == {} and view(client, placed)["onec_sale"]["left"] is False
+    assert connector(client, key, TASKS).json()["tasks"] == []
 
 
 def test_unpaid_mark_works_before_the_documents_too(client, people, placed):  # noqa: F811

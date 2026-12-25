@@ -5,7 +5,7 @@ import { expectedText } from "../deals";
 import { nameText } from "../dialogName";
 import { DOT, cleanNumber, formatDate, formatMoment } from "../format";
 import { problemText, useAgain, useList } from "../hooks";
-import { loadOrdersSetup, money, onecDebts, owesMore, payLeft } from "../orders";
+import { leftMark, loadOrdersSetup, money, onecDebts, owesMore } from "../orders";
 import { t } from "../strings";
 import type { ClientOrders, Order, OrderList, OrderRow, OrdersSetup } from "../types";
 import { ErrorLine, KeptOption, MoneyInput, Reading } from "../ui";
@@ -25,12 +25,7 @@ function OrderLines({ rows, onOpen }: { rows: OrderRow[]; onOpen: (id: number) =
             <b>{o.title(row.id)}</b>
             <StageMark stage={row.stage} deferral={row.deferral_days} />
             <small>
-              {[
-                money(row.total),
-                payLeft(row) && o.payLeft(payLeft(row)),
-                row.owner,
-                formatMoment(row.created_at),
-              ]
+              {[money(row.total), leftMark(row), row.owner, formatMoment(row.created_at)]
                 .filter(Boolean)
                 .join(DOT)}
             </small>

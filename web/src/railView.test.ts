@@ -156,7 +156,7 @@ test("имена разделов стоят, пока все разделы в�
 });
 
 test("в низком окне имя прячет только признак «не вошли»", () => {
-  const low = styles.split("@media (max-height: 609px) {")[1].split("\n}")[0];
+  const low = styles.split("@media (max-height: 663px) {")[1].split("\n}")[0];
   const rules = low.match(/^ {2}\S.*(?=\{)/gm) ?? [];
   expect(rules).toHaveLength(3);
   for (const rule of rules) expect(rule).toContain(".nav[data-tight] button");

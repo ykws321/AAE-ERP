@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { getJson } from "../api";
 import { problemText, useAgain } from "../hooks";
-import { onecPayText, stateText, whoText } from "../paycheck";
+import { onecPayText, stateText, stateTone, whoText } from "../paycheck";
 import { t } from "../strings";
 import type { OrderPay as Found } from "../types";
 import { OnecLate, Reading } from "../ui";
@@ -34,7 +34,7 @@ export default function OrderPay(props: { orderId: number }) {
       {check?.state !== "paid" && <OnecLate what="payments" />}
       {check && (
         <p className="pay-state">
-          <span className={`badge pay-${check.state}`}>{stateText(check)}</span>
+          <span className={`badge pay-${stateTone(check)}`}>{stateText(check)}</span>
           {who && <small>{who}</small>}
         </p>
       )}
@@ -44,7 +44,9 @@ export default function OrderPay(props: { orderId: number }) {
         </p>
       ))}
       {check?.hint && check.state !== "paid" && <p className="pay-hint">{p.found(check.hint)}</p>}
-      {payments.length === 0 && !check?.hint && <p className="muted">{p.orderPayNone}</p>}
+      {payments.length === 0 && !check?.hint && !check?.nothing_due && (
+        <p className="muted">{p.orderPayNone}</p>
+      )}
     </div>
   );
 }

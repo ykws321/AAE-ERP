@@ -7,6 +7,7 @@ import {
   PanelLeftClose,
   PanelLeftOpen,
   RefreshCw,
+  Search,
   TrendingUp,
   FlaskConical,
   MessageSquareWarning,
@@ -84,6 +85,7 @@ import {
   useUnread,
 } from "./hooks";
 import {
+  askList,
   forgetPlace,
   forgetSeen,
   leavePlace,
@@ -95,6 +97,8 @@ import {
   writePlace,
 } from "./place";
 import type { Card, Place } from "./place";
+import { findable } from "./find";
+import type { Go } from "./find";
 import { forgetTyped, watchLeaving } from "./typed";
 import Access from "./sections/Access";
 import Agent from "./sections/Agent";
@@ -116,6 +120,7 @@ import DealWindow from "./sections/DealWindow";
 import OrderWindow from "./sections/OrderWindow";
 import Products from "./sections/Products";
 import Documents from "./sections/Documents";
+import FindWindow from "./sections/FindWindow";
 import Orders from "./sections/Orders";
 import Payments from "./sections/Payments";
 import PayReminder from "./sections/PayReminder";
@@ -891,6 +896,12 @@ function Shell(props: { me: Me; newer: string; onRenew: () => void; onLogout: ()
     const card = takeCard();
     if (card) openLinked(card);
   }, [openLinked]);
+  // Общий поиск (T62, круг 100). word — прошлый поиск: по нему ищут снова.
+  const [finding, setFinding] = useState(false);
+  const [word, setWord] = useState("");
+  // Список открыли с другим текстом: раздел читает его заново, даже если уже стоит на экране.
+  const [listTurn, setListTurn] = useState(0);
+  const canFind = findable(me.menu).length > 0;
   const closeCards = useCallback(() => {
     setClientOpen(null);
     setOrderOpen(null);
@@ -948,6 +959,30 @@ function Shell(props: { me: Me; newer: string; onRenew: () => void; onLogout: ()
     },
     [leaveHere, show, section, views],
   );
+
+  const goFound = (go: Go, text: string) => {
+    setWord(text);
+    setFinding(false);
+    if ("card" in go) openLinked(go.card);
+    else if ("dialog" in go) openDialog(go.dialog);
+    else {
+      pick(go.section, go.view || undefined);
+      askList({ [go.field]: go.text });
+      setListTurn((value) => value + 1);
+    }
+  };
+  // Ctrl+K на любой раскладке. Открыто окно — в нём своё дело, поиск ждёт.
+  useEffect(() => {
+    if (!canFind) return;
+    const key = (event: KeyboardEvent) => {
+      if (event.code !== "KeyK" || !(event.ctrlKey || event.metaKey)) return;
+      if (event.altKey || event.shiftKey) return;
+      event.preventDefault();
+      if (!document.querySelector("dialog[open]")) setFinding(true);
+    };
+    window.addEventListener("keydown", key);
+    return () => window.removeEventListener("keydown", key);
+  }, [canFind]);
 
   // Раздел выбран в меню: прошлый экран всё равно уходит, и новая версия CRM встаёт вместе с ним.
   // Переход из карточки ведёт к своему объекту, его обновление потеряло бы.
@@ -1081,6 +1116,16 @@ function Shell(props: { me: Me; newer: string; onRenew: () => void; onLogout: ()
               <Mark />
               {/* Где я (T62): имя раздела. Имя компании стоит на входе и в колонке разделов. */}
               <p className="topbar-title">{sectionName(section, me.role) || t.company}</p>
+              {canFind && (
+                <button
+                  className="topbar-find"
+                  type="button"
+                  aria-label={t.find.title}
+                  onClick={() => setFinding(true)}
+                >
+                  <Search aria-hidden="true" />
+                </button>
+              )}
               {!me.viewed && (
                 <Account
                   me={me}
@@ -1096,6 +1141,17 @@ function Shell(props: { me: Me; newer: string; onRenew: () => void; onLogout: ()
                 <Mark />
                 <Brand />
               </div>
+              {canFind && (
+                <button
+                  className="rail-find"
+                  type="button"
+                  title={t.find.button}
+                  onClick={() => setFinding(true)}
+                >
+                  <Search aria-hidden="true" />
+                  <span>{t.find.title}</span>
+                </button>
+              )}
               <nav className="nav" aria-label={t.navLabel} ref={rail}>
                 <RailItems
                   entries={entries}
@@ -1158,7 +1214,7 @@ function Shell(props: { me: Me; newer: string; onRenew: () => void; onLogout: ()
                           <GoView.Provider value={goView}>
                             <ViewsSlot.Provider value={setViews}>
                               <StartView.Provider value={startView}>
-                                <main className={pageClass(section)} key={section}>
+                                <main className={pageClass(section)} key={`${section}|${listTurn}`}>
                                   {/* Склад (S64): отметки без связи ждут и уходят на сервер в любом разделе. */}
                                   {!me.viewed && me.actions.includes("orders.ship") && (
                                     <StockOutbox who={me.id} />
@@ -1274,6 +1330,16 @@ function Shell(props: { me: Me; newer: string; onRenew: () => void; onLogout: ()
                 </button>
               )}
             </nav>
+            {finding && (
+              <FindWindow
+                menu={me.menu}
+                icons={ICONS}
+                start={word}
+                sums={["orders.work", "orders.all"].some((code) => me.actions.includes(code))}
+                onGo={goFound}
+                onClose={() => setFinding(false)}
+              />
+            )}
             {more && (
               <Modal title={t.shell.moreTitle} onClose={() => setMore(false)}>
                 <nav className="more-groups" aria-label={t.navLabel}>

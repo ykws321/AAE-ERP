@@ -427,6 +427,17 @@ describe("память места", () => {
   };
   const seen = () => [m.seenTop(), m.seenValue("clients.text", "")];
 
+  test("список просят открыть с текстом: остальные отборы — как в новом списке", async () => {
+    go("clients", "list");
+    await leave({ "clients.text": "кафе", "clients.city": "Астана" }, 0);
+    m.askList({ "clients.text": "проба" });
+    // Прошлый город спрятал бы найденное.
+    expect(m.seenValue("clients.text", "")).toBe("проба");
+    expect(m.seenValue("clients.city", "")).toBe("");
+    m.forgetSeen();
+    expect(m.seenValue("clients.text", "")).toBe("");
+  });
+
   test("«Назад» возвращает отбор и прокрутку, новое место начинается с начала", async () => {
     go("clients", "list");
     await leave({ "clients.text": "кафе" }, 500);

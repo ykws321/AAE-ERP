@@ -16,6 +16,7 @@ from apps.audit.service import EVERYONE, named, record
 from apps.printing.service import pack_text
 from config.bases import Base
 from config.errors import ApiProblem
+from config.text import all_words
 
 from .models import (
     Price,
@@ -428,6 +429,11 @@ def _lacking(rows, lack: str):
     return rows.exclude(Exists(priced))
 
 
+def titled(text: str, path: str = "") -> Q:
+    """Условие «товар зовут так»: каждое слово, порядок любой. path — путь к товару, «product__»."""
+    return all_words(f"{path}name_key", name_key(text))
+
+
 def search_products(
     query: str = "", *, limit: int = 50, offset: int = 0, lack: str = ""
 ) -> tuple[list[Product], int]:
@@ -444,13 +450,7 @@ def search_products(
         condition = (
             Q(code__icontains=text) | Q(article__icontains=text) | Q(copies__code__icontains=text)
         )
-        words = name_key(text).split()
-        if words:
-            by_name = Q()
-            for word in words:
-                by_name &= Q(name_key__folded=word)
-            condition |= by_name
-        rows = rows.filter(condition).distinct()
+        rows = rows.filter(condition | titled(text)).distinct()
     total = rows.count()
     page = list(rows.prefetch_related("prices__price_type", "copies")[offset : offset + limit])
     return page, total

@@ -45,6 +45,13 @@ import WriteButton from "./WriteButton";
 
 const API = "/api/v1/claims";
 const c = t.claims;
+// Право, с которым делают шаг претензии. Закрытая шага не ждёт.
+const STEP_OF: Record<string, string> = {
+  accepted: "claims.create",
+  check: "claims.check",
+  decision: "claims.decide",
+  execution: "claims.execute",
+};
 const VIEWS = ["accepted", "check", "decision", "execution", "tell", "closed"] as const;
 type View = (typeof VIEWS)[number];
 
@@ -375,6 +382,7 @@ export function ClaimWindow(props: {
               </b>
               <span className="badge">{c.status[item.status]}</span>
               {item.late && <span className="badge late">{c.late}</span>}
+              {item.to_tell && <span className="badge status-active">{c.untold}</span>}
             </p>
             <p className="muted num">
               {[
@@ -494,6 +502,10 @@ export function ClaimWindow(props: {
           {/* Шаг стоит последним, у края окна: текст под ним — «Сохранено.» и номер документа
               1С — закрывала его полоса (T62, круг 74). */}
           <NoteLine note={note} />
+          {/* Шаг делает другой: окно говорит, чей он и что будет дальше (круг 98). */}
+          {STEP_OF[item.status] && !can(STEP_OF[item.status]) && (
+            <p className="muted">{c.hints[item.status]}</p>
+          )}
           {item.status === "accepted" && can("claims.create") && (
             <>
               <FaultLine fault={fault} at="/to-check" />

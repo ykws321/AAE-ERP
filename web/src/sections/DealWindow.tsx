@@ -4,7 +4,15 @@ import { UserRound } from "lucide-react";
 import { askFirst } from "../ask";
 import { getJson, postJson } from "../api";
 import type { Me } from "../api";
-import { agreedText, needsOutcome, needsSample, stageName, taskText, useDealsMeta } from "../deals";
+import {
+  agreedText,
+  eventText,
+  needsOutcome,
+  needsSample,
+  stageName,
+  taskText,
+  useDealsMeta,
+} from "../deals";
 import { nameText } from "../dialogName";
 import {
   DOT,
@@ -568,23 +576,14 @@ export default function DealWindow(props: {
         <section className="card-part">
           <h3>{t.deals.history}</h3>
           <ul className="events">
-            {deal.events.map((event, at) => {
-              const code = event.action.split(".")[1] ?? event.action;
-              const to =
-                typeof event.data.to === "string" ? stageName(deal.funnel, event.data.to) : "";
-              const why =
-                typeof event.data.reason === "string"
-                  ? (t.dealReasons[event.data.reason] ?? "")
-                  : "";
-              return (
-                <li key={at}>
-                  <span>{[t.dealEvents[code] ?? code, to, why].filter(Boolean).join(": ")}</span>
-                  <small className="num">
-                    {[formatMoment(event.at), event.by].filter(Boolean).join(DOT)}
-                  </small>
-                </li>
-              );
-            })}
+            {deal.events.map((event, at) => (
+              <li key={at}>
+                <span>{eventText(deal.funnel, event)}</span>
+                <small className="num">
+                  {[formatMoment(event.at), event.by].filter(Boolean).join(DOT)}
+                </small>
+              </li>
+            ))}
           </ul>
         </section>
       )}

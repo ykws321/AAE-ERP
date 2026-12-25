@@ -29,6 +29,8 @@ MACHINE_ROUTES = {
     "/onec/tasks/{task_id}": ConnectorAuth,
     # Печатная форма накладной в заказ (S90).
     "/onec/tasks/{task_id}/file": ConnectorAuth,
+    # Накладная, которую исправляют в 1С: её нынешние строки (T82).
+    "/onec/tasks/{task_id}/look": ConnectorAuth,
     "/onec/acts/{act_id}": ConnectorAuth,
     "/chat/hook": HookAuth,
 }
