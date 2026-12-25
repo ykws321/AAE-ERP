@@ -25,6 +25,7 @@ import {
   useSearch,
 } from "../hooks";
 import { FILE_TYPES, KIND_ICONS, LIBRARY_KINDS as KINDS, validLine } from "../library";
+import { opensInTab } from "../links";
 import { useKept } from "../place";
 import { t } from "../strings";
 import { onlyChanged, same } from "../typed";
@@ -63,9 +64,10 @@ function FileLines({ file }: { file: LibraryFile }) {
 }
 
 const fileLink = (file: LibraryFile) => ({
-  label: l.download,
-  icon: Download,
+  label: opensInTab(file.name) ? t.open : l.download,
+  icon: opensInTab(file.name) ? FileText : Download,
   href: `${API}/${file.id}/file`,
+  file: file.name,
 });
 
 // Карточка файла для чтения: роль без правки базы видит слова, не серые поля формы (T62).

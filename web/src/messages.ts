@@ -9,12 +9,19 @@ export const chooseHint = (dialogs: unknown[] | null): string =>
   dialogs?.length ? t.chat.choose : "";
 
 // Почему список диалогов пуст. Поиск без ответа не значит, что диалогов нет вовсе (T62).
-export function whyEmpty(kind: string, searched: boolean): string {
-  if (searched) return t.chat.nothingFound;
-  if (kind === "waiting") return t.roleDay.dialogsNone;
-  if (kind === "stuck") return t.chat.allSent;
-  return kind ? t.chat.nothingFound : t.chat.noDialogs;
+export function whyEmpty(kind: string, searched: boolean): { title: string; hint?: string } {
+  if (searched) return { title: t.chat.nothingFound };
+  if (kind === "waiting") return { title: t.roleDay.dialogsNone };
+  if (kind === "stuck") return { title: t.chat.allSent };
+  if (kind) return { title: t.chat.nothingFound };
+  return { title: t.chat.noDialogs, hint: t.chat.noDialogsHint };
 }
+
+// Номеров нет: кто может подключить — подключает, остальным номер даёт РОП.
+export const noNumbersText = (canConnect: boolean): { title: string; hint: string } =>
+  canConnect
+    ? { title: t.chat.noNumbers, hint: t.chat.noNumbersHint }
+    : { title: t.chat.noNumbersForYou, hint: t.chat.noNumbersForYouHint };
 
 // Сроки как в WhatsApp: правка текста 15 минут, удаление у всех 2 дня.
 export const EDIT_MS = 15 * 60 * 1000;

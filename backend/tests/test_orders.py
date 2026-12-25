@@ -569,7 +569,7 @@ def test_prepaid_order_goes_documents_payment_shipment_and_closes(client, people
     assert seen["total"] is None and seen["lines_items"][0]["price"] is None  # склад без цен
     assert seen["actions"] == ["pack", "missing", "ship", "picking"]
     sheet = client.get(f"{API}/{number}/picking")
-    assert sheet.status_code == 200 and sheet.content[:4] == b"%PDF"
+    assert sheet.status_code == 200 and sheet.getvalue()[:4] == b"%PDF"
     assert "attachment" in sheet["Content-Disposition"]
     order = post_json(client, f"{API}/{number}/shipped", {"note": "Забрал водитель"}).json()
     assert (order["stage"], order["shipped_by"], order["ship_note"]) == (
@@ -1156,13 +1156,15 @@ def test_order_copy_and_picking_list_have_the_right_content(client, people, kind
 
     order = confirmed(client, people, kinds, shop, cafe)
     copy = client.get(f"{API}/{order['id']}/copy")
-    text = "".join(page.extract_text() for page in pypdf.PdfReader(io.BytesIO(copy.content)).pages)
+    pages = pypdf.PdfReader(io.BytesIO(copy.getvalue())).pages
+    text = "".join(page.extract_text() for page in pages)
     assert f"Заказ № {order['id']}" in text and "Проба кондитерская" in text
     assert "2 × 13 кг = 26 кг" in text and "26 000" in text and "предоплата" in text
     assert client.get(f"{API}/{order['id']}/picking").status_code == 403  # лист сборки — склад
     chat.login(client, people["storekeeper"])
     sheet = client.get(f"{API}/{order['id']}/picking")
-    text = "".join(page.extract_text() for page in pypdf.PdfReader(io.BytesIO(sheet.content)).pages)
+    pages = pypdf.PdfReader(io.BytesIO(sheet.getvalue())).pages
+    text = "".join(page.extract_text() for page in pages)
     assert "Склад с документами" in text and "P-1" in text and "26 000" not in text
 
 

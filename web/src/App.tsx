@@ -124,6 +124,7 @@ import FindWindow from "./sections/FindWindow";
 import Orders from "./sections/Orders";
 import Payments from "./sections/Payments";
 import PayReminder from "./sections/PayReminder";
+import { PaperHost } from "./sections/PaperHost";
 import { guardDrop } from "./drop";
 import Prices from "./sections/Prices";
 import Profile from "./sections/Profile";
@@ -325,6 +326,7 @@ export default function App() {
             onLogout={() => setState({ kind: "anonymous" })}
           />
           <AskHost />
+          <PaperHost />
         </>
       )}
     </>
@@ -912,16 +914,17 @@ function Shell(props: { me: Me; newer: string; onRenew: () => void; onLogout: ()
   // На телефоне прокручивается каркас, на компьютере — страница.
   const shell = useRef<HTMLDivElement>(null);
   const leaveHere = useCallback(
-    () =>
+    (away = false) =>
       leavePlace(
         Math.max(shell.current?.scrollTop ?? 0, document.scrollingElement?.scrollTop ?? 0),
+        away,
       ),
     [],
   );
   const openDialog = useCallback(
     (dialogId: number, text = "", kind = "") => {
       // «Написать» из самих «Сообщений» места не меняет.
-      if (section !== "chat") leaveHere();
+      if (section !== "chat") leaveHere(true);
       setChatStart({ id: dialogId, text, kind });
       setChatTurn((turn) => turn + 1);
       setSection("chat");
@@ -952,7 +955,7 @@ function Shell(props: { me: Me; newer: string; onRenew: () => void; onLogout: ()
   // Переход человека: «Назад» вернёт его к той же строке (D-252).
   const pick = useCallback(
     (code: string, view?: string) => {
-      leaveHere();
+      leaveHere(code !== section);
       // Ссылка в другое представление этого же раздела — такой же переход (T62, круг 78).
       if (code === section && view && views && view !== views.current) byHand.current = true;
       show(code, view);

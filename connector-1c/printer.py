@@ -105,16 +105,19 @@ class Printer:
         if not GUID.match(str(ref)):
             raise ValueError("ссылка документа не похожа на GUID")
         conn = self.conn
-        manager = conn.Документы.РеализацияТоваровУслуг
-        document = manager.ПолучитьСсылку(conn.NewObject("УникальныйИдентификатор", ref))
+        document = conn.Документы.РеализацияТоваровУслуг.ПолучитьСсылку(
+            conn.NewObject("УникальныйИдентификатор", ref))  # fmt: skip
         if document.Пустая():
             raise ValueError("документа нет в 1С")
-        objects = conn.NewObject("Массив")
-        objects.Добавить(document)
-        collection = conn.УправлениеПечатью.ПодготовитьКоллекциюПечатныхФорм(forms)
-        output = conn.УправлениеПечатью.ПодготовитьСтруктуруПараметровВывода()
-        manager.Печать(objects, conn.NewObject("Структура"), collection,
-                       conn.NewObject("СписокЗначений"), output)  # fmt: skip
+        return self._form("Документ.РеализацияТоваровУслуг", forms, document)
+
+    def _form(self, manager: str, forms: str, ref) -> bytes:
+        """Форма так, как её собирает окно печати 1С: СформироватьПечатныеФормы. Менеджер
+        документа напрямую оставлял на листе рамки пустых подписей и печати (T87)."""
+        conn = self.conn
+        made = conn.УправлениеПечатью.СформироватьПечатныеФормы(
+            manager, forms, self._array([ref]), conn.NewObject("Структура"))  # fmt: skip
+        collection = made.КоллекцияПечатныхФорм
         for index in range(collection.Количество()):
             sheet = collection.Получить(index).ТабличныйДокумент
             if sheet is not None and sheet.ВысотаТаблицы:
@@ -138,7 +141,8 @@ class Printer:
             raise ActRefused("client_not_in_onec", "клиента нет в 1С")
         document = self._act_by_marker(marker, counterparty) or self._new_act(
             counterparty, start, end, marker, today)  # fmt: skip
-        return str(document.Номер), self._print_act(document.Ссылка)
+        form = self._form("Документ.АктСверкиВзаиморасчетов", ACT_FORM, document.Ссылка)
+        return str(document.Номер), form
 
     def _query(self, text: str, **params):
         query = self.conn.NewObject("Запрос")
@@ -209,19 +213,6 @@ class Printer:
         for value in values:
             array.Добавить(value)
         return array
-
-    def _print_act(self, ref) -> bytes:
-        conn = self.conn
-        collection = conn.УправлениеПечатью.ПодготовитьКоллекциюПечатныхФорм(ACT_FORM)
-        output = conn.УправлениеПечатью.ПодготовитьСтруктуруПараметровВывода()
-        conn.Документы.АктСверкиВзаиморасчетов.Печать(
-            self._array([ref]), conn.NewObject("Структура"), collection,
-            conn.NewObject("СписокЗначений"), output)  # fmt: skip
-        for index in range(collection.Количество()):
-            sheet = collection.Получить(index).ТабличныйДокумент
-            if sheet is not None and sheet.ВысотаТаблицы:
-                return self._save(sheet)
-        raise ValueError(f"1С не дала форму {ACT_FORM}")
 
     def _save(self, sheet) -> bytes:
         handle, name = tempfile.mkstemp(prefix=f"aae-{os.getpid()}-", suffix=".pdf")

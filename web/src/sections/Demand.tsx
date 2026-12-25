@@ -5,6 +5,7 @@ import { getJson, postJson } from "../api";
 import { DOT, cleanNumber, formatCount, formatMoment, momentFact, plainNumber } from "../format";
 import { problemText, refusal, useAgain, useSearch, PICK } from "../hooks";
 import { OpenDialog, OpenSection } from "../nav";
+import { useKept } from "../place";
 import { t } from "../strings";
 import type {
   OrderLine,
@@ -232,7 +233,7 @@ const ASKS_SHOWN = 3;
 export function AskBlock(props: { turn: number; onChanged: () => void }) {
   const [rows, setRows] = useState<ProductAsk[]>([]);
   const [open, setOpen] = useState<{ row: ProductAsk; wait: boolean } | null>(null);
-  const [all, setAll] = useState(false);
+  const [all, setAll] = useKept("day.asks", false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [fault, setFault] = useState<Fault>(null);

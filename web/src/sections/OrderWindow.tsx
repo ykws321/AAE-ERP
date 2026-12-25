@@ -5,8 +5,8 @@ import {
   ClipboardCheck,
   CloudOff,
   Copy,
-  FileDown,
   FileOutput,
+  FileText,
   FileUp,
   Minus,
   PackageCheck,
@@ -36,6 +36,7 @@ import {
   useSearch,
   PICK,
 } from "../hooks";
+import { fileLook, opensInTab } from "../links";
 import {
   isNoLink,
   OUTBOX_EVENT,
@@ -1127,10 +1128,17 @@ function OrderActions(props: {
     {
       key: "picking",
       label: o.actions.picking,
-      icon: FileDown,
+      icon: FileText,
       href: `${API}/${order.id}/picking`,
+      file: ".pdf",
     },
-    { key: "send", label: o.copy, icon: FileDown, href: `${API}/${order.id}/copy` },
+    {
+      key: "send",
+      label: o.copy,
+      icon: FileText,
+      href: `${API}/${order.id}/copy`,
+      file: ".pdf",
+    },
     {
       key: "extend",
       label: o.actions.extend,
@@ -1796,8 +1804,8 @@ function Files(props: { order: Order; canSend: boolean; onSend: () => void }) {
                     .join(DOT)}
                 </small>
               </span>
-              <a className="link" href={`${API}/${order.id}/files/${item.id}`} download>
-                {o.download}
+              <a className="link" {...fileLook(`${API}/${order.id}/files/${item.id}`, item.name)}>
+                {opensInTab(item.name) ? t.open : o.download}
               </a>
             </li>
           ))}

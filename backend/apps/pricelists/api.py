@@ -3,11 +3,12 @@
 from datetime import date, datetime
 from decimal import Decimal
 
-from django.http import FileResponse, HttpResponse
+from django.http import HttpResponse
 from django.utils.http import content_disposition_header
 from ninja import Query, Router, Schema
 
 from apps.accounts.permissions import has_action, require_action, require_section
+from config import files
 
 from . import render, service
 
@@ -482,7 +483,7 @@ def history(request, filters: Query[HistoryFilter]):
 @router.get("/history/{sending_id}/file")
 @require_section("prices")
 @require_action("prices.history")
-def history_file(request, sending_id: int):
+def history_file(request, sending_id: int, view: bool = False):
     """Тот файл, который получил клиент."""
     path, name, mime = service.sending_file(sending_id)
-    return FileResponse(path.open("rb"), as_attachment=True, filename=name, content_type=mime)
+    return files.answer(path, name, mime, view=view)

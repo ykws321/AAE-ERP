@@ -139,10 +139,36 @@ test("в заказе видно, какой документ есть, до к�
   expect(late.map((one) => one.textContent)).toEqual([l.expired("22.12.2026")]);
   const links = [...document.querySelectorAll<HTMLAnchorElement>(".order-quality a")];
   expect(links.map((one) => one.getAttribute("href"))).toEqual([
-    "/api/v1/orders/7/quality-file/1",
-    "/api/v1/orders/7/quality-file/2",
+    "/api/v1/orders/7/quality-file/1?view=1",
+    "/api/v1/orders/7/quality-file/2?view=1",
+  ]);
+  expect(links.map((one) => [one.target, one.textContent])).toEqual([
+    ["_blank", t.open],
+    ["_blank", t.open],
   ]);
   expect(sent("/seen")).toEqual([]);
+});
+
+// РОП печатает накладные. Файл только скачивался: бумагу искали в загрузках (T87, D-322).
+test("бумагу заказа открывает вкладка: там её смотрят и печатают; таблицу скачивают", async () => {
+  const file = (id: number, name: string) => ({ id, name, kind: "waybill", added_at: AT });
+  const files = [file(1, "Накладная 1.pdf"), file(2, "скан.JPG"), file(3, "Счёт.xlsx")];
+  await openOrder(null, { files, actions: ["picking"] });
+  const links = [...document.querySelectorAll<HTMLAnchorElement>("dialog .merges a")];
+  const look = (one: HTMLAnchorElement) => [
+    one.textContent,
+    one.getAttribute("href"),
+    one.target,
+    one.hasAttribute("download"),
+  ];
+  const url = "/api/v1/orders/7/";
+  expect(links.map(look)).toEqual([
+    [t.open, `${url}files/1?view=1`, "_blank", false],
+    [t.open, `${url}files/2?view=1`, "_blank", false],
+    [t.orders.download, `${url}files/3`, "", true],
+  ]);
+  const sheet = document.querySelector<HTMLAnchorElement>('a[href*="picking"]')!;
+  expect(look(sheet)).toEqual([t.orders.actions.picking, `${url}picking?view=1`, "_blank", false]);
 });
 
 test("нет документов у 2 товаров: 1 нажатие просит оба, отправлять пока нечего", async () => {
@@ -311,7 +337,7 @@ test("в «Товарах» виден документ; отбор «Без д�
     });
   await open(["library.edit"]);
   const links = [...document.querySelectorAll<HTMLAnchorElement>('a[href*="/library/"]')];
-  expect(links.map((one) => one.getAttribute("href"))).toEqual(["/api/v1/library/4/file"]);
+  expect(links.map((one) => one.getAttribute("href"))).toEqual(["/api/v1/library/4/file?view=1"]);
   expect(links[0].parentElement!.className).toContain("late-line");
   const lacks = () => [...document.querySelectorAll("option")].map((one) => one.value);
   expect(lacks()).toContain("no_quality");

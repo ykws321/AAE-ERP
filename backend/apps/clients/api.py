@@ -4,7 +4,6 @@ from datetime import date, datetime
 from decimal import Decimal
 from typing import Literal
 
-from django.http import FileResponse
 from django.utils import timezone
 from ninja import File, Query, Router, Schema
 from ninja.files import UploadedFile
@@ -619,9 +618,7 @@ def see_acts(request, client_id: int):
 @router.get("/{client_id}/acts/{act_id}/file")
 @require_section("clients")
 @require_action("clients.act")
-def act_file(request, client_id: int, act_id: int):
+def act_file(request, client_id: int, act_id: int, view: bool = False):
     service.get_client(client_id)
     relative, name = onec.act_file(client_id, act_id)
-    path = files.path_of(relative)
-    return FileResponse(path.open("rb"), as_attachment=True, filename=name,
-                        content_type="application/pdf")  # fmt: skip
+    return files.answer(files.path_of(relative), name, "application/pdf", view=view)

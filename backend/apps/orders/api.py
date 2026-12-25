@@ -4,14 +4,13 @@ from datetime import date, datetime
 from decimal import Decimal
 from typing import Literal
 
-from django.http import FileResponse, HttpResponse
-from django.utils.http import content_disposition_header
 from ninja import Field, File, Form, Query, Router, Schema
 from ninja.files import UploadedFile
 from pydantic import StrictBool
 
 from apps.accounts.permissions import require_action, require_section
 from apps.channels import service as channels
+from config import files
 
 from . import service
 
@@ -495,12 +494,6 @@ def _out(request, order, skipped: int = 0) -> dict:
     return {**service.view(request.user, order), "skipped": skipped}
 
 
-def _pdf(data: bytes, name: str) -> HttpResponse:
-    response = HttpResponse(data, content_type=service.render.MIME)
-    response["Content-Disposition"] = content_disposition_header(True, name)
-    return response
-
-
 @router.get("/setup", response=SetupOut)
 @require_section("orders")
 def setup(request):
@@ -728,17 +721,17 @@ def add_document(request, order_id: int, file: File[UploadedFile], kind: Form[st
 
 @router.get("/{order_id}/files/{file_id}")
 @require_section("orders")
-def download(request, order_id: int, file_id: int):
+def download(request, order_id: int, file_id: int, view: bool = False):
     path, name, mime = service.file_of(request.user, order_id, file_id)
-    return FileResponse(path.open("rb"), as_attachment=True, filename=name, content_type=mime)
+    return files.answer(path, name, mime, view=view)
 
 
 @router.get("/{order_id}/quality-file/{file_id}")
 @require_section("orders")
-def quality_file(request, order_id: int, file_id: int):
+def quality_file(request, order_id: int, file_id: int, view: bool = False):
     """Документ о качестве товара этого заказа (D-310)."""
     path, name, mime = service.quality_file(request.user, order_id, file_id)
-    return FileResponse(path.open("rb"), as_attachment=True, filename=name, content_type=mime)
+    return files.answer(path, name, mime, view=view)
 
 
 @router.post("/{order_id}/quality/ask", response=OrderOut)
@@ -879,13 +872,13 @@ def change_purchase(request, order_id: int, body: PurchaseChangeIn):
 
 @router.get("/{order_id}/picking")
 @require_section("orders")
-def picking(request, order_id: int):
+def picking(request, order_id: int, view: bool = False):
     data, name = service.picking(request.user, order_id)
-    return _pdf(data, name)
+    return files.answer(data, name, service.render.MIME, view=view)
 
 
 @router.get("/{order_id}/copy")
 @require_section("orders")
-def copy(request, order_id: int):
+def copy(request, order_id: int, view: bool = False):
     data, name = service.copy(request.user, order_id)
-    return _pdf(data, name)
+    return files.answer(data, name, service.render.MIME, view=view)

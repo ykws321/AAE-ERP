@@ -28,6 +28,13 @@ class Row:
         self.ТабличныйДокумент = sheet
 
 
+class Made:
+    """Ответ «СформироватьПечатныеФормы»: структура с коллекцией форм."""
+
+    def __init__(self, collection):
+        self.КоллекцияПечатныхФорм = collection
+
+
 class Collection:
     def __init__(self, sheets):
         self.rows = [Row(sheet) for sheet in sheets]
@@ -59,16 +66,10 @@ class FakeCom:
                 com.calls.append(("ref", uid))
                 return Ref(com.missing)
 
-            def Печать(self, objects, params, forms, printed, output):
-                com.calls.append(("print", objects))
-
         class Print:
-            def ПодготовитьКоллекциюПечатныхФорм(self, names):
-                com.calls.append(("forms", names))
-                return com.collection
-
-            def ПодготовитьСтруктуруПараметровВывода(self):
-                return {}
+            def СформироватьПечатныеФормы(self, manager, names, objects, params):
+                com.calls.append(("forms", manager, names, len(objects)))
+                return Made(com.collection)
 
         self.Документы = type("Docs", (), {"РеализацияТоваровУслуг": Manager()})()
         self.УправлениеПечатью = Print()
@@ -89,7 +90,8 @@ class PrinterPdf(unittest.TestCase):
         self.assertEqual(empty.saved, [])
         self.assertFalse(Path(filled.saved[0]).exists())
         self.assertIs(filled.АвтоМасштаб, True)  # З-2 шире листа: 1 страница, а не 2
-        self.assertIn(("forms", "НакладнаяЗ2"), com.calls)
+        # Как окно печати 1С. Менеджер документа напрямую оставлял рамки пустых подписей (T87).
+        self.assertIn(("forms", "Документ.РеализацияТоваровУслуг", "НакладнаяЗ2", 1), com.calls)
         self.assertIn(("ref", ("УникальныйИдентификатор", REF)), com.calls)
 
     def test_no_form_missing_document_and_bad_ref_are_errors(self):

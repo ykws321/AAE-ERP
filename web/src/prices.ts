@@ -135,17 +135,6 @@ export function stateBadge(state: string): string {
   return "";
 }
 
-// Файл с сервера уходит в загрузки браузера под своим именем.
-export function saveFile(blob: Blob, name: string): void {
-  const link = document.createElement("a");
-  link.href = URL.createObjectURL(blob);
-  link.download = name;
-  document.body.append(link);
-  link.click();
-  link.remove();
-  window.setTimeout(() => URL.revokeObjectURL(link.href), 1000);
-}
-
 // Подсказка раздела по правам: «Отправьте» видит тот, у кого есть кнопка «Отправить клиенту».
 // Права ещё не пришли — подсказки нет, чтобы текст не менялся на глазах.
 export function pricesHint(setup: Pick<PriceSetup, "can_send"> | null): string | undefined {

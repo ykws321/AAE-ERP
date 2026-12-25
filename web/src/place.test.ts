@@ -250,6 +250,150 @@ describe("запись в адресе", () => {
     expect([hash(), opened, visits]).toEqual(["#/orders/list", [], ["#/orders/list"]]);
   });
 
+  test("из открытой карточки ушли в другой раздел: «Назад» ведёт в неё, затем в заказ под ней", async () => {
+    // Каркас снимает окна, когда показывает другой раздел.
+    const windows = [m.openLayer(() => undefined, order), m.openLayer(() => undefined, client)];
+    m.leavePlace(300, true);
+    for (const close of windows) close();
+    go("chat", "dialogs");
+    expect(hash()).toBe("#/chat/dialogs");
+    await back();
+    expect([hash(), opened]).toEqual(["#/orders/list/client-7", ["client-7"]]);
+    expect(m.seenTop()).toBe(300);
+    await back();
+    expect([hash(), opened]).toEqual(["#/orders/list/order-325", ["client-7", "order-325"]]);
+    await back();
+    expect([hash(), opened.length]).toEqual(["#/orders/list", 2]);
+    await back();
+    expect(hash()).toBe("#/my_day/all");
+  });
+
+  test("меню карточки закрылось само: новый раздел занимает его запись, карточка остаётся", async () => {
+    const card = m.openLayer(() => undefined, client);
+    const menu = m.openLayer(() => undefined);
+    menu();
+    m.leavePlace(0, true);
+    card();
+    go("chat", "dialogs");
+    await back();
+    expect([hash(), opened]).toEqual(["#/orders/list/client-7", ["client-7"]]);
+    await back();
+    expect([hash(), opened.length]).toEqual(["#/orders/list", 1]);
+  });
+
+  test("телефон: из карточки открыли диалог, «Назад» возвращает в карточку за 1 шаг", async () => {
+    const card = m.openLayer(() => undefined, client);
+    m.leavePlace(0, true);
+    card();
+    // Диалог на телефоне лежит поверх списка и встаёт раньше, чем каркас записал новое место.
+    const closed = vi.fn();
+    m.openLayer(closed);
+    go("chat", "dialogs");
+    expect(hash()).toBe("#/chat/dialogs");
+    await back();
+    expect([hash(), opened, closed.mock.calls.length]).toEqual([
+      "#/orders/list/client-7",
+      ["client-7"],
+      1,
+    ]);
+    await back();
+    expect([hash(), opened.length]).toEqual(["#/orders/list", 1]);
+  });
+
+  test("ушли из меню карточки: лишнего шага нет, «Назад» ведёт в карточку", async () => {
+    const windows = [m.openLayer(() => undefined, client), m.openLayer(() => undefined)];
+    const length = window.history.length;
+    m.leavePlace(0, true);
+    for (const close of windows) close();
+    go("chat", "dialogs");
+    expect(window.history.length).toBe(length);
+    await back();
+    expect([hash(), opened]).toEqual(["#/orders/list/client-7", ["client-7"]]);
+  });
+
+  test("под карточкой сменили представление раздела: карточка закрыта, в адресе её нет", async () => {
+    const close = m.openLayer(() => undefined, client);
+    m.leavePlace(0);
+    close();
+    expect(hash()).toBe("#/orders/list");
+    go("orders", "waiting");
+    await back();
+    expect([hash(), opened]).toEqual(["#/orders/list", []]);
+  });
+
+  test("ушли из окна без адреса: «Назад» ведёт к списку, лишней записи нет", async () => {
+    const close = m.openLayer(() => undefined);
+    const length = window.history.length;
+    m.leavePlace(0, true);
+    close();
+    go("chat", "dialogs");
+    expect(window.history.length).toBe(length);
+    await back();
+    expect([hash(), opened]).toEqual(["#/orders/list", []]);
+  });
+
+  test("«Вперёд» к карточке поверх заказа: крестик заказа убирает его из адреса", async () => {
+    const close = m.openLayer(() => undefined, order);
+    m.openLayer(() => undefined, client);
+    await back();
+    window.history.forward();
+    await settle();
+    expect([hash(), opened]).toEqual(["#/orders/list/client-7", ["client-7"]]);
+    await back();
+    close();
+    expect(hash()).toBe("#/orders/list");
+  });
+
+  test("«Назад» к карточке и «Вперёд» в раздел: карточка не теряется", async () => {
+    const card = m.openLayer(() => undefined, client);
+    m.leavePlace(0, true);
+    card();
+    go("chat", "dialogs");
+    let shut = () => undefined as void;
+    stop?.();
+    // Каркас: показал другой раздел — снял окна.
+    stop = m.watchBack((place) => {
+      const next = place?.card ? m.takeCard() : null;
+      const other = place?.section !== m.readPlace(screen)?.section;
+      screen = place ? m.placeHash({ ...place, card: undefined }) : "";
+      if (other) shut();
+      shut = () => undefined;
+      if (next) {
+        opened.push(`${next.kind}-${next.id}`);
+        shut = m.openLayer(() => undefined, next);
+      }
+      return other || next !== null;
+    });
+    for (let step = 1; step <= 2; step += 1) {
+      await back();
+      expect([hash(), opened.length]).toEqual(["#/orders/list/client-7", step]);
+      window.history.forward();
+      await settle();
+      expect(hash()).toBe("#/chat/dialogs");
+    }
+  });
+
+  test("после возврата крестик убирает карточку из адреса, следующее место занимает её запись", async () => {
+    const card = m.openLayer(() => undefined, client);
+    m.leavePlace(0, true);
+    card();
+    go("chat", "dialogs");
+    let shut = () => undefined as void;
+    stop?.();
+    stop = m.watchBack((place) => {
+      const next = place?.card ? m.takeCard() : null;
+      screen = place ? m.placeHash({ ...place, card: undefined }) : "";
+      if (next) shut = m.openLayer(() => undefined, next);
+      return true;
+    });
+    await back();
+    shut();
+    expect(hash()).toBe("#/orders/list");
+    const length = window.history.length;
+    go("claims", "work");
+    expect(window.history.length).toBe(length);
+  });
+
   test("запись закрытого окна занял другой заказ: его «Вперёд» открывает", async () => {
     const close = m.openLayer(() => undefined, client);
     m.openLayer(() => undefined)();

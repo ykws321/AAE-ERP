@@ -170,8 +170,9 @@ test("1С ответила на запрос акта: строка дня от�
   const reads = () => net.asked.filter((one) => one.startsWith(`${API}/today `)).length;
   const before = reads();
   await act(async () => rows[0].querySelector("button")!.click());
-  const file = document.querySelector<HTMLAnchorElement>("dialog a[download]")!;
-  expect(file.getAttribute("href")).toBe(`${API}/clients/7/acts/5/file`);
+  const file = document.querySelector<HTMLAnchorElement>("dialog .act-list a")!;
+  expect(file.getAttribute("href")).toBe(`${API}/clients/7/acts/5/file?view=1`);
+  expect([file.target, file.textContent]).toEqual(["_blank", t.open]); // во вкладке и печатают
   expect(net.posts).toEqual([`${API}/clients/7/acts/seen`]);
   expect(reads()).toBe(before + 1);
   // Следующий шаг — написать клиенту или открыть его карточку.

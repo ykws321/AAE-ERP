@@ -1105,13 +1105,39 @@ def update(user, order_id: int, data: dict, *, request=None) -> Order:
     return order
 
 
-def _hold(order: Order) -> None:
+def _hold_until(order: Order) -> datetime:
     """Резерв на 3 дня. Клиенту назвали день отгрузки позже — до конца этого дня (D-306): иначе
     обещанный товар ушёл бы другому клиенту."""
     until = timezone.now() + timedelta(days=RESERVE_DAYS)
     if order.ship_on:
         until = max(until, timezone.make_aware(datetime.combine(order.ship_on, time(23, 59))))
-    order.reserved_until, order.reserve_released_at = until, None
+    return until
+
+
+def _hold(order: Order) -> None:
+    order.reserved_until, order.reserve_released_at = _hold_until(order), None
+
+
+def _regain(order: Order) -> bool:
+    """Снятый резерв встаёт заново, если товар никто не взял. Замок товара: 2 заказа не получат
+    1 остаток одновременно."""
+    catalog.lock_products(order.lines.values_list("product_id", flat=True))
+    if _taken(order):
+        return False
+    _hold(order)
+    return True
+
+
+def _awaits_goods(order: Order) -> bool:
+    """Товар заказа ещё на складе: о резерве говорят только здесь. Отгрузили, закрыли, отменили —
+    «Резерв снят» ничего не просит."""
+    return order.stage in HELD and order.shipped_at is None
+
+
+def _released(order: Order) -> bool:
+    """Резерв снят, и товар заказа ничто не держит. Коробка держит: у неё снова есть срок."""
+    freed = order.reserve_released_at is not None and order.reserved_until is None
+    return freed and _awaits_goods(order)
 
 
 def _taken(order: Order) -> int:
@@ -1477,11 +1503,12 @@ def extend_reserve(user, order_id: int, *, request=None) -> Order:
         _moving(order)
         if order.shipped_at:
             raise ApiProblem(409, "bad_stage")
-        if order.reserve_released_at:
-            catalog.lock_products(order.lines.values_list("product_id", flat=True))
-            if _taken(order):
+        # Собранная коробка держит свой товар сама: его никто не взял.
+        if order.reserve_released_at and not order.packed_at:
+            if not _regain(order):
                 raise ApiProblem(409, "stock_taken")
-        _hold(order)
+        else:
+            _hold(order)
         order.save(update_fields=["reserved_until", "reserve_released_at", "updated_at"])
     record("orders.reserve_extended", actor=user, request=request, obj=order)
     return order
@@ -1711,6 +1738,8 @@ def _sale_payload(order: Order, lines: list[Line], base: str) -> dict:
         "order": order.pk,
         "client": ref,
         "comment": f"CRM заказ №{order.pk}",
+        # З-2 печатает имя в графе «Ответственный за поставку» (T87). Почта вместо имени не идёт.
+        "manager": order.owner.get_full_name() if order.owner else "",
         # Режим на момент нажатия (A-022): True — коннектор проводит документ.
         "post": onec_post(),
         "lines": [
@@ -1946,8 +1975,8 @@ def _pay(order: Order, user) -> None:
     """Оплата заказа: отгруженный закрывается, предоплата идёт к отгрузке."""
     order.paid_at, order.paid_by = timezone.now(), user
     # Деньги держат товар. Его уже взял другой заказ — «Резерв снят» остаётся у менеджера делом.
-    if order.reserve_released_at and not order.shipped_at and not _taken(order):
-        _hold(order)
+    if order.reserve_released_at and not order.shipped_at:
+        _regain(order)
     if order.shipped_at:
         _close(order)
     elif order.stage == Stage.PAYMENT:
@@ -2052,8 +2081,14 @@ def set_paid(order_id: int, *, paid: bool, actor=None, source: str = "", refunde
 
 def set_left(order_id: int, *, paid: Decimal, left: Decimal | None) -> None:
     """Часть оплаты и остаток долга из 1С (T78): их считают долг, лимит и напоминание клиенту.
-    Время правки заказа не меняется: открытую форму менеджера часть оплаты не закрывает."""
-    Order.objects.filter(pk=order_id).update(paid_sum=paid, left_sum=left)
+    Время правки заказа не меняется: открытую форму менеджера часть оплаты не закрывает.
+    Часть оплаты держит товар, как и вся (D-306): снятый резерв встаёт заново."""
+    with transaction.atomic():
+        order = Order.objects.select_for_update().get(pk=order_id)
+        order.paid_sum, order.left_sum = paid, left
+        if paid and order.reserve_released_at and _awaits_goods(order):
+            _regain(order)
+        order.save(update_fields=["paid_sum", "left_sum", "reserved_until", "reserve_released_at"])
 
 
 def set_goods_back(order_id: int, *, whole: bool) -> bool:
@@ -2132,11 +2167,16 @@ def pack(user, order_id: int, *, packed: bool = True, seen: str | None = None,
                 raise ApiProblem(409, "missing_lines")
             order.packed_at, order.packed_by = timezone.now(), user
             order.old_box, order.apart_at = None, None
+            if order.reserve_released_at:  # товар в коробке занят, срок ждёт менеджер (D-306)
+                order.reserved_until = _hold_until(order)
         elif order.packed_at is None:
             return order  # уже в сборке: менять нечего
         else:
             order.packed_at, order.packed_by = None, None
-        order.save(update_fields=["packed_at", "packed_by", "old_box", "apart_at"])
+            if order.reserve_released_at:  # держала только коробка: товар снова свободен
+                order.reserved_until = None
+        order.save(update_fields=["packed_at", "packed_by", "old_box", "apart_at",
+                                  "reserved_until"])  # fmt: skip
     record("orders.packed" if packed else "orders.unpacked", actor=user, request=request,
            obj=order)  # fmt: skip
     return order
@@ -2510,7 +2550,7 @@ def row_out(order: Order, reasons: Iterable[str] = (), *, prices: bool = True) -
         "created_at": order.created_at,
         "due_on": order.due_on,
         "reserved_until": order.reserved_until,
-        "reserve_released": bool(order.reserve_released_at),
+        "reserve_released": _released(order),
         "returned": order.stage == Stage.DRAFT and bool(order.approval_note),
         "refund_asked": order.stage in HELD and order.refund_asked_at is not None,
         "ship_on": order.ship_on,

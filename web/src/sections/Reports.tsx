@@ -14,7 +14,7 @@ import {
 import { planMonth, tilePlace } from "../dayViews";
 import { OpenSection, useViews, StartView } from "../nav";
 import { useKept } from "../place";
-import { saveFile } from "../prices";
+import { saveFile } from "../papers";
 import {
   asCards,
   cellText,

@@ -5,6 +5,7 @@ import { getJson, postJson } from "../api";
 import { actPeriod, actStatus, actWaiting, defaultPeriod } from "../acts";
 import { today } from "../format";
 import { actsMoved, problemText, useAgain, useOnScreen } from "../hooks";
+import { fileLook } from "../links";
 import { t } from "../strings";
 import { windowSaved } from "../typed";
 import type { ClientAct } from "../types";
@@ -121,8 +122,8 @@ export default function ActPart(props: { clientId: number }) {
                 {actStatus(act)}
               </span>
               {act.status === "done" && (
-                <a className="link" href={`${url}/${act.id}/file`} download>
-                  {a.download}
+                <a className="link" {...fileLook(`${url}/${act.id}/file`, ".pdf")}>
+                  {t.open}
                 </a>
               )}
             </li>

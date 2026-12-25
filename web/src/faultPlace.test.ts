@@ -148,6 +148,7 @@ describe("сторож места ошибки", () => {
       "./sections/Access.tsx",
       "./sections/Agent.tsx",
       "./sections/AgentSkills.tsx",
+      "./sections/BonusGrids.tsx",
       "./sections/Buyers.tsx",
       "./sections/CatalogQueue.tsx",
       "./sections/Claims.tsx",
@@ -276,6 +277,13 @@ const pairs = {
     ...{ low: side(id * 10), high: side(id * 10 + 1) },
   })),
 };
+const grids = {
+  ...{ people: [], can_edit: true, can_activate: true },
+  grids: two.map((id) => ({
+    ...{ id, name: `Сетка ${id}`, status: "draft", rules: [], since: null, until: null },
+    updated_at: "2026-12-01T10:00:00Z",
+  })),
+};
 let posts: string[] = [];
 vi.mock("./api", async (load) => {
   const real = await load<typeof import("./api")>();
@@ -316,6 +324,7 @@ vi.mock("./api", async (load) => {
         return Promise.resolve({ state: "ready", built_at: null, messages: 0, facts: [fact] });
       if (path.endsWith("/console/onec")) return Promise.resolve(onec);
       if (path.endsWith("/prices/hints")) return Promise.resolve(hints);
+      if (path.endsWith("/plans/grids")) return Promise.resolve(grids);
       return Promise.resolve([]);
     },
   };
@@ -568,4 +577,28 @@ test("строка заказа у склада: количество справ
   expect(css.replace(/\s+/g, " ")).toContain(
     ".order-lines.read .order-line:not(:has(.order-line-price)) .order-line-qty { grid-row: 1; grid-column: 3; }",
   );
+});
+
+// Строка ошибки стояла внизу длинного окна: «Копия» не вышла, а человек этого не видел (круг 101).
+test("сетки бонусов: отказ «Копии» и «Удалить» стоит в строке своей сетки", async () => {
+  const { default: BonusGrids } = await import("./sections/BonusGrids");
+  await show(createElement(BonusGrids, { today: "2026-12-25", onClose: () => undefined }));
+  const press = (name: string, at: number) =>
+    act(async () =>
+      [...document.querySelectorAll("button")]
+        .filter((one) => one.textContent === name)
+        [at].click(),
+    );
+  const rows = () => errors().map((one) => one.closest("li")?.querySelector("b")!.textContent);
+  await press(t.bonus.copy, 0);
+  expect(rows()).toEqual(["Сетка 1"]);
+  setAsker(() => Promise.resolve(true));
+  await press(t.bonus.remove, 1);
+  setAsker(null);
+  expect(posts).toEqual(["/api/v1/plans/grids/1/copy", "/api/v1/plans/grids/2/delete"]);
+  expect(rows()).toEqual(["Сетка 2"]);
+  // Открыли сетку и вернулись: прежний отказ не ждёт в списке.
+  await press(t.bonus.open, 0);
+  await press(t.bonus.back, 0);
+  expect(errors()).toHaveLength(0);
 });

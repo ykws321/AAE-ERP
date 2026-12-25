@@ -12,6 +12,11 @@
   название «Без договора»;
 - строка товара берёт счета из строки образца с тем же товаром, иначе из первой строки образца.
   Количество и цена — из заказа CRM; сумма = количество × цена; НДС — по ставке строки;
+- последняя реализация клиента — прошлого года: ставка и флаги НДС — из последней реализации
+  базы (T87). Ставки меняет закон с 1 января: в 2026 году 12 % стали 16 %;
+- ответственный — пользователь 1С с именем менеджера заказа (T87): накладные готовят менеджеры,
+  форма З-2 печатает это имя в графе «Ответственный за поставку». Нет такого — как в образце;
+- доверенность, адрес, автор и ручная корректировка образца в документ не идут (T87);
 - документ не проводится: проводит бухгалтерия (D-121). Режим «CRM проводит» (A-022, задание
   с post) проводит документ сразу; отказ 1С в проведении — документ остаётся, причина идёт в CRM;
 - метка задания в комментарии: повтор задания находит готовый документ и не создаёт второй;
@@ -43,8 +48,15 @@ CONTRACT_NAME = "Без договора"
 SKIP_HEAD = {"Ref_Key", "DataVersion", "Number", "Date", "Posted", "DeletionMark", "Комментарий",
              "СуммаДокумента", "Товары", "Услуги", "УчастникиСовместнойДеятельности",
              "НомераГТД", "ДокументОснование", "ДокументОснование_Type", "Сделка",
-             "Сделка_Type", "ДатаПодписанияГЗ"}  # fmt: skip
+             "Сделка_Type", "ДатаПодписанияГЗ", "НомерДокументаГЗ", "ДатаДокументаГЗ",
+             "ДоверенностьНомер", "ДоверенностьДата", "ДоверенностьВыдана", "ДоверенностьЛицо",
+             "АдресДоставки", "ПереченьДокументации", "ДатаНачалаОтчетногоПериода",
+             "ДатаОкончанияОтчетногоПериода", "РучнаяКорректировка", "Автор_Key"}  # fmt: skip
 SKIP_LINE = {"Ref_Key", "LineNumber"}
+# Поля НДС: их берут из последней реализации базы, если образец клиента — прошлого года.
+VAT_HEAD = ("УчитыватьНДС", "СуммаВключаетНДС")
+VAT_LINE = ("СтавкаНДС_Key", "НДСВидОперацииРеализации_Key", "СчетУчетаНДСПоРеализации_Key")
+USERS = "Catalog_Пользователи"
 CENT = Decimal("0.01")
 # Повтор задания ищет свой документ за столько дней: задание старше не выдаётся (RETAKE в CRM).
 SEEN_DAYS = 30
@@ -72,8 +84,61 @@ def money(value: Decimal) -> float:
     return float(value.quantize(CENT, rounding=ROUND_HALF_UP))
 
 
+def with_vat_of(sample: dict, latest: dict) -> dict:
+    """Образец с НДС последней реализации базы, если сам он — другого года. Чистая функция."""
+    lines = latest.get("Товары") or []
+    if str(sample.get("Date"))[:4] == str(latest.get("Date"))[:4] or not lines:
+        return sample
+    same = {row["Номенклатура_Key"]: row for row in lines}
+    rows = []
+    for row in sample.get("Товары") or []:
+        source = same.get(row["Номенклатура_Key"], lines[0])
+        rows.append({**row, **{k: source[k] for k in VAT_LINE if k in source}})
+    head = {k: latest[k] for k in VAT_HEAD if k in latest}
+    return {**sample, **head, "Товары": rows}
+
+
+def same_person(one: str, two: str) -> int:
+    """Имя человека в CRM и в 1С: «Анна Пак» — это «Пак Анна», «Пак А.» и «Анна».
+    Отдаёт число совпавших полных слов; 0 — другой человек."""
+    short, long = sorted((re.findall(r"\w+", name.lower().replace("ё", "е"))
+                          for name in (one, two)), key=len)  # fmt: skip
+    left, whole = list(long), 0
+    for word in sorted(short, key=len, reverse=True):
+        match = next((w for w in left if w == word), None) or next(
+            (w for w in left if 1 in (len(w), len(word)) and w[0] == word[0]), None)  # fmt: skip
+        if match is None:
+            return 0
+        left.remove(match)
+        whole += match == word and len(word) > 1
+    return whole
+
+
+def find_user(onec, name: str, *, log=print) -> str:
+    """Ссылка пользователя 1С с именем менеджера или "": подошли двое — CRM не угадывает."""
+    from agent import odata_path
+
+    if not name:
+        return ""
+    try:
+        fields = "Ref_Key,Description,DeletionMark,Недействителен"
+        data, _ = onec.get_json(odata_path(USERS, {"$format": "json", "$select": fields}))
+    except Exception as problem:  # справочника нет в публикации OData: накладная важнее
+        log(f"  Пользователи 1С не прочитаны: {problem}")
+        return ""
+    scores = {row["Ref_Key"]: same_person(name, row.get("Description") or "")
+              for row in data.get("value", [])
+              if not row.get("DeletionMark") and not row.get("Недействителен")}  # fmt: skip
+    best = max(scores.values(), default=0)
+    found = [ref for ref, score in scores.items() if best and score == best]
+    if len(found) != 1:
+        log(f"  Менеджер заказа в 1С: подходит {len(found)}. Ответственный — как в образце.")
+        return ""
+    return found[0]
+
+
 def build_sale(task: dict, *, sample: dict, contract: str, units: dict, rates: dict,
-               now: datetime) -> dict:  # fmt: skip
+               now: datetime, responsible: str = "") -> dict:  # fmt: skip
     """Тело документа для OData. Чистая функция: 1С здесь не читается.
 
     units — товар → единица измерения; rates — ставка НДС строки → процент."""
@@ -85,6 +150,8 @@ def build_sale(task: dict, *, sample: dict, contract: str, units: dict, rates: d
     head["Date"] = now.strftime("%Y-%m-%dT%H:%M:%S")
     head["Posted"] = False
     head["Комментарий"] = f"{task.get('comment', '')} {marker(task['id'])}".strip()
+    if responsible:
+        head["Ответственный_Key"] = responsible
     by_product = {row["Номенклатура_Key"]: row for row in sample.get("Товары", [])}
     first = (sample.get("Товары") or [None])[0]
     if first is None:
@@ -112,6 +179,17 @@ def build_sale(task: dict, *, sample: dict, contract: str, units: dict, rates: d
     head["Товары"] = rows
     head["СуммаДокумента"] = money(total)
     return head
+
+
+def _last_sale(onec, where: str) -> dict | None:
+    """Последняя проведённая реализация вида «Товары» с условием where."""
+    from agent import odata_path
+
+    data, _ = onec.get_json(odata_path(SALE, {
+        "$format": "json", "$top": "1", "$orderby": "Date desc",
+        "$filter": f"Posted eq true and DeletionMark eq false and ВидОперации eq 'Товары'"
+                   f"{where}"}))  # fmt: skip
+    return data["value"][0] if data.get("value") else None
 
 
 def write_sale(onec, task: dict, *, now=None, log=print, guard=None) -> dict:
@@ -150,17 +228,11 @@ def write_sale(onec, task: dict, *, now=None, log=print, guard=None) -> dict:
     if missing:
         raise Refused("product_not_in_onec", f"Товаров заказа нет в 1С: {len(missing)}")
 
-    sample = None
-    for where in (f" and Контрагент_Key eq guid'{client}'", ""):
-        data, _ = onec.get_json(odata_path(SALE, {
-            "$format": "json", "$top": "1", "$orderby": "Date desc",
-            "$filter": f"Posted eq true and DeletionMark eq false and ВидОперации eq 'Товары'"
-                       f"{where}"}))  # fmt: skip
-        if data.get("value"):
-            sample = data["value"][0]
-            break
-    if sample is None:
+    own, latest = (_last_sale(onec, where)
+                   for where in (f" and Контрагент_Key eq guid'{client}'", ""))  # fmt: skip
+    if latest is None:
         raise Refused("no_sample", "В 1С нет проведённой реализации-образца")
+    sample = with_vat_of(own, latest) if own else latest
 
     contract = ensure_contract(onec, client, sample, task, log=log)
 
@@ -173,7 +245,8 @@ def write_sale(onec, task: dict, *, now=None, log=print, guard=None) -> dict:
         rates = {row["Ref_Key"]: row.get("Ставка") or 0 for row in data.get("value", [])}
 
     body = build_sale({**task, "client": client}, sample=sample, contract=contract, units=units,
-                      rates=rates, now=moment)  # fmt: skip
+                      rates=rates, now=moment,
+                      responsible=find_user(onec, task.get("manager", ""), log=log))  # fmt: skip
     created = onec.post_json(odata_path(SALE, {"$format": "json"}), body)
     log(f"  Задание {task['id']}: создан документ № {created.get('Number', '')}")
     done = {"ref": created["Ref_Key"], "number": created.get("Number", ""), **extra}

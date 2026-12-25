@@ -244,13 +244,21 @@ export async function upload<T>(
 }
 
 // Файл с сервера по POST: прайс в PDF или Excel. Имя файла берётся из заголовка ответа.
-export async function postFile(path: string, body: object): Promise<{ blob: Blob; name: string }> {
-  const response = await post(path, body);
-  return {
-    blob: await response.blob(),
-    name: fileName(response.headers.get("Content-Disposition") ?? ""),
-  };
+export async function postFile(path: string, body: object): Promise<ServerFile> {
+  return fileIn(await post(path, body));
 }
+
+// Готовый файл: накладная, фото, акт. Окно файла в приложении на iPhone (D-324).
+export async function getFile(path: string): Promise<ServerFile> {
+  return fileIn(await patient(() => send(path, { method: "GET" })));
+}
+
+type ServerFile = { blob: Blob; name: string };
+
+const fileIn = async (response: Response): Promise<ServerFile> => ({
+  blob: await response.blob(),
+  name: fileName(response.headers.get("Content-Disposition") ?? ""),
+});
 
 // Имя из Content-Disposition: сначала filename* (UTF-8), затем filename.
 export function fileName(header: string): string {

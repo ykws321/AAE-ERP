@@ -15,8 +15,9 @@ const role = email.split("@")[0].replace(/^audit-/, "");
 // Просмотр прайса и подсчёт получателей — чтение: у них длинный запрос, поэтому POST.
 const READS = /\/((prices|campaigns)\/preview|login|csrf)/;
 // Отметки склада без связи ждут в очереди и повторяются сами: окно пишет «Ждёт связи».
-// «Прочитано» CRM шлёт сама: не ушло — диалог остаётся непрочитанным, и список это показывает.
-const QUEUED = /\/(orders\/\d+\/(packed|missing)|dialogs\/\d+\/read)$/;
+// «Прочитано» CRM шлёт сама: не ушло — диалог и акт сверки остаются непрочитанными, и список
+// это показывает.
+const QUEUED = /\/(orders\/\d+\/(packed|missing)|dialogs\/\d+\/read|clients\/\d+\/acts\/seen)$/;
 const CARD = "(^| )(order-card|deal-card|row|chat-row|prospect-row)( |$)";
 const OPEN = "dialog[open], .flyout, [role=menu]";
 // Выбор и галочка вне формы пишут сразу, как кнопка; в форме они только меняют поле.

@@ -38,7 +38,9 @@ export function cardLink(card: Card): string {
 type Mark = { at?: number; layer?: boolean; home?: number } | null;
 // close отвечает false, если окно уже закрыто и ждёт снятия с экрана: шаг «Назад» ему не нужен.
 type Close = () => boolean | void;
-type Layer = { at: number; close: Close; card?: Card };
+// left — человек ушёл из этой записи в другой раздел: окно снимет каркас, а запись истории и адрес
+// остаются, и «Назад» возвращает к ней, а не к списку под ней (T62, круг 101).
+type Layer = { at: number; close: Close; card?: Card; left?: boolean };
 
 const mark = () => window.history.state as Mark;
 let at = mark()?.at ?? 0;
@@ -51,6 +53,8 @@ let watching = false;
 // Записи истории, чьё окно человек закрыл крестиком, пока поверх лежала другая запись: меню окна
 // тоже занимает свою. «Назад» проходит их и закрытое окно не открывает.
 const passed = new Map<number, Card>();
+// Номер записи, из которой ушли: следующее место её не занимает. 0 — такой нет.
+let kept = 0;
 
 // Что человек видел на месте: отборы, раскрытые страницы списка, прокрутка (D-252). «Назад»
 // возвращает его к той же строке, а не к началу списка. Хранит только эта вкладка: слова поиска —
@@ -66,9 +70,19 @@ export function askList(values: Record<string, unknown>): void {
   asked = values;
 }
 
+// Каркас покажет другой раздел и снимет окна записей.
+function leaveCards() {
+  for (const layer of layers) if (layer.card) layer.left = true;
+}
+
 // Человек уходит с места. Зовут до смены экрана: после неё прокрутки уже нет.
-export function leavePlace(top: number): void {
+// away — уходит в другой раздел, а не в другое представление этого.
+export function leavePlace(top: number, away = false): void {
   asked = null;
+  if (away) {
+    leaveCards();
+    kept = layers.some((layer) => layer.left && layer.at === at) ? at : 0;
+  }
   seen.set(home, { top, values: new Map(live) });
 }
 
@@ -130,7 +144,8 @@ export function scrollBack(boxes: (Element | null)[], top: number): () => void {
 
 // Окно закрыли крестиком, а его запись осталась последней. Её займёт следующее место или окно:
 // 20 открытых и закрытых окон — это 1 запись, и «Назад» не нажимают 20 раз.
-const spare = () => Boolean(mark()?.layer) && !layers.some((layer) => layer.at === at);
+const spare = () =>
+  Boolean(mark()?.layer) && at !== kept && !layers.some((layer) => layer.at === at);
 
 // Адрес того, что на экране: место и верхняя открытая запись. Окно без адреса (вопрос, выбор
 // товара) оставляет адрес записи под ним.
@@ -180,14 +195,18 @@ function enter(hash: string, layer: boolean) {
 
 // Окно открыто: «Назад» закроет его, а не уйдёт из раздела. Ответ — окно закрыто иначе.
 export function openLayer(close: Close, card?: Card): () => void {
-  enter(window.location.hash, true);
-  const layer: Layer = { at, close, card };
+  // Из карточки открыли диалог: на телефоне он встаёт раньше, чем каркас записал «Сообщения». У них
+  // 1 запись на двоих: «Назад» из диалога возвращает прямо в карточку.
+  const early = kept > 0 && kept === at;
+  if (!early) enter(window.location.hash, true);
+  const layer: Layer = { at: early ? at + 1 : at, close, card };
   layers.push(layer);
-  rewrite();
+  if (!early) rewrite();
   return () => {
     const index = layers.indexOf(layer);
     if (index < 0) return;
     layers.splice(index, 1);
+    if (layer.left) return;
     // Крестик: запись истории осталась, а окна на экране уже нет — нет его и в адресе.
     if (card) passed.set(layer.at, card);
     rewrite();
@@ -225,6 +244,7 @@ export function watchBack(
   shown = window.location.hash;
   const step = () => {
     leave();
+    kept = 0;
     // Адрес набрали руками или открыли закладку: браузер сделал запись без номера. Это новое место.
     const typed = !mark();
     if (typed) {
@@ -250,6 +270,8 @@ export function watchBack(
       [...passed].some(([key, card]) => key >= to && sameCard(card, place?.card)) ||
       (!typed && over.some((layer) => sameCard(layer.card, place?.card)));
     if (place && known) delete place.card;
+    // «Вперёд» из записи в раздел, куда из неё уходили: она снова останется позади.
+    if (place?.section !== readPlace(shown)?.section) leaveCards();
     // Шаг назад закрыл окно: экран под ним остаётся, даже если он успел сменить представление.
     if (acted && near && !place?.card) {
       if (shown) rewrite();

@@ -4,6 +4,7 @@ import { FileText, Send } from "lucide-react";
 import { MAX_FILES } from "../compose";
 import { DOT, formatMoment } from "../format";
 import { validLine } from "../library";
+import { fileLook } from "../links";
 import { t } from "../strings";
 import type { Order, QualityFile } from "../types";
 import RecipientField from "./RecipientField";
@@ -61,10 +62,9 @@ export default function OrderQuality(props: {
               </span>
               <a
                 className="link"
-                href={`/api/v1/orders/${order.id}/quality-file/${file.id}`}
-                download
+                {...fileLook(`/api/v1/orders/${order.id}/quality-file/${file.id}`, ".pdf")}
               >
-                {t.orders.download}
+                {t.open}
               </a>
             </li>
           ))}

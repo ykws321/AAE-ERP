@@ -91,17 +91,19 @@ test.each([
 });
 
 test.each([
-  [["chat.numbers"], t.chat.noNumbers, true],
-  [[], t.chat.noNumbersForYou, false],
+  [["chat.numbers"], t.chat.noNumbers, t.chat.noNumbersHint, true],
+  [[], t.chat.noNumbersForYou, t.chat.noNumbersForYouHint, false],
 ])(
   "«Сообщения» без номеров, права %j: кто может, того ведём к номерам",
-  async (rights, line, leads) => {
+  async (rights, line, hint, leads) => {
     answers = {
       [`${API}/chat/channels`]: { items: [], people: [] },
       [`${API}/chat/dialogs`]: { items: [], waiting: 0 },
     };
     await open(() => import("./sections/Chat"), null, rights as string[]);
-    expect(text()).toContain(line);
+    // Пустое место выглядит как в других разделах: крупная строка и подсказка по центру.
+    expect(empties()).toEqual([line]);
+    expect(document.querySelector(".chat-list .empty p")!.textContent).toBe(hint);
     expect(text().includes(t.chat.toNumbers)).toBe(leads);
     // Пустой список рисовал под сообщением линию.
     expect(document.querySelector(".chat-rows")).toBeNull();

@@ -97,3 +97,12 @@ export function splitLinks(text: string): TextPart[] {
   if (from < text.length) parts.push({ text: text.slice(from), href: "" });
   return parts;
 }
+
+// Бумагу смотрят до печати: PDF и фото открывает вкладка браузера, там же печать и скачивание
+// (D-322). Файлы других видов браузер не показывает: их человек скачивает. Имени файла у экрана
+// нет — ".pdf": вид решает сервер, незнакомый вид вкладка скачает.
+export const opensInTab = (name: string) => /\.(pdf|jpe?g|png|webp)$/i.test(name);
+export const fileLook = (href: string, name: string) =>
+  opensInTab(name)
+    ? { href: `${href}?view=1`, target: "_blank", rel: "noreferrer" }
+    : { href, download: true };
