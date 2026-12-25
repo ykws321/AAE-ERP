@@ -1,6 +1,8 @@
 import type { Room } from "./actions";
 import { useCallback, useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { clearAlerts, keepAlerts } from "./alerts";
 import { ApiError, getJson, isChanged } from "./api";
+import type { Me } from "./api";
 import { today } from "./format";
 import { CardTurn } from "./nav";
 import { seenValue, useSeen } from "./place";
@@ -332,6 +334,46 @@ export function useUnread(on: boolean, has: boolean): [number, (count: number) =
   );
   useCounter(on && has, load, UNREAD_MS, setCount);
   return [count, setCount];
+}
+
+// Уведомления на устройство (T67): CRM открылась — адрес устройства у сервера свежий; нажали на
+// уведомление — открываются «Сообщения»; «Сообщения» на экране — уведомление убрано. Число стоит и
+// на значке установленной CRM.
+export function useAlertsHere(
+  me: Me,
+  has: boolean,
+  inChat: boolean,
+  unread: number,
+  toChat: () => void,
+) {
+  const mine = has && !me.viewed;
+  useEffect(() => {
+    if (mine) keepAlerts(me.id).catch(() => undefined); // нет связи — в другой раз
+  }, [mine, me.id]);
+  const go = useRef(toChat);
+  useEffect(() => {
+    go.current = toChat;
+  });
+  useEffect(() => {
+    const place = mine && !inChat ? navigator.serviceWorker : undefined;
+    const said = (event: MessageEvent) => event.data?.open === "chat" && go.current();
+    place?.addEventListener("message", said);
+    return () => place?.removeEventListener("message", said);
+  }, [mine, inChat]);
+  useEffect(() => {
+    if (!mine || !inChat) return;
+    const clear = () => document.hidden || void clearAlerts().catch(() => undefined);
+    clear();
+    document.addEventListener("visibilitychange", clear);
+    window.addEventListener("focus", clear);
+    return () => {
+      document.removeEventListener("visibilitychange", clear);
+      window.removeEventListener("focus", clear);
+    };
+  }, [mine, inChat]);
+  useEffect(() => {
+    if (mine) navigator.setAppBadge?.(unread).catch(() => undefined);
+  }, [mine, unread]);
 }
 
 // Претензии ждут шага сотрудника. Технолог, склад и бухгалтер узнавали о них, только открыв раздел

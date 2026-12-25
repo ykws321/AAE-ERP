@@ -20,6 +20,7 @@ from django.dispatch import Signal
 from django.utils import timezone
 
 from apps.accounts.permissions import has_action
+from apps.alerts import service as push
 from apps.audit.service import named, record
 from apps.clients import service as clients
 from apps.deals import service as deals
@@ -1222,6 +1223,7 @@ def _store(channel: Channel, event: dict) -> str:
         if dialog.client_id is not None and not dialog.is_staff and not stopped:
             deals.asked(dialog.client_id, source=channel.kind, pick=lambda: _lead_owner(channel))
         message_received.send(sender=Message, message=message)
+        push.client_wrote(dialog.pk)
     elif not dialog.messages.filter(status=Message.Status.PENDING).exists():
         # Иначе это копия сообщения, которое CRM отправляет в эту секунду: о нём скажет отправка.
         _answered(message)
@@ -1415,6 +1417,23 @@ def unanswered(user, *, limit: int = 5) -> dict:
             for row in rows.order_by("last_sent", "id")[:limit]
         ],
     }
+
+
+def listeners(dialog_id: int) -> list[int]:
+    """Кого звать, когда клиент написал: менеджер клиента, если переписку он видит, иначе все
+    сотрудники номера. За того, кто в отпуске, зовут его замену. Диалог уже прочитан, клиенту уже
+    ответили, диалог личный — никого. Звонок не в счёт: он звонит на телефоне номера сам."""
+    dialog = _awaiting_answer(Dialog.objects.filter(pk=dialog_id, unread__gt=0)).first()
+    if dialog is None:
+        return []
+    staff = set(Member.objects.filter(channel=dialog.channel_id).values_list("user_id", flat=True))
+    known = None
+    if dialog.client is not None:
+        owner = clients.crm_managers([dialog.client]).get(dialog.client_id)
+        known = deals.cover(User.objects.filter(pk=owner, is_active=True).first())
+    if known is not None and known.pk in staff:
+        return [known.pk]
+    return sorted(staff - set(deals.away()) or staff)
 
 
 def waiting_dialogs(user) -> int:

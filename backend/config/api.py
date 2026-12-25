@@ -9,6 +9,7 @@ from ninja.parser import Parser
 from ninja.security import django_auth
 
 from apps.accounts.permissions import actions_of, menu_of, totp_required, totp_setup_needed
+from apps.alerts.api import router as alerts_router
 from config.errors import ApiProblem
 from config.text import storable
 
@@ -154,6 +155,7 @@ api.add_router("/plans", plans_router)
 api.add_router("/telegram", telegram_console)
 api.add_router("/account/telegram", telegram_account)
 api.add_router("/summary", summary_router)
+api.add_router("/alerts", alerts_router)
 api.add_router("/today", today_router)
 api.add_router("/reports", reports_router)
 api.add_router("/campaigns", campaigns_router)

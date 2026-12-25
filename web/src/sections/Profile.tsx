@@ -12,6 +12,7 @@ import type { Note } from "../ui";
 import { CodeSetup } from "./SecondFactor";
 import { Sessions } from "./Sessions";
 import { ViewsPart } from "./Views";
+import AlertsPart from "./AlertsPart";
 import { TelegramPart } from "./TelegramParts";
 
 // Профиль: человек меняет свой пароль и свою почту. Оба действия требуют текущий пароль.
@@ -184,6 +185,9 @@ export default function Profile(props: {
         {!KEEPERS.includes(props.me.role) && <small>{t.profile.nameHint}</small>}
       </div>
       <ThemePart />
+      {!props.me.viewed && props.me.actions.includes("chat.work") && (
+        <AlertsPart who={props.me.id} />
+      )}
       <Fold title={t.profile.changePassword}>
         <form className="form" onSubmit={changePassword}>
           <PasswordField

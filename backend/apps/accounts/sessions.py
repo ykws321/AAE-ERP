@@ -167,15 +167,24 @@ def logins(user, current_id: int | None = None) -> list[dict]:
     ]
 
 
+def active(user_ids, since) -> set[int]:
+    """Люди, у которых есть действие в CRM позже since — на любом устройстве."""
+    rows = LoginSession.objects.filter(user__in=user_ids, ended_at=None, active_at__gt=since)
+    return set(rows.values_list("user_id", flat=True))
+
+
 def end(user, *, only: int | None = None, keep: int | None = None) -> list[LoginSession]:
-    """Закрывает 1 вход человека или все, кроме keep. Возвращает закрытые."""
-    rows = _alive(LoginSession.objects.filter(user=user)).exclude(pk=keep)
+    """Закрывает 1 вход человека или все, кроме keep. Возвращает закрытые, которые ещё действовали.
+
+    Вход, срок которого вышел сам, тоже получает отметку: данных он не отдаёт, но уведомления на
+    то устройство ещё шли бы (T67)."""
+    rows = LoginSession.objects.filter(user=user, ended_at=None).exclude(pk=keep)
     if only is not None:
         rows = rows.filter(pk=only)
-    closed = list(rows.select_related("view__viewer", "view__target"))
+    closed = list(_alive(rows).select_related("view__viewer", "view__target"))
     for row in closed:
         viewing.finish(row)
-    LoginSession.objects.filter(pk__in=[row.pk for row in closed]).update(ended_at=timezone.now())
+    rows.update(ended_at=timezone.now())
     return closed
 
 
