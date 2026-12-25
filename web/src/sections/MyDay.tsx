@@ -76,6 +76,7 @@ export default function MyDay({ me }: { me: Me }) {
   const [undone, setUndone] = useState<Fault>(null);
   const reload = () => {
     setUndone(null);
+    setError("");
     setTurn((value) => value + 1);
   };
   useClaimsMoved(reload);
@@ -187,7 +188,15 @@ export default function MyDay({ me }: { me: Me }) {
 
   // Список дня длиннее, чем пришло: «Показать ещё» под ним. Число в заголовке — полное (T62).
   const rest = (list: keyof Day["totals"]) =>
-    day && <ListMore shown={day[list].length} total={day.totals[list]} size={size} onMore={more} />;
+    day && (
+      <ListMore
+        {...{ size, error }}
+        shown={day[list].length}
+        total={day.totals[list]}
+        onMore={more}
+        onRetry={reload}
+      />
+    );
 
   // Клиенты по ритму: кто должен заказать и кто под риском. Имя открывает карточку.
   function clients(title: string, list: "risk" | "due") {
@@ -404,8 +413,9 @@ export default function MyDay({ me }: { me: Me }) {
       <div className="day-grid">
         {shown("deals") && sales && day && (day.totals.free > 0 || blind) && (
           <FreeLeads
-            {...{ day, size, blind }}
+            {...{ day, size, blind, error }}
             onMore={more}
+            onRetry={reload}
             onOpen={setOpen}
             onChanged={reload}
             onBlind={setBlind}

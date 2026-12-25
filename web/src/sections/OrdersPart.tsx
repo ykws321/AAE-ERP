@@ -8,7 +8,7 @@ import { problemText, useAgain, useList } from "../hooks";
 import { leftMark, loadOrdersSetup, money, onecDebts, owesMore } from "../orders";
 import { t } from "../strings";
 import type { ClientOrders, Order, OrderList, OrderRow, OrdersSetup } from "../types";
-import { ErrorLine, KeptOption, MoneyInput, Reading } from "../ui";
+import { ErrorLine, KeptOption, MoneyInput, MoreButton, Reading } from "../ui";
 import { StageMark } from "./Orders";
 import { ClientWaits } from "./Waits";
 
@@ -50,9 +50,7 @@ function AllOrders(props: { clientId: number; last: OrderRow[]; onOpen: (id: num
       <OrderLines rows={list.data ? list.items : props.last} onOpen={props.onOpen} />
       {list.error && <ErrorLine text={list.error} onRetry={list.reload} />}
       {!list.error && (!list.data || list.items.length < list.data.total) && (
-        <button className="ghost more" type="button" disabled={list.busy} onClick={list.more}>
-          {list.busy ? t.loading : t.more}
-        </button>
+        <MoreButton busy={list.busy} failed={list.failed} onMore={list.more} />
       )}
     </>
   );
@@ -77,9 +75,7 @@ function ClientOrderList(props: {
       ) : (
         <>
           <OrderLines rows={last} onOpen={onOpen} />
-          <button className="ghost more" type="button" onClick={() => setAll(true)}>
-            {t.more}
-          </button>
+          <MoreButton onMore={() => setAll(true)} />
         </>
       )}
     </>

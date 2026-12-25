@@ -26,6 +26,7 @@ import {
   FilePick,
   HeadAction,
   Modal,
+  MoreButton,
   NoteLine,
   Reading,
 } from "../ui";
@@ -211,9 +212,7 @@ export default function Prospects() {
             ))}
           </ul>
           {list.data && list.items.length < list.data.total && (
-            <button className="ghost more" type="button" disabled={list.busy} onClick={list.more}>
-              {list.busy ? t.loading : t.more}
-            </button>
+            <MoreButton busy={list.busy} failed={list.failed} onMore={list.more} />
           )}
           {/* Главный шаг стоит у края экрана, пока выбор есть: список длинный, кнопка вверху
               уезжала с глаз (T62, круг 77). */}

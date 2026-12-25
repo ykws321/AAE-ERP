@@ -207,7 +207,14 @@ export function useSize(key: string): [size: number, more: () => void] {
 }
 
 type Page<Item> = { total: number; items: Item[] };
-type Loaded<Item, Data> = { key: string; data: Data | null; items: Item[]; error: string };
+// failed — не пришла следующая страница: это говорит и кнопка под последней строкой.
+type Loaded<Item, Data> = {
+  key: string;
+  data: Data | null;
+  items: Item[];
+  error: string;
+  failed?: boolean;
+};
 
 // Читает список с начала до того места, до которого человек его раскрыл.
 async function readUpTo<Item, Data extends Page<Item>>(
@@ -268,7 +275,7 @@ export function useList<Item, Data extends Page<Item>>(
       })
       .catch((problem: unknown) => {
         if (mine !== ticket.current) return;
-        put({ data: null, items: [], ...before, key, error: problemText(problem) });
+        put({ data: null, items: [], ...before, key, error: problemText(problem), failed: false });
       });
   }, [key, round, turn]);
 
@@ -291,7 +298,7 @@ export function useList<Item, Data extends Page<Item>>(
             : await readUpTo<Item, Data>(loader.current, from.items.length + 1);
         if (mine === ticket.current) put({ key: from.key, ...next, error: "" });
       } catch (problem) {
-        if (mine === ticket.current) put({ ...from, error: problemText(problem) });
+        if (mine === ticket.current) put({ ...from, error: problemText(problem), failed: true });
       }
     }
     setAdding(false);
@@ -303,6 +310,7 @@ export function useList<Item, Data extends Page<Item>>(
     data: fresh?.data ?? null,
     items: fresh?.items ?? [],
     error: fresh?.error ?? "",
+    failed: fresh?.failed ?? false,
     busy: !fresh || adding,
     more: () => void more(),
     reload: () => setRound((value) => value + 1),

@@ -5,7 +5,7 @@ import { refusal, useLeft, useList } from "../hooks";
 import { t } from "../strings";
 import type { Client, Pair, PairPage } from "../types";
 import { nameText } from "../dialogName";
-import { ErrorLine, FaultLine, Modal } from "../ui";
+import { ErrorLine, FaultLine, Modal, MoreButton } from "../ui";
 import type { Fault } from "../ui";
 import { UndoRow } from "../UndoBar";
 
@@ -194,9 +194,7 @@ export default function Pairs({
         })}
       </ul>
       {shown.length > 0 && shown.length < (list.data?.total ?? 0) && (
-        <button className="ghost more" type="button" disabled={list.busy} onClick={list.more}>
-          {t.more}
-        </button>
+        <MoreButton busy={list.busy} failed={list.failed} onMore={list.more} />
       )}
     </Modal>
   );

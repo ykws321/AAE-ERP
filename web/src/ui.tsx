@@ -100,21 +100,38 @@ export function StageBoard(props: { label: string; columns: StageColumn[] }) {
   );
 }
 
+// Кнопка конца списка, одна на все разделы. Строки не пришли — кнопка говорит это и повторяет:
+// раньше вверху экрана стояла ошибка, а кнопка писала «Загрузка…» без конца (T62, круг 123).
+export function MoreButton(props: { busy?: boolean; failed?: boolean; onMore: () => void }) {
+  const { busy = false, failed = false } = props;
+  return (
+    <button className="ghost more" type="button" disabled={busy} onClick={props.onMore}>
+      {busy ? t.loading : failed ? t.moreFailed : t.more}
+    </button>
+  );
+}
+
 // Конец списка (T62): строк больше, чем показано, — «Показать ещё». Предел выбран — совет искать.
+// error и onRetry — отказ чтения этого списка: без них кнопка писала «Загрузка…» без конца.
 export function ListMore(props: {
   shown: number;
   total: number;
   size: number;
   onMore: () => void;
+  error: string;
+  onRetry: () => void;
 }) {
-  const { shown, total, size } = props;
+  const { shown, total, size, error } = props;
   if (shown >= total) return null;
   if (size >= LIST_MAX) return <p className="muted num">{t.listEnd(shown, total)}</p>;
-  const reading = shown < size;
+  const waits = shown < size;
+  const failed = waits && error !== "";
   return (
-    <button className="ghost more" type="button" disabled={reading} onClick={props.onMore}>
-      {reading ? t.loading : t.more}
-    </button>
+    <MoreButton
+      busy={waits && !failed}
+      failed={failed}
+      onMore={failed ? props.onRetry : props.onMore}
+    />
   );
 }
 

@@ -1326,6 +1326,7 @@ function Chains({ setup }: { setup: CampaignSetup }) {
 // Раздел «Кампании»: этапы кампаний — представления, окно кампании, редактор черновика.
 export default function Campaigns() {
   const [setup, setSetup] = useState<CampaignSetup | null>(null);
+  const [setupError, setSetupError] = useState("");
   const [view, setView] = useStartView<string>("draft");
   const goView = useContext(GoView);
   const [data, setData] = useState<OfView<CampaignList> | null>(null);
@@ -1343,19 +1344,26 @@ export default function Campaigns() {
   const [picked, setPicked] = useState(useContext(StartView) !== null);
   const shown = picked ? ofView(data, view) : null;
 
+  // Настройку читаем, пока она не придёт: без неё нет кнопок, «Цепочек» и «Автосообщений». Раньше
+  // её читали 1 раз, и после сбоя связи раздел стоял без них до обновления вкладки (T62, круг 123).
   useEffect(() => {
+    if (setup) return;
     let active = true;
     getJson<CampaignSetup>(`${API}/setup`)
-      .then((answer) => active && setSetup(answer))
+      .then((answer) => {
+        if (!active) return;
+        setSetup(answer);
+        setSetupError("");
+      })
       .catch((problem) => {
         if (!active) return;
-        setError(problemText(problem));
+        setSetupError(problemText(problem));
         setPicked(true);
       });
     return () => {
       active = false;
     };
-  }, []);
+  }, [setup, turn]);
 
   // РОП начинает с того, что ждёт его решения. Не ждёт ничего — с черновиков (T62). До выбора
   // раздел пишет «Загрузка…»: показанные черновики не сменяются другим списком под рукой.
@@ -1386,6 +1394,11 @@ export default function Campaigns() {
   const auto = view === "auto" || chains;
 
   const [size, more] = useSize(view);
+  const retry = () => {
+    setError("");
+    setSetupError("");
+    setTurn((value) => value + 1);
+  };
   const load = useCallback(
     () => getJson<CampaignList>(API, { status: view, limit: size }),
     [view, size],
@@ -1407,6 +1420,8 @@ export default function Campaigns() {
   const noChannels = setup !== null && setup.channels.length === 0;
   const blocked = noChannels && setup.can_work;
   const idle = !auto && shown !== null && shown.items.length === 0;
+  // 2 чтения, «Повторить» 1 на оба: строка об ошибке тоже 1.
+  const failed = setupError || (auto ? "" : error);
   return (
     <>
       <SectionHead hint={chains ? c.chainsHint : auto ? c.autoHint : c.hints[view]}>
@@ -1450,8 +1465,8 @@ export default function Campaigns() {
       {setup && !setup.can_work && <p className="muted">{c.readOnly}</p>}
       {chains && setup && <Chains setup={setup} />}
       {auto && !chains && setup && <AutoMessages setup={setup} />}
-      {!auto && error && <ErrorLine text={error} onRetry={() => setTurn((value) => value + 1)} />}
-      {!auto && !shown && !error && <p className="muted loading">{t.loading}</p>}
+      {failed && <ErrorLine text={failed} onRetry={retry} />}
+      {(auto ? !setup : !shown) && !failed && <p className="muted loading">{t.loading}</p>}
       {idle && !blocked && <Empty title={c.empty[view]} />}
       {!auto && shown && shown.items.length > 0 && (
         <div className="order-attention">
@@ -1466,6 +1481,8 @@ export default function Campaigns() {
           total={shown.counts[view] ?? 0}
           size={size}
           onMore={more}
+          error={error}
+          onRetry={retry}
         />
       )}
       {setup && editing && (

@@ -20,6 +20,9 @@ export function FreeLeads(props: {
   day: Day;
   size: number;
   onMore: () => void;
+  // Отказ чтения дня: следующие лиды не пришли.
+  error: string;
+  onRetry: () => void;
   onOpen: (deal: number) => void;
   onChanged: () => void;
   // Кому отдали последнюю сделку и чью переписку он не видит: строка сделки уже ушла.
@@ -102,7 +105,14 @@ export function FreeLeads(props: {
         </button>
       )}
       {every && (
-        <ListMore shown={day.free.length} total={total} size={props.size} onMore={props.onMore} />
+        <ListMore
+          shown={day.free.length}
+          total={total}
+          size={props.size}
+          onMore={props.onMore}
+          error={props.error}
+          onRetry={props.onRetry}
+        />
       )}
       {total > 1 && (
         <button className="ghost compact" type="button" onClick={() => setHanding(true)}>

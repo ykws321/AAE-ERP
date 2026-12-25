@@ -83,7 +83,13 @@ export default function LostDeals(props: {
                 </li>
               ))}
             </ul>
-            <ListMore shown={data.deals.length} total={data.total} size={size} onMore={more} />
+            <ListMore
+              {...{ size, error }}
+              shown={data.deals.length}
+              total={data.total}
+              onMore={more}
+              onRetry={retry}
+            />
           </section>
         </>
       )}

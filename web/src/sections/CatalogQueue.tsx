@@ -5,7 +5,7 @@ import { problemText, useList } from "../hooks";
 import { useViews, useStartView } from "../nav";
 import { t } from "../strings";
 import type { Group, GroupPage } from "../types";
-import { Empty, ErrorLine, FaultLine, PageHint, SectionHead } from "../ui";
+import { Empty, ErrorLine, FaultLine, MoreButton, PageHint, SectionHead } from "../ui";
 import type { Fault } from "../ui";
 import PriceCheck from "./PriceCheck";
 
@@ -122,9 +122,7 @@ function Codes() {
         </ul>
       )}
       {list.items.length < total && (
-        <button className="ghost more" type="button" disabled={list.busy} onClick={list.more}>
-          {list.busy ? t.loading : t.more}
-        </button>
+        <MoreButton busy={list.busy} failed={list.failed} onMore={list.more} />
       )}
     </>
   );
