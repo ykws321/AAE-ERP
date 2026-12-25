@@ -3,9 +3,10 @@ import { createContext, useCallback, useContext, useLayoutEffect, useRef, useSta
 // Просьба открыть диалог в разделе «Сообщения». Её ставит карточка клиента или сделки.
 // Открыть диалог в «Сообщениях». text — черновик в поле ввода: менеджер правит и отправляет сам.
 // kind — какой список стоит рядом: из «Ждут ответа» человек попадает в ту же очередь (T62).
-export const OpenDialog = createContext<(dialogId: number, text?: string, kind?: string) => void>(
-  () => {},
-);
+// null — писать клиентам сотрудник не может: имя остаётся текстом, кнопки диалога нет.
+export const OpenDialog = createContext<
+  ((dialogId: number, text?: string, kind?: string) => void) | null
+>(null);
 
 // Просьба открыть раздел меню и, если нужно, его представление. Её ставит экран дня (S46).
 export const OpenSection = createContext<(section: string, view?: string) => void>(() => {});

@@ -574,8 +574,7 @@ test("запуск агента: правка названия не возвра
     channels: [{ id: 1, title: "Офис" }],
   };
   const { default: Agent } = await import("./sections/Agent");
-  const boss = { menu: ["agent"], actions: ["agent.launch"] } as unknown as Me;
-  await show(createElement(Agent, { me: boss }), "launches");
+  await show(createElement(Agent), "launches");
   await click(button(t.agentPage.edit));
   await put("Проба", "Проба 2");
   await submit();

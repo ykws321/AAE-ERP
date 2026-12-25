@@ -35,7 +35,7 @@ export default function WriteButton(props: {
         channel_id: channelId,
       };
       const answer = await postJson<{ dialog_id: number }>(`${API}/dialogs`, body);
-      openDialog(answer.dialog_id, props.text);
+      openDialog?.(answer.dialog_id, props.text);
     } catch (problem) {
       // Сотрудник ведёт несколько номеров: новый контакт идёт с номера, который он назовёт.
       if (problem instanceof ApiError && problem.code === "choose_number" && !channelId) {

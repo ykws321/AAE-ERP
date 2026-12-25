@@ -370,9 +370,10 @@ function ProspectCard(props: {
         </p>
       )}
       <FaultLine fault={fault} at="reject" onFresh={changed} />
-      {(row.dialog_id || (props.canReject && ["new", "rejected"].includes(row.state))) && (
+      {((openDialog && row.dialog_id) ||
+        (props.canReject && ["new", "rejected"].includes(row.state))) && (
         <div className="version-actions">
-          {row.dialog_id && (
+          {openDialog && row.dialog_id && (
             <button
               className="ghost compact"
               type="button"

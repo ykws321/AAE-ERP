@@ -135,7 +135,7 @@ test("«Карточка не нужна» закрывает строку, от
 
 test("«Выбрать карточку»: поиск клиента и связь", async () => {
   reads[PLACE] = page(buyer(1));
-  reads["/orders/clients"] = [{ id: 9, name: "Пекарня", city: "Астана" }];
+  reads["/clients/pick"] = [{ id: 9, name: "Пекарня", city: "Астана" }];
   await open();
   await press(b.pick);
   expect(text()).toContain(b.pickTitle("Покупатель 1"));

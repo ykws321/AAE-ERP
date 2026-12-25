@@ -5,7 +5,6 @@ import { askFirst } from "../ask";
 import type { Question } from "../ask";
 import { useViews, useStartView } from "../nav";
 import { getJson, postJson } from "../api";
-import type { Me } from "../api";
 import { nameText } from "../dialogName";
 import { DOT, formatCount, formatDate, formatMoment, quoted } from "../format";
 import { problemText, useAgain, useDayTurn, useDebounced, useList } from "../hooks";
@@ -47,8 +46,7 @@ type Tab = "launches" | "skills" | "review" | "journal" | "learning" | "costs";
 
 // Раздел «Агент»: «Стоп», запуски скиллов, скиллы с версиями (S73), разбор ответов, журнал,
 // обучение и расход на модель ИИ.
-export default function Agent({ me }: { me: Me }) {
-  const canChat = me.menu.includes("chat");
+export default function Agent() {
   const [state, setState] = useState<AgentState | null>(null);
   const [error, setError] = useState("");
   // «Повторить» — только для чтения: ошибка кнопки живёт отдельно и таймером не стирается.
@@ -124,11 +122,11 @@ export default function Agent({ me }: { me: Me }) {
       {error && <ErrorLine text={error} />}
       {(lost || !state) && <Reading error={lost} onRetry={refresh} />}
       {state && tab === "launches" && (
-        <Launches turn={turn} canStop={state.can_stop} canChat={canChat} onChange={refresh} />
+        <Launches turn={turn} canStop={state.can_stop} onChange={refresh} />
       )}
       {state && tab === "skills" && <AgentSkillsTab />}
-      {state && tab === "review" && <Runs todo canChat={canChat} />}
-      {state && tab === "journal" && <Runs todo={false} canChat={canChat} />}
+      {state && tab === "review" && <Runs todo />}
+      {state && tab === "journal" && <Runs todo={false} />}
       {state && tab === "learning" && <Learning />}
       {state && tab === "costs" && <Costs />}
     </>
@@ -151,12 +149,7 @@ function StateLine({ state }: { state: AgentState }) {
 
 // --- Запуски --------------------------------------------------------------------------
 
-function Launches(props: {
-  turn: number;
-  canStop: boolean;
-  canChat: boolean;
-  onChange: () => void;
-}) {
+function Launches(props: { turn: number; canStop: boolean; onChange: () => void }) {
   const [data, setData] = useState<AgentLaunches | null>(null);
   const [error, setError] = useState("");
   const [fault, setFault] = useState<Fault>(null);
@@ -210,7 +203,7 @@ function Launches(props: {
       <ul className="numbers agent-cards">
         {data.items.map((launch) => (
           <li key={launch.id} className="number-card">
-            <LaunchCard launch={launch} canEdit={data.can_edit} canChat={props.canChat} />
+            <LaunchCard launch={launch} canEdit={data.can_edit} />
             <div className="actions">
               {props.canStop && launch.state === "on" && (
                 <button
@@ -279,7 +272,7 @@ const STATE_BADGE: Record<string, string> = {
   off: "",
 };
 
-function LaunchCard(props: { launch: AgentLaunch; canEdit: boolean; canChat: boolean }) {
+function LaunchCard(props: { launch: AgentLaunch; canEdit: boolean }) {
   const { launch } = props;
   const openDialog = useContext(OpenDialog);
   const dialog = launch.pause_dialog_id;
@@ -304,7 +297,7 @@ function LaunchCard(props: { launch: AgentLaunch; canEdit: boolean; canChat: boo
             <>
               {" "}
               {p.pauseWho}{" "}
-              {props.canChat ? (
+              {openDialog ? (
                 <button className="link" type="button" onClick={() => openDialog(dialog)}>
                   {nameText(launch.pause_who)}
                 </button>
@@ -706,7 +699,7 @@ function runReason(run: AgentRun): string {
   return t.draftReasons[run.reason] ?? errorText(run.reason);
 }
 
-function Runs({ todo, canChat }: { todo: boolean; canChat: boolean }) {
+function Runs({ todo }: { todo: boolean }) {
   const [status, setStatus] = useKept("runs.status", "");
   const [skill, setSkill] = useKept("runs.skill", "");
   const [review, setReview] = useKept("runs.review", "");
@@ -794,7 +787,6 @@ function Runs({ todo, canChat }: { todo: boolean; canChat: boolean }) {
             <RunCard
               key={run.id}
               run={run}
-              canChat={canChat}
               onReviewed={(next) => setChanged((value) => ({ ...value, [next.id]: next }))}
             />
           );
@@ -810,7 +802,7 @@ function Runs({ todo, canChat }: { todo: boolean; canChat: boolean }) {
   );
 }
 
-function RunCard(props: { run: AgentRun; canChat: boolean; onReviewed: (run: AgentRun) => void }) {
+function RunCard(props: { run: AgentRun; onReviewed: (run: AgentRun) => void }) {
   const { run, onReviewed } = props;
   const openDialog = useContext(OpenDialog);
   const [note, setNote] = useState(run.review_note);
@@ -837,7 +829,7 @@ function RunCard(props: { run: AgentRun; canChat: boolean; onReviewed: (run: Age
   return (
     <li className="agent-run">
       <header>
-        {props.canChat ? (
+        {openDialog ? (
           <button className="link" type="button" onClick={() => openDialog(run.dialog_id)}>
             {nameText(run.who)}
           </button>

@@ -281,7 +281,7 @@ describe("квалификация", () => {
 test("заявка на образцы обновляет сделку, а прошлый отказ уходит", async () => {
   vi.useFakeTimers();
   net.reads["/samples"] = { items: [], total: 0, counts: {} };
-  net.reads["/api/v1/products"] = { items: [{ id: 2, name: "Кунжут", unit: "кг" }], total: 1 };
+  net.reads["/products/pick"] = [{ id: 2, code: "2", name: "Кунжут", unit: "кг" }];
   net.reads["/deals/5"] = deal({ stage: "offer", next_stages: ["samples"] });
   await show(
     createElement(DealWindow, {

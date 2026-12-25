@@ -10,6 +10,7 @@ from pydantic import StrictBool
 
 from apps.accounts.permissions import require_action, require_section
 from apps.channels import service as channels
+from apps.clients import service as clients
 from config import files
 
 from . import service
@@ -581,7 +582,8 @@ def products(request, q: str = "", price_type_id: int | None = None, id: int | N
 @require_section("orders")
 @require_action("orders.work")
 def find_clients(request, q: str = ""):
-    return service.find_clients(q)
+    """Прежний адрес подбора: его зовёт вкладка, открытая до обновления (D-218, D-329)."""
+    return clients.pick(q)
 
 
 class HistoryLineOut(Schema):

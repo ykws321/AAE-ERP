@@ -15,7 +15,7 @@ import {
 import { problemText, refusal, useAgain } from "../hooks";
 import { useKept } from "../place";
 import { t } from "../strings";
-import type { Product, WaitingItem } from "../types";
+import type { ProductRef, WaitingItem } from "../types";
 import { offerUndo } from "../undo";
 import { Empty, ErrorLine, FaultLine, Modal, Reading } from "../ui";
 import type { Fault } from "../ui";
@@ -388,7 +388,7 @@ export function WaitFields(props: {
 // Клиент спросил товар, которого нет: по телефону, на встрече или вместо отказа. Раньше запись
 // делали только из черновика заказа и из вопроса, который нашёл агент (T62, круг 94).
 function NewWait(props: { clientId: number; client: string; onClose: (added: boolean) => void }) {
-  const [product, setProduct] = useState<Product | null>(null);
+  const [product, setProduct] = useState<ProductRef | null>(null);
   const [quantity, setQuantity] = useState("");
   // Как в новом заказе: по умолчанию «С документами».
   const [docs, setDocs] = useState("with");

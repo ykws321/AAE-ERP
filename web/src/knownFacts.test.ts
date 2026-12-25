@@ -113,8 +113,7 @@ test("урок агента называет того, кто его включ�
     ],
     total: 4,
   };
-  const me = { id: 1, actions: [], menu: [], role: "sales_head" } as unknown as Me;
-  await show(createElement(Agent as React.FunctionComponent<{ me: Me }>, { me }), "learning");
+  await show(createElement(Agent), "learning");
   const { on, off } = t.learning.switched;
   const heads = cards(".agent-run header");
   expect(heads).toHaveLength(4);

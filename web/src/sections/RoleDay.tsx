@@ -240,7 +240,7 @@ function Dialogs({
             <button
               className="task-open"
               type="button"
-              onClick={() => openDialog(row.dialog_id, "", "waiting")}
+              onClick={() => openDialog?.(row.dialog_id, "", "waiting")}
             >
               <b>{nameText(row.name)}</b>
               <small className={row.late ? "late num" : "num"}>

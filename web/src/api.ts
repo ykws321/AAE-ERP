@@ -112,12 +112,17 @@ async function send(path: string, init: RequestInit): Promise<Response> {
     if (!path.startsWith("/api/auth/") && (response.status === 423 || code === "unauthorized")) {
       window.dispatchEvent(new CustomEvent<SessionEnd>(SESSION_END, { detail: sessionEnd(code) }));
     }
+    // Прав на это нет. Их могли сменить, пока экран открыт: activity.ts сверяет меню.
+    if (response.status === 403) window.dispatchEvent(new Event(REFUSED));
     // Просмотр кончился на сервере (S96): экран под полосой уже чужой, грузим свой.
     if (code === "view_over") viewChanged();
     throw new ApiError(response.status, code);
   }
   return response;
 }
+
+// Сервер отказал в праве: экран сверяет, что человеку открыто сейчас (T62, круг 106).
+export const REFUSED = "aae-refused";
 
 // Событие для App: показать экран блокировки или вход.
 export const SESSION_END = "aae-session-end";

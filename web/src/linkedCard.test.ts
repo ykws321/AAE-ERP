@@ -13,13 +13,13 @@ import { useLayer } from "./place";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
-const list = vi.hoisted(() => ({ reads: 0 }));
+const list = vi.hoisted(() => ({ reads: 0, menu: [""], actions: [""] }));
 vi.mock("./api", async (load) => ({
   ...(await load<typeof import("./api")>()),
   fetchMe: () =>
     Promise.resolve({
-      ...{ id: 1, email: "a@example.kz", role: "manager", actions: [] },
-      menu: ["my_day", "orders", "chat"],
+      ...{ id: 1, email: "a@example.kz", role: "manager" },
+      ...{ actions: list.actions, menu: list.menu },
     } as unknown as Me),
   getJson: () => new Promise(() => undefined),
 }));
@@ -34,7 +34,7 @@ vi.mock("./sections/OrderWindow", () => ({
     return createElement("section", { className: "fake" }, `Заказ ${props.orderId}`, [
       step("повторить", () => props.onOpen?.(9)),
       step("закрыть", props.onClose),
-      step("написать", () => write(4)),
+      ...(write ? [step("написать", () => write(4))] : []),
       step("задачи дня", () => section("my_day", "tasks")),
     ]);
   },
@@ -59,8 +59,15 @@ const press = (name: string, at = 0) =>
       .click(),
   );
 
+const start = async () => {
+  window.history.pushState(null, "", "/#/my_day/order-325");
+  root = createRoot(document.body.appendChild(document.createElement("div")));
+  await act(async () => root.render(createElement(App)));
+  await settle();
+  expect(windows()).toEqual(["Заказ 325"]);
+};
 beforeEach(async () => {
-  list.reads = 0;
+  Object.assign(list, { reads: 0, menu: ["my_day", "orders", "chat"], actions: ["chat.work"] });
   Element.prototype.scrollIntoView = () => undefined;
   vi.stubGlobal(
     "ResizeObserver",
@@ -69,11 +76,7 @@ beforeEach(async () => {
       disconnect() {}
     },
   );
-  window.history.pushState(null, "", "/#/my_day/order-325");
-  root = createRoot(document.body.appendChild(document.createElement("div")));
-  await act(async () => root.render(createElement(App)));
-  await settle();
-  expect(windows()).toEqual(["Заказ 325"]);
+  await start();
 });
 afterEach(async () => {
   await act(async () => root.unmount());
@@ -95,6 +98,19 @@ test("«Написать» ведёт в «Сообщения», заказ за
   await act(async () => window.history.back());
   await settle(120);
   expect([windows(), window.location.hash]).toEqual([["Заказ 325"], "#/my_day/order-325"]);
+});
+
+test("писать клиентам нельзя — перехода в диалог нет ни у одной кнопки", async () => {
+  const named = () => document.querySelector(".fake")!.textContent;
+  expect(named()).toContain("написать");
+  for (const change of [{ menu: ["my_day", "orders"] }, { actions: [] }]) {
+    await act(async () => root.unmount());
+    document.body.innerHTML = "";
+    Object.assign(list, { menu: ["my_day", "orders", "chat"], actions: ["chat.work"] }, change);
+    await start();
+    expect(named()).toContain("закрыть");
+    expect(named()).not.toContain("написать");
+  }
 });
 
 test("из заказа открыли другую часть этого же раздела: заказ закрыт, в адресе его нет", async () => {

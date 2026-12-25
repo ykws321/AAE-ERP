@@ -3,12 +3,12 @@ import type { ReactNode } from "react";
 import { Search as SearchIcon, Upload } from "lucide-react";
 import { getJson, postJson, upload } from "../api";
 import { DOT, formatMoney, formatStamp } from "../format";
-import { problemText, useAgain, usePhone, useSearch, PICK } from "../hooks";
+import { pickProducts, problemText, useAgain, usePhone, useSearch, PICK } from "../hooks";
 import { useKept } from "../place";
 import { countText, priceText } from "../pricecheck";
 import { formatMetric } from "../reports";
 import { t } from "../strings";
-import type { CheckProduct, CheckRow, PriceCheck as Check, ProductPage } from "../types";
+import type { CheckProduct, CheckRow, PriceCheck as Check, ProductRef } from "../types";
 import {
   Empty,
   ErrorLine,
@@ -47,9 +47,7 @@ function ProductLine({ product }: { product: CheckProduct }) {
 // Поиск товара 1С для строки прайса: по названию, коду или артикулу.
 function Search(props: { onPick: (id: number) => void; busy: boolean }) {
   const [text, setText] = useState("");
-  const search = useSearch(text, (q) =>
-    getJson<ProductPage>("/api/v1/products", { q, limit: PICK.few }).then((page) => page.items),
-  );
+  const search = useSearch<ProductRef>(text, pickProducts);
   return (
     <div className="check-search">
       <label className="search">
