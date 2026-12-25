@@ -502,6 +502,18 @@ def _marketing(start, end) -> dict:
     }
 
 
+def _mine_plan(facts, mine) -> list[dict]:
+    """План продавца: утверждён ли он, цель по сумме и цель по новым клиентам. Правку РОП он до
+    решения директора не видит (D-346)."""
+    tiles = [_tile("plan_sum", mine["plan_sum"]), _tile("completion", mine["completion"])]
+    if mine["plan_new"] is not None:
+        tiles += [_tile("plan_new", mine["plan_new"]), _tile("new_clients", mine["new_clients"])]
+    elif mine["plan_sum"] is None:
+        return tiles
+    status = facts["targets"]["status"]
+    return [_tile("plan_status", "approved" if status == "changed" else status), *tiles]
+
+
 def _mine(user, start, end) -> dict:
     """Свои показатели: только заказы и сделки сотрудника."""
     today = timezone.localdate()
@@ -528,8 +540,7 @@ def _mine(user, start, end) -> dict:
             _tile("overdue", m.overdue(debts, today)),
             _tile("clients_worked", len(done[user.pk]["clients"])),
             _tile("calls_not_returned", rang["people"][user.pk]["calls_not_returned"]),
-            _tile("plan_sum", mine["plan_sum"]),
-            _tile("completion", mine["completion"]),
+            *_mine_plan(facts, mine),
             _tile("bonus", mine["bonus"]["total"] if mine["bonus"] else None),
         ],
         "tables": [
@@ -974,6 +985,22 @@ def _month_facts(end) -> dict:
             "new": m.new_by_owner(shipped, orders.first_shipments()),
             "targets": plans.targets(month),
             "bonus": _bonus_of(month, until) if until >= month else None}  # fmt: skip
+
+
+def month_result(month) -> dict:
+    """Итог месяца по продавцам и группам товара: по нему ставят цель следующего месяца. Идущий
+    месяц — по сегодня (T62, круг 119)."""
+    until = min(_month_end(month), timezone.localdate())
+    shipped = orders.shipped_between(month, until) if until >= month else []
+    lines = orders.shipped_lines(month, until) if until >= month else []
+    new = m.new_by_owner(shipped, orders.first_shipments()) if shipped else {}
+    owners = {row["owner_id"] for row in shipped if row["owner_id"]}
+    rows = [{"owner_id": owner, "new_clients": len(new.get(owner, ())),
+             "shipped_sum": m.shipped_sum([row for row in shipped if row["owner_id"] == owner])}
+            for owner in sorted(owners)]  # fmt: skip
+    rows += [{"group": row["group"], "shipped_sum": row["shipped_sum"]}
+             for row in m.by_group(lines) if row["group"]]  # fmt: skip
+    return {"month": month, "rows": rows}
 
 
 def _person_plan(facts, owner) -> dict:

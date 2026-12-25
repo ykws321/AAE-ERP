@@ -6271,6 +6271,23 @@ p.order-debt .muted {
 .settings-row.plan-group {
   grid-template-columns: minmax(0, 1fr) 132px;
 }
+/* Итог прошлого месяца и утверждённая цель: строка во всю ширину под полями. */
+.settings-row .plan-facts {
+  grid-column: 1 / -1;
+  overflow-wrap: anywhere;
+}
+.plan-total .plan-facts {
+  display: block;
+  font-size: var(--t-s);
+  font-weight: 400;
+  color: var(--ink-2);
+}
+/* Цель изменили: утверждённая стоит заметно, по ней директор видит правку. */
+.settings-row .plan-was,
+.plan-total .plan-was {
+  font-weight: 600;
+  color: var(--ink);
+}
 /* Группы из плана в каталоге больше нет: пометка под названием. */
 .settings-row .plan-gone {
   display: block;

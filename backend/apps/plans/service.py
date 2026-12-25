@@ -74,17 +74,43 @@ def _sum(value, high: Decimal, code: str) -> Decimal:
     return number
 
 
+def _approved(plan) -> list[dict] | None:
+    if plan.approved_lines is None:
+        return None
+    return [{**line, "target": Decimal(line["target"])} for line in plan.approved_lines]
+
+
+def _kept(plan) -> tuple[set, set]:
+    """Люди и группы, которые в плане уже стоят или утверждены: ушедшего сотрудника и убранную
+    из 1С группу план помнит (T62)."""
+    lines = [_line(line) for line in plan.lines.all()] + (_approved(plan) or []) if plan else []
+    return ({line["owner_id"] for line in lines if line["owner_id"]},
+            {line["group"] for line in lines if line["group"]})  # fmt: skip
+
+
+def _in_force(plan) -> list[dict] | None:
+    """Утверждённые цели плана, пока правка РОП ждёт директора. Правки нет — None (D-346)."""
+    return _approved(plan) if plan and plan.status == Plan.Status.APPROVAL else None
+
+
 def targets(month) -> dict:
-    """Цели месяца для расчёта: статус, цели людей и цели групп. Плана нет — пустые цели."""
+    """Цели месяца для расчёта: статус, цели людей и цели групп. Плана нет — пустые цели.
+
+    Правка утверждённого плана ждёт директора: до его решения расчёт идёт по утверждённым целям,
+    статус — changed (D-346)."""
     plan = Plan.objects.filter(month=month).first()
-    people, groups = {}, {}
-    if plan:
-        for line in plan.lines.all():
-            if line.group:
-                groups[line.group] = line.target
-            else:
-                people.setdefault(line.owner_id, {})[line.metric] = line.target
-    return {"status": plan.status if plan else "none", "people": people, "groups": groups}
+    people, groups, status = {}, {}, plan.status if plan else "none"
+    lines = _in_force(plan)
+    if lines is not None:
+        status = "changed"
+    elif plan:
+        lines = [_line(line) for line in plan.lines.all()]
+    for line in lines or []:
+        if line["group"]:
+            groups[line["group"]] = line["target"]
+        else:
+            people.setdefault(line["owner_id"], {})[line["metric"]] = line["target"]
+    return {"status": status, "people": people, "groups": groups}
 
 
 def waiting():
@@ -116,9 +142,8 @@ def plan_view(user, month) -> dict:
     month = month_of(month)
     plan = Plan.objects.filter(month=month).select_related("updated_by", "approved_by").first()
     lines = list(plan.lines.all()) if plan else []
-    owners = {line.owner_id for line in lines if line.owner_id}
     status = plan.status if plan else "none"
-    people, groups = accounts.sellers(owners), catalog.group_names()
+    people, groups = accounts.sellers(_kept(plan)[0]), catalog.group_names()
     # Цели прошлого месяца — начало нового плана. Кто ушёл и какой группы нет, туда не идёт.
     now = {row["id"] for row in people}
     before = Line.objects.filter(plan__month=previous_month(month)).order_by("id")
@@ -126,6 +151,7 @@ def plan_view(user, month) -> dict:
         "month": month,
         "status": status,
         "lines": [_line(line) for line in lines],
+        "approved_lines": _in_force(plan),
         "before": [
             _line(line)
             for line in before
@@ -145,11 +171,9 @@ def plan_view(user, month) -> dict:
 def _clean_lines(items, month) -> list[dict]:
     if not isinstance(items, list) or len(items) > MAX_LINES:
         raise ApiProblem(422, "bad_line")
-    plan = Plan.objects.filter(month=month).first()
-    known = {line.owner_id for line in plan.lines.all()} if plan else set()
+    known, kept = _kept(Plan.objects.filter(month=month).first())
     people = {row["id"] for row in accounts.sellers(known)}
     # Группу переименовали или убрали в 1С: цель прошлого плана остаётся, и план записывается (T62).
-    kept = {line.group for line in plan.lines.all()} if plan else set()
     groups = set(catalog.group_names()) | kept
     found, seen = [], set()
     for item in items:
@@ -174,22 +198,47 @@ def _clean_lines(items, month) -> list[dict]:
     return found
 
 
+def _goals(lines) -> set[tuple]:
+    return {(line["owner_id"], line["group"], line["metric"], line["target"]) for line in lines}
+
+
+def _total(lines) -> str:
+    """Сумма целей людей: по ней план читают в журнале."""
+    found = (line["target"] for line in lines
+             if not line["group"] and line["metric"] == Line.Metric.SHIPPED)  # fmt: skip
+    return str(sum(found, Decimal("0.00")))
+
+
 def save_plan(user, month, items, *, request=None) -> dict:
     """РОП сохраняет план месяца. Любое изменение снова ждёт решения директора.
 
+    Те же цели план не меняют: утверждение остаётся. Вернул утверждённые цели — ждать нечего. План
+    без целей директора не ждёт: пока его никто не утверждал, он убирается (T62, круг 119).
     Право plans.edit проверяет маршрут API."""
     month = month_of(month)
     lines = _clean_lines(items, month)
     with transaction.atomic():
         plan, made = Plan.objects.select_for_update().get_or_create(month=month)
         need_seen(request, None if made else plan.updated_at)
+        before = [_line(line) for line in plan.lines.all()]
+        if not lines and (made or plan.approved_lines is not None):
+            raise ApiProblem(422, "plan_empty")
+        if not made and _goals(lines) == _goals(before):
+            return plan_view(user, month)
+        data = {"month": str(month), "total_was": _total(before), "total": _total(lines)}
+        if not lines:
+            record("plans.removed", actor=user, request=request, obj=plan, data=data)
+            plan.lines.all().delete()
+            plan.delete()
+            return plan_view(user, month)
         plan.lines.all().delete()
         Line.objects.bulk_create(Line(plan=plan, **line) for line in lines)
-        plan.status = Plan.Status.APPROVAL
-        plan.updated_by, plan.approved_by, plan.approved_at = user, None, None
+        back = _goals(lines) == _goals(_approved(plan) or [])
+        plan.status = Plan.Status.APPROVED if back else Plan.Status.APPROVAL
+        plan.updated_by = user
         plan.save()
     record("plans.saved", actor=user, request=request, obj=plan,
-           data={"month": str(month), "lines": len(lines)})  # fmt: skip
+           data={**data, "lines": len(lines)})  # fmt: skip
     return plan_view(user, month)
 
 
@@ -204,9 +253,13 @@ def approve(user, month, *, request=None) -> dict:
             raise ApiProblem(409, "bad_status")
         # Директор утверждает те цели, которые видит: РОП мог изменить план после открытия окна.
         need_seen(request, plan.updated_at)
+        lines = [_line(line) for line in plan.lines.all()]
         plan.status, plan.approved_by, plan.approved_at = Plan.Status.APPROVED, user, timezone.now()
-        plan.save(update_fields=["status", "approved_by", "approved_at", "updated_at"])
-    record("plans.approved", actor=user, request=request, obj=plan, data={"month": str(month)})
+        plan.approved_lines = [{**line, "target": str(line["target"])} for line in lines]
+        plan.save(update_fields=["status", "approved_by", "approved_at", "approved_lines",
+                                 "updated_at"])  # fmt: skip
+    record("plans.approved", actor=user, request=request, obj=plan,
+           data={"month": str(month), "total": _total(lines)})  # fmt: skip
     return plan_view(user, month)
 
 

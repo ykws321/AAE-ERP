@@ -213,7 +213,9 @@ function NoSegment({ tiles, me }: { tiles: ReportPanel["tiles"]; me: Me }) {
 
 // План и бонус считаются за месяц, а остальные «Мои показатели» — за выбранный период. Рядом «Этот
 // год» и бонус за декабрь читались как 1 период (T62, круг 116).
-const MONTHLY = new Set(["plan_sum", "completion", "bonus"]);
+const MONTHLY = new Set([
+  ...["plan_status", "plan_sum", "completion", "plan_new", "new_clients", "bonus"],
+]);
 
 // Раздел «Отчёты»: панели по ролям — представления; период и режим документов — фильтры.
 export default function Reports({ me }: { me: Me }) {
@@ -329,6 +331,8 @@ export default function Reports({ me }: { me: Me }) {
   const empty = shown !== null && nothingIn(shown);
   const mine = shown?.panel === "mine";
   const monthly = mine ? shown.tiles.filter((tile) => MONTHLY.has(tile.key)) : [];
+  // Цель есть только по новым клиентам — план у человека есть.
+  const hasPlan = monthly.some((tile) => tile.key === "plan_status");
   const tables = shown?.tables.map((table) => (
     <Table key={table.key} table={table} exported={setup?.export ?? false} />
   ));
@@ -417,6 +421,9 @@ export default function Reports({ me }: { me: Me }) {
       )}
       {shown && (
         <>
+          {shown.tiles.some((tile) => tile.key === "plan_status" && tile.value === "changed") && (
+            <p className="muted">{t.plans.changedHint}</p>
+          )}
           {mine ? (
             <>
               <section className="report-part">
@@ -425,6 +432,7 @@ export default function Reports({ me }: { me: Me }) {
                 {/* Прочерк не говорил, чего нет: плана, сетки или данных. */}
                 {monthly
                   .filter((tile) => tile.value === null && r.mineNone[tile.key])
+                  .filter((tile) => tile.key !== "plan_sum" || !hasPlan)
                   .map((tile) => (
                     <p className="muted hint" key={tile.key}>
                       {r.mineNone[tile.key]}

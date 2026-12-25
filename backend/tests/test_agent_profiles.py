@@ -92,6 +92,7 @@ def test_profile_is_built_from_chats_with_a_source_for_each_fact(client, world, 
     work(clock)
     user = model.of("answer")[-1]["user"]
     assert "# Профиль клиента" in user and "что берёт: мука высшего сорта, сахар" in user
+    assert "сахар (не проверено)" in user and "догадка: не утверждай её" in user
     assert "накладную" not in user.split("# Профиль клиента")[1].split("#")[0]
 
 
@@ -145,8 +146,12 @@ def test_manager_decides_and_the_model_keeps_the_decisions(client, world, model,
                      ("delivery", "confirmed"), ("volume", "new")}  # fmt: skip
     # Прошлое предложение ИИ без решения менеджера заменено новым.
     assert not Fact.objects.filter(field="documents").exists()
-    # Агент не видит убранный факт.
-    assert "Айгуль" not in " ".join(profiles.prompt_lines(dialog.client_id))
+    # Агент не видит убранный факт, а о догадке модели знает, что её не проверили (круг 119).
+    lines = profiles.prompt_lines(dialog.client_id)
+    assert "Айгуль" not in " ".join(lines)
+    assert "что берёт: мука высшего сорта, сахар" in lines
+    assert [line for line in lines if "не проверено" in line] == [
+        f"{Fact.Field.VOLUME.label}: 2 мешка в неделю (не проверено)"]  # fmt: skip
 
 
 def test_background_profiles_follow_new_messages_and_the_budget(client, world, model, clock):

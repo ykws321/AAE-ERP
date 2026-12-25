@@ -82,6 +82,7 @@ export const keptWork = <T>(name: string): T | undefined => works.get(name)?.val
 export function keepWork(name: string, value: unknown, unsaved: boolean): void {
   works.set(name, { value, unsaved });
 }
+export const dropWork = (name: string): void => void works.delete(name);
 
 // Выход и чужой экран («Смотреть как»): следующий человек не видит чужой ответ,
 // и браузер не держит страницу вопросом.

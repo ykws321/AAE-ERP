@@ -121,10 +121,10 @@ def grid_case(client, base):
 
 
 def plan_case(client, base):
-    line = {"group": "Сырьё", "metric": "shipped_sum"}
+    goal = lambda target: {"lines": [{"group": "Сырьё", "metric": "shipped_sum", "target": target}]}  # noqa: E731
     path = f"/plans/{MONTH}"
-    save(client, path, {"lines": []})
-    return (path, {"lines": []}, {"lines": [{**line, "target": "500"}]},
+    save(client, path, goal("100"))
+    return (path, goal("200"), goal("500"),
             lambda: client.get(f"{API}{path}").json()["updated_at"],
             lambda: [int(row.target) for row in Plan.objects.get().lines.all()])  # fmt: skip
 

@@ -85,12 +85,28 @@ class LineIO(Schema):
     target: Decimal
 
 
+class LastRow(Schema):
+    owner_id: int | None = None
+    group: str = ""
+    shipped_sum: Decimal
+    new_clients: int = 0
+
+
+class LastOut(Schema):
+    month: date
+    rows: list[LastRow]
+
+
 class PlanOut(Schema):
     month: date
     status: str
     lines: list[LineIO]
     # Цели прошлого месяца: ими начинают новый план (T62, круг 77).
     before: list[LineIO]
+    # Утверждённые цели, пока правка ждёт директора: до его решения считают по ним (D-346).
+    approved_lines: list[LineIO] | None
+    # Итог прошлого месяца: по нему ставят и утверждают цель (T62, круг 119).
+    last: LastOut
     people: list[dict[str, Any]]
     groups: list[str]
     updated_by: str
@@ -103,6 +119,10 @@ class PlanOut(Schema):
 
 class PlanIn(Schema):
     lines: list[dict[str, Any]]
+
+
+def _shown(view: dict) -> dict:
+    return {**view, "last": reports.month_result(service.previous_month(view["month"]))}
 
 
 def _month(text: str) -> date:
@@ -167,18 +187,18 @@ def simulate(request, body: SimulateIn):
 @require_section("reports")
 @require_action("plans.view")
 def plan(request, month: str):
-    return service.plan_view(request.user, _month(month))
+    return _shown(service.plan_view(request.user, _month(month)))
 
 
 @router.post("/{month}", response=PlanOut)
 @require_section("reports")
 @require_action("plans.edit")
 def save_plan(request, month: str, body: PlanIn):
-    return service.save_plan(request.user, _month(month), body.lines, request=request)
+    return _shown(service.save_plan(request.user, _month(month), body.lines, request=request))
 
 
 @router.post("/{month}/approve", response=PlanOut)
 @require_section("reports")
 @require_action("plans.approve")
 def approve(request, month: str):
-    return service.approve(request.user, _month(month), request=request)
+    return _shown(service.approve(request.user, _month(month), request=request))
