@@ -624,6 +624,15 @@ export function KeptOption(props: {
   );
 }
 
+// Кому отдать работу. Кто в отпуске, стоит в списке, но не выбирается: сервер ответит отказом.
+export function PeopleOptions(props: { people: { id: number; name: string; away?: boolean }[] }) {
+  return props.people.map((person) => (
+    <option key={person.id} value={person.id} disabled={person.away}>
+      {person.away ? t.personAway(person.name) : person.name}
+    </option>
+  ));
+}
+
 // Строка с товаром, которого в каталоге больше нет: его сняли в 1С или он стал копией. Отказ
 // сервера говорил «Уберите строку», а какую — экран не показывал (T62, круг 60).
 export function GoneProduct() {

@@ -19,6 +19,7 @@ class PersonOut(Schema):
     id: int
     name: str
     role: str
+    away: bool
 
 
 class StageOut(Schema):
@@ -365,7 +366,7 @@ def _full(deal, user) -> dict:
 @require_action("deals.work")
 def meta(request):
     """Воронки, причины отказа, источники и сотрудники для форм."""
-    table = service.stage_table()
+    table, gone = service.stage_table(), service.away()
     return {
         "funnels": [
             {
@@ -379,7 +380,8 @@ def meta(request):
         "reasons": list(funnels.LOST_REASONS),
         "sources": list(funnels.SOURCES),
         "people": [
-            {"id": user.id, "name": _name(user), "role": user.role} for user in service.people()
+            {"id": user.id, "name": _name(user), "role": user.role, "away": user.id in gone}
+            for user in service.people()
         ],
     }
 

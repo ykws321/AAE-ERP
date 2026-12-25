@@ -200,7 +200,17 @@ def test_leave_without_work_still_moves_the_leads(client, staff):
     load = client.get(TODAY).json()["load"]
     assert {one["name"]: one["away"] for one in load if one["user_id"]} == {
         "Тимур": True, "Алия": False, "Ержан": False, "Ерлан": False}  # fmt: skip
+    # Новый лид, заведённый на отпускника, ждал бы конца отпуска (T62, круг 121). Список его метит.
+    new = {"name": "Новый", "phone": "87010000009", "owner_id": m1.pk}
+    refused = post_json(client, DEALS, new)
+    assert (refused.status_code, refused.json()) == (422, {"error": "owner_away"})
+    people = client.get(f"{DEALS}/meta").json()["people"]
+    assert [one["id"] for one in people if one["away"]] == [m1.pk]
+    login(client, m1)  # свой лид отпускник заводит сам
+    assert post_json(client, DEALS, {"name": "Свой", "phone": "87010000008"}).status_code == 200
+    login(client, staff["head"])
     back(client, row)
+    assert post_json(client, DEALS, new).status_code == 200
     assert post_json(client, f"{DEALS}/{free.pk}/owner", {"owner_id": m1.pk}).status_code == 200
 
 

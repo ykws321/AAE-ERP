@@ -63,7 +63,7 @@ import type {
   ChatStart,
 } from "../types";
 import { draftText, keepDraft } from "../typed";
-import { Empty, ErrorLine, ListMore, PageTitle, Reading } from "../ui";
+import { Empty, ErrorLine, KeptOption, ListMore, PageTitle, Reading } from "../ui";
 import { AlertsHint } from "./AlertsPart";
 import Composer from "./Composer";
 import DraftPanel from "./DraftPanel";
@@ -1238,6 +1238,10 @@ export default function Chat({ me, start = FROM_MENU }: { me: Me; start?: ChatSt
                   onChange={(event) => setChannel(event.target.value)}
                 >
                   <option value="">{t.chat.allNumbers}</option>
+                  {/* Номер отбора закрыли: список пуст, а отбор показывал «Все номера» (T62). */}
+                  {channels && (
+                    <KeptOption value={Number(channel) || null} among={channels.items} />
+                  )}
                   {(channels?.items ?? []).map((item) => (
                     <option key={item.id} value={item.id}>
                       {item.title}

@@ -18,6 +18,7 @@ import type {
 import {
   ErrorLine,
   FaultLine,
+  KeptOption,
   Modal,
   PasswordField,
   Reading,
@@ -194,6 +195,8 @@ function WorkHours(props: { policy: AgentPolicy; onSaved: (policy: AgentPolicy) 
             {t.agent.priceType}
             <select value={kind} onChange={(event) => setKind(event.target.value)}>
               <option value="">{t.agent.priceTypeNone}</option>
+              {/* Тип убрали из 1С: раньше список показывал «не выбран» (T62, круг 121). */}
+              <KeptOption value={kind ? Number(kind) : null} among={policy.price_types ?? []} />
               {(policy.price_types ?? []).map((row) => (
                 <option key={row.id} value={row.id}>
                   {row.name}

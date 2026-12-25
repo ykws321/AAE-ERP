@@ -982,12 +982,28 @@ function Learning() {
     return () => window.clearInterval(timer);
   }, [busy, refresh]);
 
+  const [changed, setChanged] = useState<Record<number, AgentLesson>>({});
   const list = useList<AgentLesson, LessonsPage>(
-    (offset) => getJson<LessonsPage>(`${API}/lessons`, { state, offset }),
+    async (offset) => {
+      const page = await getJson<LessonsPage>(`${API}/lessons`, { state, offset });
+      // Свежий список главнее: иначе своя старая правка закрыла бы решение другого человека.
+      if (offset === 0) setChanged({});
+      return page;
+    },
     state,
     turn,
   );
-  const [changed, setChanged] = useState<Record<number, AgentLesson>>({});
+  // Числа в отборе идут за решениями: «Ждут решения (3)» стояло и после третьего (T62, круг 121).
+  function decided(was: AgentLesson, next: AgentLesson) {
+    setChanged((value) => ({ ...value, [next.id]: next }));
+    setData((value) => {
+      if (!value || was.state === next.state) return value;
+      const { lessons } = value;
+      const left = Math.max((lessons[was.state] ?? 0) - 1, 0);
+      const more = (lessons[next.state] ?? 0) + 1;
+      return { ...value, lessons: { ...lessons, [was.state]: left, [next.state]: more } };
+    });
+  }
   const total = list.data?.total ?? 0;
   if (!data)
     return error ? (
@@ -1046,7 +1062,7 @@ function Learning() {
                 key={lesson.id}
                 lesson={lesson}
                 canEdit={data.can_edit}
-                onChange={(next) => setChanged((value) => ({ ...value, [next.id]: next }))}
+                onChange={(next) => decided(lesson, next)}
               />
             );
           })}
