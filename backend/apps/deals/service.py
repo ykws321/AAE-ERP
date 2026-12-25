@@ -47,6 +47,7 @@ named(
 User = get_user_model()
 # Роли, за которыми закрепляют сделку.
 OWNER_ROLES = (Role.MANAGER, Role.TEAM_LEAD, Role.SALES_HEAD)
+BUSINESS = "production"  # «Тип производства»: тот же ответ, что «Деятельность» в карточке клиента
 LIST_LIMIT = 50
 TASK_DAYS = 730  # срок задачи человек ставит от сегодня и не дальше 2 лет
 RETURN_DAYS = 180  # «заказ будет» и «отложить» — не дальше полугода
@@ -285,19 +286,28 @@ def _enter_new(deal: Deal, actor):
     deal.save(update_fields=["stage", "stage_at", "client_turn", "due_at"])
 
 
+def facts_of(deal: Deal) -> dict:
+    """Квалификация для экрана. «Тип производства» и «Деятельность» клиента — 1 ответ: то, что
+    карточка уже знает, второй раз не спрашиваем (T62, круг 115)."""
+    if deal.funnel != "new_client" or deal.facts.get(BUSINESS) or not deal.client.activity:
+        return dict(deal.facts)
+    return {**deal.facts, BUSINESS: deal.client.activity}
+
+
 def set_facts(user, deal_id: int, facts: dict, *, request=None) -> Deal:
     """Поля квалификации. В запросе только те поля, которые человек меняет."""
     with transaction.atomic():
         deal = get_deal(user, deal_id, lock=True)
         _open(deal)
-        changed = []
+        # Прежний ответ этой сделки. Слово из карточки сюда не входит: его написал человек.
+        changed, was, told = [], facts_of(deal), deal.facts.get(BUSINESS, "")
         for name in funnels.FACTS:
             if name not in facts:
                 continue
             text = " ".join(str(facts[name] or "").split())
             if len(text) > 255:
                 raise ApiProblem(422, "too_long")
-            if deal.facts.get(name, "") != text:
+            if was.get(name, "") != text:
                 deal.facts[name] = text
                 changed.append(name)
         if changed:
@@ -305,6 +315,10 @@ def set_facts(user, deal_id: int, facts: dict, *, request=None) -> Deal:
     if changed:
         record("deals.facts_changed", actor=user, request=request, obj=deal,
                data={"fields": changed})  # fmt: skip
+    # Карточку меняет только тот, кому можно её править: права роли РОП настраивает сам (S97).
+    if BUSINESS in changed and has_action(user, "clients.edit"):
+        clients.learn_activity(deal.client_id, deal.facts[BUSINESS], was=told,
+                               actor=user, request=request)  # fmt: skip
     return deal
 
 
@@ -312,7 +326,8 @@ def missing(deal: Deal) -> list[str]:
     """Чего не хватает, чтобы уйти с этапа «Квалификация»: поля квалификации и город клиента."""
     if deal.result != Deal.Result.OPEN or (deal.funnel, deal.stage) != funnels.FACTS_STAGE:
         return []
-    empty = [name for name in funnels.FACTS if not deal.facts.get(name)]
+    known = facts_of(deal)
+    empty = [name for name in funnels.FACTS if not known.get(name)]
     return empty if deal.client.city else [*empty, "city"]
 
 
@@ -1497,7 +1512,7 @@ def lead_ids(client_ids) -> set[int]:
 def lead_facts(client_id: int | None) -> dict:
     """Этап и поля квалификации открытой сделки клиента в воронке «Новый клиент». Для агента."""
     deal = _open_leads().filter(client_id=client_id).first() if client_id else None
-    return {"stage": deal.stage, **deal.facts} if deal else {}
+    return {"stage": deal.stage, **facts_of(deal)} if deal else {}
 
 
 def timeline(deal: Deal) -> list:

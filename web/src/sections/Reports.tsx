@@ -154,6 +154,25 @@ const PANEL_HINTS: Record<string, string> = {
 };
 
 // Раздел «Отчёты»: панели по ролям — представления; период и режим документов — фильтры.
+// Клиент без деятельности стоит в «Рынке» без сегмента: отчёт говорит почему и ведёт к карточкам
+// (T62, круг 115).
+function NoSegment({ tiles, me }: { tiles: ReportPanel["tiles"]; me: Me }) {
+  const openSection = useContext(OpenSection);
+  const share = tiles.find((tile) => tile.key === "segmented_share")?.value;
+  if (share == null || Number(share) >= 100) return null;
+  const place = tilePlace("segmented_share", me.menu, me.actions);
+  return (
+    <p className="muted hint">
+      {r.noSegmentWhy}{" "}
+      {place && (
+        <button className="link" type="button" onClick={() => openSection(...place)}>
+          {r.noSegmentOpen}
+        </button>
+      )}
+    </p>
+  );
+}
+
 export default function Reports({ me }: { me: Me }) {
   const openSection = useContext(OpenSection);
   const [setup, setSetup] = useState<ReportSetup | null>(null);
@@ -360,7 +379,7 @@ export default function Reports({ me }: { me: Me }) {
                 </>
               );
               // Число из другого раздела открывает свой список (D-200).
-              const place = tilePlace(tile.key, me.menu);
+              const place = tilePlace(tile.key, me.menu, me.actions);
               return place && place[0] !== "reports" ? (
                 <button
                   className="stat-tile"
@@ -387,6 +406,7 @@ export default function Reports({ me }: { me: Me }) {
               )}
             </p>
           )}
+          {shown.panel === "market" && <NoSegment tiles={shown.tiles} me={me} />}
           {shown.panel === "forecast" && <ForecastAnalysisBlock />}
           {!empty && shown.bars.map((bar) => <Bars key={bar.key} bar={bar} />)}
           {shown.tables.map((table) => (

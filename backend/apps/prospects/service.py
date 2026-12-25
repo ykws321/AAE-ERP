@@ -32,6 +32,7 @@ named(Prospect, "name", seen="clients")
 PAGE = 50
 MAX_TOUCH = 50  # компаний в 1 нажатии «Написать первым»
 MAX_TEXT = 1000
+SITE_MAX = 200  # адрес сайта в карточке клиента: длинный не режем, обрезанный не откроется
 NAME_MARK = "{название}"
 REASONS = ("city", "rubric", "rating", "reviews", "followers", "branches", "no_whatsapp")
 
@@ -282,6 +283,15 @@ def touch_channels(user) -> list[dict]:
     return out
 
 
+def _card(row: Prospect) -> dict:
+    """Карточка клиента из найденной компании: всё, что источник о ней знает. Рубрика стояла только
+    в заметке, и клиент оставался без сегмента, а адрес и сайт терялись (T62, круг 115)."""
+    note = "Поиск компаний" + (f". Instagram: {row.instagram}" if row.instagram else "")
+    return {"name": row.name, "city": row.city, "email": row.email, "note": note,
+            "activity": row.rubric[:255], "address": row.address[:255],
+            "site": row.site if len(row.site) <= SITE_MAX else ""}  # fmt: skip
+
+
 def touch(user, ids: list[int], channel_id: int, text: str, *, request=None) -> dict:
     """Первое касание: карточка лида, сделка «Новый клиент» и 1 сообщение в очередь номера.
 
@@ -315,9 +325,7 @@ def touch(user, ids: list[int], channel_id: int, text: str, *, request=None) -> 
             mobile = clients.mobile_number(row.whatsapp or row.phone)
             with transaction.atomic():
                 client = clients.create_client(
-                    {"name": row.name, "city": row.city, "email": row.email,
-                     "note": f"Поиск компаний: {row.rubric}"[:500],
-                     "contacts": [{"phone": mobile}]},
+                    {**_card(row), "contacts": [{"phone": mobile}]},
                     actor=user, request=request,
                 )  # fmt: skip
                 deals.open_lead(client, owner=user, source="search")

@@ -154,6 +154,12 @@ export type Buyer = {
   cards: { reason: string; client: Client }[];
 };
 export type BuyerPage = { total: number; items: Buyer[] };
+export type UnfilledPage = {
+  total: number;
+  cities: string[];
+  activities: string[];
+  items: Client[];
+};
 export type PairPage = { total: number; items: Pair[] };
 
 export type GroupItem = {

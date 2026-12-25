@@ -839,6 +839,10 @@ p.muted.pair-note {
   font-size: var(--t-s);
   color: var(--ink-2);
 }
+/* Строка окна «Заполнить карточки»: форма внутри рамки списка. */
+.form.unfilled {
+  margin-bottom: 0;
+}
 .side.buyer-card {
   flex-direction: row;
   align-items: center;

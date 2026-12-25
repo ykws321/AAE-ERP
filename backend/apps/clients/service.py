@@ -5,7 +5,7 @@ from datetime import date, timedelta
 from django.core.exceptions import ValidationError
 from django.core.validators import validate_email
 from django.db import transaction
-from django.db.models import Case, Exists, OuterRef, Q, When
+from django.db.models import Case, Exists, F, OuterRef, Q, When
 from django.utils import timezone
 
 from apps.accounts import service as accounts
@@ -516,6 +516,37 @@ def update_client(client_id: int, data: dict, *, actor, request=None) -> Client:
     if KEY_FIELDS & set(changed) or added or removed:
         return _after_change(client_id, actor=actor, request=request)
     return get_client(client_id)
+
+
+def learn_activity(client_id: int, text: str, *, was: str = "", actor=None, request=None) -> None:
+    """Чем занимается клиент: ответ из сделки встаёт в карточку, и клиент попадает в сегмент (T62).
+
+    Меняем пустое поле и прежний ответ was. Другое слово в карточке написал человек: оно остаётся.
+    """
+    if not text:
+        return
+    with transaction.atomic():
+        card = Client.objects.select_for_update().filter(pk=client_id).first()
+        if card is None or card.activity not in ("", was):
+            return
+        card.activity = text
+        card.save(update_fields=["activity", "updated_at"])
+        record("clients.updated", actor=actor, request=request, obj=card,
+               data={"fields": ["activity"], "phones_added": 0, "phones_removed": 0})  # fmt: skip
+
+
+def unfilled(owner: int | None, *, limit: int, offset: int) -> tuple[list[Client], int]:
+    """Карточки без города или деятельности: без них клиента нет ни в сегменте, ни в регионе (T62).
+
+    owner — только клиенты этого менеджера, None — все. Кто отказался, тех не заполняем.
+    Первым стоит тот, с кем говорили недавно: его помнят."""
+    rows = Client.objects.filter(Q(city="") | Q(activity="")).exclude(status=Client.Status.REFUSED)
+    if owner is not None:
+        rows = rows.filter(pk__in=managed_ids(owner))
+    page = rows.prefetch_related("contacts").order_by(
+        F("last_contact_on").desc(nulls_last=True), "-pk"
+    )
+    return list(page[offset : offset + limit]), rows.count()
 
 
 def append_note(client_id: int, line: str, *, actor, request=None) -> Client:
