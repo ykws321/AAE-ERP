@@ -383,7 +383,9 @@ def test_action_works_only_with_its_section(db, make_user):
         (Role.ACCOUNTANT, "orders", {"exchange"}),
         (Role.PURCHASER, "orders", {"purchases"}),
         (Role.SALES_HEAD, "agent", {"agent"}),
-        (Role.SALES_HEAD, "chat", {"dialogs", "drafts", "arrived", "load"}),
+        (Role.SALES_HEAD, "chat", {"dialogs", "drafts", "stuck"}),
+        (Role.SALES_HEAD, "orders", {"arrived", "asks", "papers"}),
+        (Role.SALES_HEAD, "clients", {"load", "handovers", "funnel", "risk"}),
     ],
 )
 def test_day_screen_hides_the_numbers_of_a_hidden_section(client, make_user, role, section, keys):
@@ -398,6 +400,24 @@ def test_day_screen_hides_the_numbers_of_a_hidden_section(client, make_user, rol
     assert keys <= before  # блоки есть, пока раздел открыт
     SectionOff.objects.create(user=user, code=section)
     assert not keys & shown()
+
+
+@pytest.mark.parametrize("role", [Role.MANAGER, Role.TEAM_LEAD, Role.SALES_HEAD])
+@pytest.mark.parametrize("section", ["chat", "orders", "clients"])
+def test_day_lists_of_deals_follow_their_own_section(client, make_user, role, section):
+    """Без «Сообщений» с экрана дня пропадали сделки и задачи, а без «Клиентов» экран их просил
+    и показывал отказ (T62, круг 105): списки дня открывает раздел «Клиенты», а не чат."""
+    user = make_user(email="day@example.kz", role=role)
+    do_login(client, "day@example.kz")
+    lists = "/api/v1/deals/my-day"
+    assert client.get("/api/v1/today").json()["sales"] is True
+    SectionOff.objects.create(user=user, code=section)
+    day = client.get("/api/v1/today").json()
+    # Что экран дня спросит дальше, то этому человеку открыто.
+    assert day["sales"] is (section != "clients")
+    assert (client.get(lists).status_code == 200) is day["sales"]
+    for key, path in (("arrived", "/demand/waiting"), ("asks", "/demand/asks")):
+        assert (client.get(f"/api/v1{path}").status_code == 200) is (day[key] is not None), key
 
 
 def test_hidden_section_is_not_reached_through_another_account(client, staff):

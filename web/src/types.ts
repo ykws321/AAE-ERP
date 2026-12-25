@@ -1707,6 +1707,8 @@ export interface BonusGrid {
   updated_at: string | null;
   activated_by: string;
   activated_at: string | null;
+  // Сетка ждёт, что её введёт в работу тот, кто смотрит.
+  waits?: boolean;
 }
 
 export interface BonusGrids {

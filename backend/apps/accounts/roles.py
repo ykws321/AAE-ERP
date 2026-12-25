@@ -356,6 +356,9 @@ LOCKED_ACTIONS = frozenset(
         "site.settings",
     }  # fmt: skip
 )
+# Отдел продаж: ведёт сделки, и его экран дня — со списками сделок и задач. Директор сделки
+# видит, но не ведёт: у него день — числа компании.
+SALES = frozenset({Role.MANAGER, Role.TEAM_LEAD, Role.SALES_HEAD, Role.PLATFORM_OWNER})
 # Руководители (D-172): настраивают права менеджеров продаж и закупа, но не больше своих прав.
 LEADS = frozenset({Role.DIRECTOR, Role.SALES_HEAD})
 LED_ROLES = (Role.MANAGER, Role.TEAM_LEAD, Role.PURCHASER)

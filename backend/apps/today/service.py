@@ -10,6 +10,7 @@
 """
 
 from apps.accounts.permissions import has_action, sections_of
+from apps.accounts.roles import SALES
 from apps.agent import service as agent
 from apps.backups import service as backups
 from apps.campaigns import service as campaigns
@@ -35,19 +36,20 @@ TO_BUY = 5
 
 
 def day(user) -> dict:
-    # Отдел продаж ведёт диалоги: его экран дня — со списками сделок и задач.
-    sales = has_action(user, "chat.work")
+    # Списки сделок и задач — раздел «Клиенты», диалоги — «Сообщения», лист ожидания — «Заказы».
+    # Раньше всё держалось на диалогах: без «Сообщений» пропадали и сделки (T62, круг 105).
+    sales = user.role in SALES and has_action(user, "deals.work")
     out: dict = {"sales": sales}
-    if sales:
+    if has_action(user, "chat.work"):
         out["dialogs"] = channels.unanswered(user)
         out["drafts"] = agent.ready_drafts(user)
         out["stuck"] = channels.stuck_count(user)
+    if has_action(user, "orders.work"):
         # Лист ожидания (S35): товар пришёл, клиенту ещё не сообщили.
         out["arrived"] = demand.arrived_count(user)
         out["asks"] = demand.asks_count(user)
         # Документ о качестве для заказа: технолог загрузил его или ответил, что не будет (D-310).
-        if has_action(user, "orders.work"):
-            out["papers"] = orders.quality_news(user)
+        out["papers"] = orders.quality_news(user)
     # Решение по претензии принято, а клиент о нём не знает (D-257).
     if has_action(user, "claims.create"):
         out["answers"] = claims.answers(user)
@@ -74,7 +76,7 @@ def day(user) -> dict:
         # Лист ожидания закуп не видел: клиент ждал, а товар никто не заказывал (D-312).
         out["supply"] = demand.supply_count()
         # Экран закупщика стоял пустым: что пора заказать, было видно только в «Отчётах» (T62).
-        if not sales:
+        if user.role not in SALES:
             out["to_buy"] = reports.to_buy(user, TO_BUY)
     if sales:
         out["handovers"] = deals.handovers(user)

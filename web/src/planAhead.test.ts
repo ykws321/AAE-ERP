@@ -414,6 +414,18 @@ describe("план на следующий месяц", () => {
     ]);
   });
 
+  it("директор утверждает план: окно не говорит ему «можно только посмотреть»", async () => {
+    const rights = { can_edit: false, can_approve: true };
+    reads["/plans/2026-12-01"] = plan("2026-12-01", { lines: goals, status: "waiting", ...rights });
+    await open();
+    expect(buttons(p.approve)).toHaveLength(1);
+    expect(page()).not.toContain(clean(p.readOnly));
+    // План утверждён: решать нечего, осталось смотреть.
+    reads["/plans/2027-01-01"] = plan("2027-01-01", { status: "approved", can_edit: false });
+    await choose(month(), "2027-01-01");
+    expect(page()).toContain(clean(p.readOnly));
+  });
+
   it("в декабре составляют план на январь, начиная с целей декабря", async () => {
     reads["/plans/2026-12-01"] = plan("2026-12-01", { lines: goals, status: "approved" });
     reads["/plans/2027-01-01"] = plan("2027-01-01", { before: goals });

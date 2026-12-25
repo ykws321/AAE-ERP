@@ -5,6 +5,7 @@ import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
 import type { Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import type { Me } from "./api";
 import css from "./sections.css?raw";
 import { t } from "./strings";
 
@@ -15,9 +16,14 @@ const draft = {
   ...{ text: "Есть, 500 ₸ за кг", note: "", files: [] },
   ...{ created_at: "2026-12-01T10:00:00Z" },
 };
+const net = vi.hoisted(() => ({ refuse: "" }));
 vi.mock("./api", async (load) => ({
   ...(await load<typeof import("./api")>()),
-  postJson: () => Promise.resolve({ name: "ПК", key: "проба-ключа" }),
+  postJson: async () => {
+    const { ApiError } = await import("./api");
+    if (net.refuse) throw new ApiError(403, net.refuse);
+    return { name: "ПК", key: "проба-ключа" };
+  },
   getJson: (path: string) =>
     Promise.resolve(
       path.endsWith("/draft") ? { draft } : { tokens: [], runs: [], warehouses: [], bases: [] },
@@ -69,6 +75,30 @@ test("черновик ответа: отказ в копировании вид
   await press(t.agent.copy);
   expect(errors()).toEqual([]);
   expect(button(t.agent.copied)).toHaveLength(1);
+});
+
+// Директор смотрит экран менеджера: черновика нет, экран просил его сам и писал отказ (круг 105).
+test("помощник агента при просмотре чужого экрана молчит, а свой отказ называет", async () => {
+  const { default: DraftPanel } = await import("./sections/DraftPanel");
+  const none = () => undefined;
+  const props = { dialogId: 1, waitingId: 10, canSend: true, onUse: none, onAttach: none };
+  net.refuse = "view_only";
+  await act(async () => root.render(createElement(DraftPanel, props)));
+  expect(document.querySelector(".draft")).toBeNull();
+  net.refuse = "forbidden";
+  await act(async () => root.render(createElement(DraftPanel, { ...props, waitingId: 11 })));
+  expect(errors()[0]).toContain(t.errors.forbidden);
+  net.refuse = "";
+});
+
+// На телефоне полоса резала «Вы смотрите как Проба Менед…»: чей экран, не видно (круг 105).
+test("полоса просмотра начинается с имени сотрудника", async () => {
+  const { ViewBand } = await import("./sections/Views");
+  const me = { first_name: "Проба", last_name: "Руководитель группы", role: "team_lead" };
+  await act(async () => root.render(createElement(ViewBand, { me: me as unknown as Me })));
+  expect(document.querySelector(".top-band b")!.textContent).toBe("Проба Руководитель группы");
+  const line = document.querySelector(".top-band small")!.textContent!.replaceAll("\u00a0", " ");
+  expect(line).toBe("Вы смотрите экран · Руководитель группы, только чтение");
 });
 
 test("ключ 1С: «скопирован» — только когда браузер скопировал", async () => {

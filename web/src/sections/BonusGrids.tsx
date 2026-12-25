@@ -557,16 +557,18 @@ export default function BonusGrids(props: { today: string; onClose: (changed: bo
   const edit = Boolean(data?.can_edit) && (open === "new" || grid?.status === "draft");
   // Черновик открыл тот, кто вводит сетку в работу: это и есть главная кнопка окна (T62, круг 78).
   const starts = grid?.status === "draft" && Boolean(data?.can_activate);
-  const activate = () =>
-    act(
-      async () => {
-        // Несохранённая правка черновика входит в работу вместе с ним.
-        const seen = edit ? (await write()).updated_at : grid!.updated_at;
-        const body = { since: firstDay(since) };
-        return postJson<BonusGrid>(`${API}/grids/${grid!.id}/activate`, body, seen);
-      },
-      b.activated(monthText(firstDay(since))),
-    );
+  const running = data?.grids.find((item) => item.status === "active");
+  const activate = async () => {
+    const month = monthText(firstDay(since));
+    if (!(await askFirst(b.startAsk(name.trim() || grid!.name, month, running?.name ?? ""))))
+      return;
+    await act(async () => {
+      // Несохранённая правка черновика входит в работу вместе с ним.
+      const seen = edit ? (await write()).updated_at : grid!.updated_at;
+      const body = { since: firstDay(since) };
+      return postJson<BonusGrid>(`${API}/grids/${grid!.id}/activate`, body, seen);
+    }, b.activated(month));
+  };
   return (
     <Modal title={b.title} onClose={() => props.onClose(changed)} wide sticky>
       <p className="muted">{b.hint}</p>
@@ -582,6 +584,7 @@ export default function BonusGrids(props: { today: string; onClose: (changed: bo
               <li key={item.id} className="card-part">
                 <div>
                   <b>{item.name}</b>
+                  {item.waits && <span className="badge status-active">{b.waits}</span>}
                   <p className="muted">
                     {gridPeriod(item)}
                     {DOT}
@@ -590,7 +593,11 @@ export default function BonusGrids(props: { today: string; onClose: (changed: bo
                   </p>
                 </div>
                 <div className="bonus-actions">
-                  <button type="button" className="ghost compact" onClick={() => show(item)}>
+                  <button
+                    type="button"
+                    className={item.waits ? "primary compact" : "ghost compact"}
+                    onClick={() => show(item)}
+                  >
                     {b.open}
                   </button>
                   {data.can_edit && (
@@ -636,7 +643,13 @@ export default function BonusGrids(props: { today: string; onClose: (changed: bo
           </ul>
           {data.can_edit && (
             <div className="actions">
-              <button className="primary compact" type="button" onClick={() => show("new")}>
+              <button
+                className={
+                  data.grids.some((item) => item.waits) ? "ghost compact" : "primary compact"
+                }
+                type="button"
+                onClick={() => show("new")}
+              >
                 {b.create}
               </button>
             </div>
@@ -715,7 +728,12 @@ export default function BonusGrids(props: { today: string; onClose: (changed: bo
             </button>
           )}
           {starts && (
-            <button className="primary compact" type="button" disabled={busy} onClick={activate}>
+            <button
+              className="primary compact"
+              type="button"
+              disabled={busy || !since}
+              onClick={activate}
+            >
               {b.activate}
             </button>
           )}

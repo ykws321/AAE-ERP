@@ -236,6 +236,34 @@ def test_every_read_works_in_the_view(client, make_user, role):
     assert refused == []
 
 
+def writes():
+    """Все адреса записи без номера в адресе."""
+    for prefix, router in api._routers:
+        for path, view in router.path_operations.items():
+            full = f"{prefix}{path}"
+            if "{" not in full and any(set(op.methods) - {"GET"} for op in view.operations):
+                yield "/api/v1" + full
+
+
+def test_view_counts_a_price_list_and_nothing_else_by_post(client, make_user):
+    """Экран «Прайс» читает строки запросом POST: в просмотре стоял отказ вместо прайса (T62).
+    Открыты 2 расчёта, остальные адреса записи закрыты, в базе ничего не меняется."""
+    owner = make_user(email="owner@example.kz", role=Role.PLATFORM_OWNER)
+    head = make_user(email="head@example.kz", role=Role.SALES_HEAD)
+    do_login(client, owner.email)
+    assert begin(client, owner, head).status_code == 200
+    paths = sorted(set(writes()))
+    assert len(paths) > 60
+    passed = [path for path in paths if not said_only(post_json(client, path, {}))]
+    assert passed == ["/api/v1/campaigns/preview", "/api/v1/prices/preview"]
+    logged = AuditLog.objects.count()
+    # Пустая база: расчёт дошёл до модуля и просит тип цены, а не отвечает «только чтение».
+    answer = post_json(client, "/api/v1/prices/preview", {})
+    assert said(answer) == (422, {"error": "price_type_required"})
+    assert client.put("/api/v1/prices/preview").status_code == 403
+    assert AuditLog.objects.count() == logged
+
+
 def test_number_is_not_linked_in_the_name_of_the_employee(client, make_user, monkeypatch):
     """QR-код входа номера — GET, но он привязывает WhatsApp: база его не остановит."""
     asked = []
