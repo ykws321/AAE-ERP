@@ -6,7 +6,7 @@ import { refusal, useCardClosed, useLeft, useList } from "../hooks";
 import { t } from "../strings";
 import { windowSaved } from "../typed";
 import type { Client, UnfilledPage } from "../types";
-import { ErrorLine, FaultLine, Modal, NoteLine, TextField, WordList } from "../ui";
+import { ErrorLine, FaultLine, Modal, MoreButton, NoteLine, TextField, WordList } from "../ui";
 import type { Fault } from "../ui";
 import ClientName from "./ClientName";
 import PhoneLink from "./PhoneLink";
@@ -54,9 +54,7 @@ export default function Unfilled({ onClose }: { onClose: (changed: boolean) => v
         ))}
       </ul>
       {list.items.length > 0 && list.items.length < (list.data?.total ?? 0) && (
-        <button className="ghost more" type="button" disabled={list.busy} onClick={list.more}>
-          {list.busy ? t.loading : t.more}
-        </button>
+        <MoreButton busy={list.busy} failed={list.failed} onMore={list.more} />
       )}
     </Modal>
   );

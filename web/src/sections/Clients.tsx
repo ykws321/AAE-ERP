@@ -10,7 +10,7 @@ import type { BuyerPage, Client, ClientPage, PairPage, UnfilledPage } from "../t
 import { useDebounced, useList, usePulse } from "../hooks";
 import { nameText } from "../dialogName";
 import { useKept } from "../place";
-import { ActionMenu, Empty, ErrorLine, SectionHead } from "../ui";
+import { ActionMenu, Empty, ErrorLine, MoreButton, SectionHead } from "../ui";
 import type { Action } from "../ui";
 import Buyers from "./Buyers";
 import ClientForm from "./ClientForm";
@@ -363,9 +363,7 @@ export default function Clients({ me }: { me: Me }) {
             </div>
           )}
           {list.items.length < total && (
-            <button className="ghost more" type="button" disabled={list.busy} onClick={list.more}>
-              {list.busy ? t.loading : t.more}
-            </button>
+            <MoreButton busy={list.busy} failed={list.failed} onMore={list.more} />
           )}
           {!list.data && !list.error && <p className="muted loading">{t.loading}</p>}
         </>

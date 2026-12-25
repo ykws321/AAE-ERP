@@ -12,7 +12,7 @@ import type { Product, ProductPage } from "../types";
 import { useDebounced, useList, usePulse } from "../hooks";
 import { StartView, useViews, useStartView } from "../nav";
 import { useKept } from "../place";
-import { Empty, ErrorLine, OnecLate, SectionHead } from "../ui";
+import { Empty, ErrorLine, MoreButton, OnecLate, SectionHead } from "../ui";
 import { PairsView, SubstitutesWindow } from "./Demand";
 
 // Товары и цены приходят из 1С. Экран их показывает и не меняет.
@@ -224,9 +224,7 @@ function ProductList({ canSwap, canLack }: { canSwap: boolean; canLack: boolean 
         </div>
       )}
       {list.items.length < total && (
-        <button className="ghost more" type="button" disabled={list.busy} onClick={list.more}>
-          {list.busy ? t.loading : t.more}
-        </button>
+        <MoreButton busy={list.busy} failed={list.failed} onMore={list.more} />
       )}
       {!list.data && !list.error && <p className="muted loading">{t.loading}</p>}
       {swapping && (

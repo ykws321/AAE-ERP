@@ -7,6 +7,7 @@ import type { ComponentType } from "react";
 import { createRoot } from "react-dom/client";
 import type { Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { PULSE_MS } from "./hooks";
 import { StartView } from "./nav";
 import { t } from "./strings";
 
@@ -16,6 +17,9 @@ type Query = Record<string, string | number | undefined>;
 const net = vi.hoisted(() => ({
   total: 0,
   phone: false,
+  down: false,
+  broken: "",
+  slow: false,
   asked: [] as { path: string; query: Record<string, string | number | undefined> }[],
 }));
 const AT = "2026-12-01T08:05:00Z";
@@ -31,6 +35,8 @@ const whole = (id: number, status: string) => ({
 });
 const some = <Row>(query: Query, row: (id: number) => Row) =>
   Array.from({ length: Math.min(net.total, Number(query.limit ?? 50)) }, (_, id) => row(id));
+const next = (from: number) =>
+  Array.from({ length: Math.max(0, Math.min(50, net.total - from)) }, (_, at) => from + at);
 const none = { free: 0, terms: 0, overdue: 0, today: 0, leads: 0, idle: 0, due: 0, risk: 0 };
 
 const routes: Record<string, (query: Query) => unknown> = {
@@ -52,6 +58,18 @@ const routes: Record<string, (query: Query) => unknown> = {
     items:
       query.stage === "payment" ? some(query, (id) => ({ ...named(id), stage: "payment" })) : [],
   }),
+  // Списки по страницам: следующие 50 строк после прежних.
+  "/products/groups": ({ offset }) => ({
+    ...{ total: net.total, copies: net.total },
+    items: next(Number(offset ?? 0)).map((id) => ({ ...card(id), unit: "кг", items: [] })),
+  }),
+  "/audit": ({ before }) =>
+    next(before ? net.total - Number(before) + 1 : 0).map((at) => ({
+      ...{ id: net.total - at, created_at: AT, actor_name: "Дана", actor_email: "", ip: "" },
+      ...{ action: "auth.login", object_type: "", object_id: "", data: {}, names: {} },
+    })),
+  "/audit/people": () => [],
+  "/orders/attention": () => [],
   "/stock/orders": (query) => ({
     items: some(query, (id) => ({ ...named(id), stage: "closed" })),
     counts: { pick: 0, packed: 0, ship: 0, done: net.total },
@@ -95,6 +113,8 @@ vi.mock("./api", async (load) => ({
   getJson: (path: string, query: Query = {}) => {
     const short = path.replace("/api/v1", "");
     net.asked.push({ path: short, query });
+    if (net.slow) return new Promise(() => undefined);
+    if (net.down || net.broken === short) return Promise.reject(new Error("нет связи"));
     return short in routes ? Promise.resolve(routes[short](query)) : new Promise(() => undefined);
   },
 }));
@@ -104,6 +124,9 @@ beforeEach(() => {
   net.asked = [];
   net.total = 86;
   net.phone = false;
+  net.down = false;
+  net.broken = "";
+  net.slow = false;
   Element.prototype.scrollIntoView = () => undefined;
   window.matchMedia = ((rule: string) => ({
     matches: net.phone && rule.includes("860px"),
@@ -192,4 +215,111 @@ test("на телефоне таблица отчёта — 50 карточек 
   expect(rows()).toBe(100);
   await act(async () => more()!.click());
   expect([rows(), more()]).toEqual([104, null]);
+});
+
+// Связь пропала на «Показать ещё» (T62, круг 123). Вверху экрана стояла ошибка, а кнопка под
+// последней строкой писала «Загрузка…» без конца или возвращалась к прежней подписи.
+const press = () => act(async () => more()!.click());
+test.each(LISTS)("%s: строки не пришли — кнопка говорит это и повторяет", async (...list) => {
+  const [, load, view, path, row] = list;
+  await open(load, view, { round: 0 });
+  net.down = true;
+  await press();
+  expect([more()!.textContent, more()!.disabled]).toEqual([t.moreFailed, false]);
+  await press(); // связи всё ещё нет
+  expect([more()!.textContent, more()!.disabled]).toEqual([t.moreFailed, false]);
+  net.down = false;
+  await press();
+  expect([document.querySelectorAll(row).length, more()]).toEqual([86, null]);
+  expect(document.querySelector(".error")).toBeNull();
+  // Повтор просит те же строки, а не ещё 50 сверху.
+  expect(new Set(limits(path))).toEqual(new Set([50, 100]));
+});
+
+test.each(LISTS)("%s: повтор идёт — кнопка говорит «Загрузка…»", async (_, load, view) => {
+  await open(load, view, { round: 0 });
+  net.down = true;
+  await press();
+  net.slow = true;
+  await press();
+  expect([more()!.textContent, more()!.disabled]).toEqual([t.loading, true]);
+});
+test.each([
+  ["Лишние коды", () => import("./sections/CatalogQueue"), "codes", ".groups > li"],
+  ["Журнал", () => import("./sections/Audit"), "all", ".audit-row"],
+] as const)("%s: страница не пришла — кнопка повторяет её", async (_, load, view, row) => {
+  await open(load, view);
+  const rows = () => document.querySelectorAll(row).length;
+  expect([rows(), more()!.textContent]).toEqual([50, t.more]);
+  net.down = true;
+  await press();
+  expect([rows(), more()!.textContent, more()!.disabled]).toEqual([50, t.moreFailed, false]);
+  net.down = false;
+  await press();
+  expect([rows(), more()]).toEqual([86, null]);
+  expect(document.querySelector(".error")).toBeNull();
+});
+
+test("кнопка конца списка одна на все разделы", () => {
+  const files = import.meta.glob<string>("./**/*.tsx", {
+    ...{ query: "?raw", import: "default", eager: true },
+  });
+  const own = Object.keys(files).filter((name) => files[name].includes('"ghost more"'));
+  expect(Object.keys(files).length).toBeGreaterThan(60);
+  expect(own).toEqual(["./ui.tsx"]);
+});
+
+// «Склад» читает заказы и образцы 2 запросами. Удачный ответ о заказах гасил отказ образцов:
+// экран писал «Загрузка…» без конца и без «Повторить».
+test("склад: сбой чтения образцов виден, хотя заказы прочитаны", async () => {
+  net.broken = "/stock/samples";
+  await open(() => import("./sections/Stock"), "samples_requested");
+  const errors = () => document.querySelectorAll(".error").length;
+  expect([errors(), document.querySelectorAll(".loading").length]).toEqual([1, 0]);
+  net.broken = "";
+  await act(async () => document.querySelector<HTMLButtonElement>(".error button")!.click());
+  expect([errors(), document.querySelectorAll(".deal-card").length]).toEqual([0, 50]);
+});
+
+// «Кампании»: настройку читали 1 раз за открытие раздела. Не прочиталась — кнопка «Новая кампания»
+// пропадала без слова, а «Цепочки» и «Автосообщения» открывались пустыми.
+const campaigns = () => import("./sections/Campaigns");
+const button = (text: string) =>
+  [...document.querySelectorAll("button")].find((one) => one.textContent === text);
+test.each(["draft", "chains", "auto"])("кампании, %s: настройка не прочитана", async (view) => {
+  net.broken = "/campaigns/setup";
+  await open(campaigns, view);
+  const errors = () => document.querySelectorAll(".error").length;
+  expect([errors(), button(t.campaigns.newButton)]).toEqual([1, undefined]);
+  net.broken = "";
+  await act(async () => document.querySelector<HTMLButtonElement>(".error button")!.click());
+  expect(errors()).toBe(0);
+  const work = view === "draft" ? button(t.campaigns.newButton) : null;
+  expect(work ?? document.querySelector(".loading")).toBeTruthy();
+});
+
+test.each(["chains", "auto"])("кампании, %s: повтор идёт — «Загрузка…», не пусто", async (view) => {
+  net.broken = "/campaigns/setup";
+  await open(campaigns, view);
+  net.slow = true;
+  await act(async () => document.querySelector<HTMLButtonElement>(".error button")!.click());
+  expect(document.querySelectorAll(".error").length).toBe(0);
+  expect(document.querySelectorAll(".loading").length).toBe(1);
+});
+
+test("кампании: нет связи — 1 строка об ошибке, а не 2; настройка читается сама", async () => {
+  net.down = true;
+  await open(campaigns, "draft");
+  expect(document.querySelectorAll(".error").length).toBe(1);
+  net.down = false;
+  vi.useFakeTimers();
+  await act(async () => root.unmount());
+  root = createRoot(document.body.appendChild(document.createElement("div")));
+  net.broken = "/campaigns/setup";
+  await open(campaigns, "draft");
+  net.broken = "";
+  await act(async () => void (await vi.advanceTimersByTimeAsync(PULSE_MS + 1000)));
+  vi.useRealTimers();
+  expect(document.querySelectorAll(".error").length).toBe(0);
+  expect(button(t.campaigns.newButton)).toBeTruthy();
 });

@@ -44,11 +44,12 @@ import {
   ErrorLine,
   Flyout,
   Modal,
+  MoreButton,
   NoteLine,
+  SearchCut,
   SearchNote,
   SectionHead,
   TextField,
-  SearchCut,
 } from "../ui";
 import QualityAsks from "./QualityAsks";
 
@@ -579,9 +580,7 @@ export default function Documents({ me }: { me: Me }) {
             </ul>
           )}
           {list.items.length < total && (
-            <button className="ghost more" type="button" disabled={list.busy} onClick={list.more}>
-              {list.busy ? t.loading : t.more}
-            </button>
+            <MoreButton busy={list.busy} failed={list.failed} onMore={list.more} />
           )}
           {!list.data && !list.error && <p className="muted loading">{t.loading}</p>}
         </>

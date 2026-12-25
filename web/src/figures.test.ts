@@ -5,6 +5,7 @@ import { createRoot } from "react-dom/client";
 import type { Root } from "react-dom/client";
 import { afterEach, expect, test, vi } from "vitest";
 import { StartView } from "./nav";
+import shell from "./App.css?raw";
 import css from "./sections.css?raw";
 import { t } from "./strings";
 
@@ -209,4 +210,16 @@ test("длинное имя не раздвигает карточку и не �
   expect(rule(".merges li")).not.toContain("wrap");
   expect(rule(".merges li > span")).toContain("min-width: 0; overflow-wrap: anywhere;");
   expect(rule(".order-props .merges li")).toContain("flex-wrap: wrap;");
+});
+
+// Планшет боком, 1112 px: колонка представлений оставляла «Отделу продаж» 648 px из нужных 685,
+// и последняя колонка была срезана (T62, круг 123). Ширину меряет e2e/measure.cjs.
+test("колонка представлений стоит, только когда таблице рядом хватает места", () => {
+  const edges = [...shell.matchAll(/@media ([^{]*max-width: 1\d{3}px[^{]*)\{/g)].map((at) => at[1]);
+  expect(edges.map((rule) => rule.trim())).toEqual([
+    "(max-width: 1139px)",
+    "(min-width: 861px) and (max-width: 1139px)",
+  ]);
+  const beside = 88 + 264 + 100; // разделы, представления, поля рабочей области
+  expect(1140 - beside).toBeGreaterThanOrEqual(685);
 });

@@ -204,6 +204,8 @@ export default function Funnel({ me, round }: { me: Me; round: number }) {
                     total={column.total}
                     size={size}
                     onMore={more}
+                    error={error}
+                    onRetry={retry}
                   />
                 </>
               ),

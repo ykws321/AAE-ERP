@@ -1064,6 +1064,7 @@ export const t = {
     "console.onec": "Ключ коннектора\u00a01С",
   } as Record<string, string>,
   more: "Показать ещё",
+  moreFailed: "Не загрузилось. Повторить",
   // Предел списка: остальное находит поиск или другой вид.
   listEnd: (shown: number, total: number) =>
     `Показано:\u00a0${formatCount(shown)} из\u00a0${formatCount(total)}. Остальные найдёт поиск.`,
@@ -6356,6 +6357,7 @@ export const t = {
     contactNumbers: "Номера компании",
     contactSend: "Отправить контакт",
     contactCard: "Контакт",
+    ownTypeLost: "Условия клиента не прочитались. Проверьте тип цен в списке.",
     ownType: (name: string) => `Цены клиента по условиям\u00a0— ${quoted(name)}`,
     priceTitle: "Каталог и прайс",
     priceHint:

@@ -1,13 +1,13 @@
 import { useEffect, useState } from "react";
 import { Search } from "lucide-react";
-import { getJson } from "../api";
+import { ApiError, getJson } from "../api";
 import { priceLine } from "../compose";
 import { DOT, formatPack } from "../format";
 import { problemText, useAgain, useDebounced } from "../hooks";
 import { moneyIn } from "../prices";
 import { t } from "../strings";
 import type { PriceKindName, Product, ProductPage } from "../types";
-import { Modal, Reading } from "../ui";
+import { ErrorLine, Modal, Reading } from "../ui";
 
 // «+» → Каталог и прайс (S29): несколько товаров с ценой выбранного типа идут строками в поле.
 // Цены приходят из 1С. Человек правит текст и отправляет сам (limits.md, п. 6).
@@ -23,20 +23,28 @@ export default function PriceWindow(props: {
   const [type, setType] = useState("");
   // Тип цен из условий клиента (D-345): список открывается на нём, а не на первом типе 1С.
   const [own, setOwn] = useState<string | null>(null);
+  // Условия не прочитались: окно говорит это, а не встаёт молча на первый тип 1С (T62, круг 123).
+  const [ownLost, setOwnLost] = useState("");
+  const [ownAgain, readOwn] = useAgain(setOwnLost);
   const [picked, setPicked] = useState<Product[]>([]);
   const [error, setError] = useState("");
   const [again, retry] = useAgain(setError);
 
   useEffect(() => {
     let active = true;
-    // Раздел «Прайс» человеку закрыт или связи нет: тип цен он выберет сам.
     getJson<{ price_type: PriceKindName | null }>(`/api/v1/prices/dialogs/${dialogId}/type`)
       .then((data) => active && setOwn(data.price_type?.name ?? ""))
-      .catch(() => active && setOwn(""));
+      .catch((problem) => {
+        if (!active) return;
+        setOwn("");
+        // Раздел «Прайс» человеку закрыт: тип цен он выберет сам, повтор ничего не даст.
+        const closed = problem instanceof ApiError && problem.status === 403;
+        setOwnLost(closed ? "" : t.chat.ownTypeLost);
+      });
     return () => {
       active = false;
     };
-  }, [dialogId]);
+  }, [dialogId, ownAgain]);
 
   useEffect(() => {
     let active = true;
@@ -104,6 +112,7 @@ export default function PriceWindow(props: {
         {own && types.includes(own) && (
           <p className={shownType === own ? "muted" : "notice-warn"}>{t.chat.ownType(own)}</p>
         )}
+        {ownLost && <ErrorLine text={ownLost} onRetry={readOwn} />}
         {(error || !page || own === null) && <Reading error={error} onRetry={retry} />}
         {page?.items.length === 0 && <p className="muted">{t.chat.priceEmpty}</p>}
         <fieldset className="checks price-list" aria-label={t.chat.priceTitle}>

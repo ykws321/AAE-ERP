@@ -548,6 +548,10 @@ export default function Samples({ me }: { me: Me }) {
   );
 
   const [size, more] = useSize(view);
+  const retry = () => {
+    setError("");
+    setTurn((value) => value + 1);
+  };
   const load = useCallback(() => getJson<SamplePage>(API, { view, limit: size }), [view, size]);
 
   // Ответ старого запроса не перекрывает новый: номер запроса растёт.
@@ -565,7 +569,7 @@ export default function Samples({ me }: { me: Me }) {
   return (
     <>
       <SectionHead hint={s.hints[view]} />
-      {error && <ErrorLine text={error} onRetry={() => setTurn((value) => value + 1)} />}
+      {error && <ErrorLine text={error} onRetry={retry} />}
       {!shown && !error && <p className="muted loading">{t.loading}</p>}
       {shown && shown.items.length === 0 && <Empty title={s.empty[view]} />}
       {shown && shown.items.length > 0 && (
@@ -576,7 +580,13 @@ export default function Samples({ me }: { me: Me }) {
         </div>
       )}
       {shown && (
-        <ListMore shown={shown.items.length} total={shown.total} size={size} onMore={more} />
+        <ListMore
+          {...{ size, error }}
+          shown={shown.items.length}
+          total={shown.total}
+          onMore={more}
+          onRetry={retry}
+        />
       )}
       {open !== null && (
         <SampleWindow

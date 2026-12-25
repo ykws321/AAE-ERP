@@ -143,7 +143,15 @@ function Table({ table, exported }: { table: ReportTable; exported: boolean }) {
           </tbody>
         </table>
       </div>
-      <ListMore shown={rows.length} total={table.rows.length} size={size} onMore={more} />
+      {/* Строки уже на экране браузера: читать нечего, отказа нет. */}
+      <ListMore
+        shown={rows.length}
+        total={table.rows.length}
+        size={size}
+        onMore={more}
+        error=""
+        onRetry={more}
+      />
     </section>
   );
 }

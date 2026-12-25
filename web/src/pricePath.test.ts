@@ -7,6 +7,7 @@ import type { FunctionComponent } from "react";
 import { createRoot } from "react-dom/client";
 import type { Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { ApiError } from "./api";
 import type { Me } from "./api";
 import { emptySpec, freshDraft, isTouched, previewFacts, typeLocked } from "./prices";
 import PriceListWindow from "./sections/PriceListWindow";
@@ -357,9 +358,23 @@ test("цены в диалоге открываются на типе клиен
   expect([shownType(), line().className]).toEqual(["Оптовая", "notice-warn"]);
 });
 
-test("условия клиента прочитать нельзя: цены открываются на первом типе", async () => {
+test("раздел «Прайс» закрыт: цены открываются на первом типе, ошибки нет", async () => {
   net.get["/api/v1/products"] = goods;
-  net.get["/api/v1/prices/dialogs/40/type"] = new Error("403");
+  net.get["/api/v1/prices/dialogs/40/type"] = new ApiError(403, "forbidden");
   await show(PriceWindow, { dialogId: 40, onInsert: () => undefined, onClose: () => undefined });
   expect([shownType(), text().includes("Масло")]).toEqual(["Оптовая", true]);
+  expect(text()).not.toContain(t.chat.ownTypeLost);
+});
+
+// Связь пропала (круг 123): окно молча вставало на первый тип 1С, и клиент получал чужую цену.
+test("условия клиента не прочитались: окно говорит это и читает их снова", async () => {
+  net.get["/api/v1/products"] = goods;
+  net.get["/api/v1/prices/dialogs/40/type"] = new Error("нет связи");
+  await show(PriceWindow, { dialogId: 40, onInsert: () => undefined, onClose: () => undefined });
+  expect([shownType(), text().includes("Масло")]).toEqual(["Оптовая", true]);
+  expect(text()).toContain(t.chat.ownTypeLost);
+  net.get["/api/v1/prices/dialogs/40/type"] = { price_type: { id: 2, name: "Розничная" } };
+  await press(t.retry);
+  expect(shownType()).toBe("Розничная");
+  expect(text()).not.toContain(t.chat.ownTypeLost);
 });

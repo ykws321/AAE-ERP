@@ -47,6 +47,9 @@ type Post = { path: string; body: Record<string, unknown> };
 const net = vi.hoisted(() => ({
   posts: [] as { path: string; body: Record<string, unknown> }[],
   answer: (() => Promise.resolve({})) as () => Promise<unknown>,
+  // Черновики агента в консоли; null — связи нет.
+  drafts: false as boolean | null,
+  last: "out", // чьё сообщение последнее
 }));
 vi.mock("./api", async (load) => ({
   ...(await load<typeof import("./api")>()),
@@ -58,9 +61,19 @@ vi.mock("./api", async (load) => ({
     if (path.endsWith("/messages"))
       return Promise.resolve({
         ...{ dialog: dialog(Number(path.split("/").at(-2))), can_send: true, stopped: false },
-        ...{ can_transcribe: false, compose: { blocked: "" }, items: [message()] },
+        ...{
+          can_transcribe: false,
+          compose: { blocked: "" },
+          items: [{ ...message(), direction: net.last }],
+        },
         ...{ pinned: [], starred: [] },
       });
+    if (path === "/api/v1/agent/policy") {
+      const drafts_on = net.drafts;
+      return drafts_on === null
+        ? Promise.reject(new Error("нет связи"))
+        : Promise.resolve({ drafts_on });
+    }
     return path === "/api/v1/site" ? Promise.resolve(site) : new Promise(() => undefined);
   },
   postJson: (path: string, body: Post["body"]) => {
@@ -76,6 +89,8 @@ vi.mock("./api", async (load) => ({
 let root: Root;
 beforeEach(() => {
   net.posts = [];
+  net.drafts = false;
+  net.last = "out";
   net.answer = () => Promise.resolve({});
   forgetTyped();
   Element.prototype.scrollIntoView = () => undefined;
@@ -328,4 +343,27 @@ test("поле ответа растёт с текстом и в старом Sa
   expect(field().style.height).toBe(""); // новый браузер растит поле сам
   vi.unstubAllGlobals();
   lines.mockRestore();
+});
+
+// «Чаты» открыты весь день. Включены ли черновики агента, экран узнавал 1 раз при открытии: владелец
+// включил их днём, а менеджер видел их только после обновления страницы (T62, круг 123).
+test("владелец включил и выключил черновики: открытые «Чаты» узнают сами", async () => {
+  vi.useFakeTimers();
+  net.drafts = null; // при открытии связи не было
+  net.last = "in"; // клиент ждёт ответа
+  await open();
+  await to(0);
+  const panel = () => document.querySelectorAll("aside.draft").length;
+  const wait = () => act(async () => void (await vi.advanceTimersByTimeAsync(5 * 60_000 + 1000)));
+  expect(panel()).toBe(0);
+  net.drafts = true;
+  await wait();
+  expect(panel()).toBe(1);
+  net.drafts = null; // сбой связи не убирает того, что включено
+  await wait();
+  expect(panel()).toBe(1);
+  net.drafts = false;
+  await wait();
+  expect(panel()).toBe(0);
+  vi.useRealTimers();
 });

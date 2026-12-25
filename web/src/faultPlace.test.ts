@@ -60,8 +60,9 @@ const overBar = (text: string) =>
 
 // Экран со списком (круг 45): отказ кнопки из строки стоял вверху списка. Ищем в 1 компоненте
 // строку ошибки действия, а под ней — список, чьи строки что-то записывают.
+// «Показать ещё» (busy={list.busy}) только читает: это не запись.
 const RECORDS =
-  /disabled=\{(?:props\.)?busy|busy=\{|on(?:Decide|Save|Archive|Act|Change)=|void \w+\(/;
+  /disabled=\{(?:props\.)?busy|busy=\{(?!list\.)|on(?:Decide|Save|Archive|Act|Change)=|void \w+\(/;
 function overList(text: string): string[] {
   return [...text.matchAll(COMPONENT)].flatMap(([body, name]) =>
     [...body.matchAll(/<(?:ErrorLine(?![^>]*onRetry)|NoteLine)/g)]
@@ -110,7 +111,6 @@ describe("сторож места ошибки", () => {
       "Chat.tsx Feed",
       "ClientCard.tsx ClientCard",
       "ClientCard.tsx ClientCard",
-      "Documents.tsx Documents",
       // «Новый файл стоит на месте прежнего»: строка вверху нового окна, а не у строки списка.
       "Documents.tsx FileEditor",
       "OrderWindow.tsx ActionWindow",

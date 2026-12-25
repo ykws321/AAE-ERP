@@ -94,6 +94,7 @@ async function show(data: Day, size = 50) {
         ...{ day: data, size, onMore: () => seen.more++ },
         ...{ onOpen: (id: number) => seen.open.push(id), onChanged: () => seen.changed++ },
         ...{ blind: "", onBlind: (note: string) => seen.blind.push(note) },
+        ...{ error: "", onRetry: () => undefined },
       }),
     ),
   );
@@ -135,6 +136,7 @@ test("из блока открывается правило, которое ра
   const block = createElement(FreeLeads, {
     ...{ day: day(2), size: 50, onMore: () => undefined, onOpen: () => undefined },
     ...{ onChanged: () => undefined, blind: "", onBlind: () => undefined },
+    ...{ error: "", onRetry: () => undefined },
   });
   root = createRoot(document.body.appendChild(document.createElement("div")));
   await act(async () =>
