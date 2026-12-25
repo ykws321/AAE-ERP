@@ -1,13 +1,13 @@
 // Журнал действий: группы модулей для представлений и подпись объекта записи.
 import {
   DOT,
-  fold,
   formatDate,
   formatDecimal,
   formatMoney,
   plainNumber,
   formatPhone,
   monthName,
+  says,
 } from "./format";
 import { stageName, stageWords, termText } from "./deals";
 import { t } from "./strings";
@@ -80,12 +80,11 @@ export function objectText(row: Asked): string {
 // Коды действий, чьи подписи содержат все слова запроса: «вход» → auth.login (D-238). Подписи
 // знает только экран, поэтому коды уходят в запрос. 1 буква подходит почти всем — не ищем.
 export function actionCodes(text: string, group: string): string {
-  const words = fold(text).split(/\s+/).filter(Boolean);
-  if (words.join("").length < 2) return "";
+  if (text.replace(/\s/g, "").length < 2) return "";
   const modules = AUDIT_GROUPS[group] ? AUDIT_GROUPS[group].split(",") : null;
   return Object.entries(t.auditActions)
     .filter(([code]) => !modules || modules.includes(code.split(".")[0]))
-    .filter(([, label]) => words.every((word) => fold(label).includes(word)))
+    .filter(([, label]) => says(label, text))
     .map(([code]) => code)
     .join(",");
 }

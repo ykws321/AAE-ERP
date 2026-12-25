@@ -98,7 +98,7 @@ def _facts() -> list[dict]:
             "id": row["id"],
             # «Нан үйі» и «Нан уйи» — 1 имя: казахские буквы набирают русскими (D-222).
             "name_key": fold(row["name_key"]),
-            "city": fold(row["city"]),
+            "city": fold(importer.normalize_city(row["city"])),
             "contact": fold(importer.clean(row["contact_person"])),
             "bin": row["bin"],
             "email": row["email"].lower(),

@@ -1,5 +1,6 @@
 """Запись реализации в 1С (S10): тело документа по образцу, отказы, повтор задания."""
 
+import re
 import sys
 import unittest
 import urllib.parse
@@ -276,6 +277,8 @@ class WriteSale(unittest.TestCase):
             ((("Ким О.",), ("Пак А.",)), "Анна Пак", "user-1"),
             ((("Анна",), ("Бухгалтер",)), "Анна Пак", "user-0"),
             ((("Семён Пак",),), "Семен Пак", "user-0"),
+            ((("Пак Асем",),), "Әсем Пак", "user-0"),  # в 1С имя набрано русскими буквами
+            ((("Айнұр Қим",),), "Айнур Ким", "user-0"),
             ((("Пак Анна", 1), ("Анна Пак", 2), ("Пак Анна",)), "Анна Пак", "user-2"),
             ((("Анна",), ("Пак Анна",)), "Анна Пак", "user-1"),  # полное имя сильнее
             ((("Анна Пак",), ("Пак Анна",)), "Анна Пак", "прошлый"),  # двое: не угадываем
@@ -289,6 +292,12 @@ class WriteSale(unittest.TestCase):
                 onec = FakeOneC(samples=[old], users=users)
                 self.write(onec, manager=name)
                 self.assertEqual(onec.created[0]["Ответственный_Key"], wanted)
+
+    def test_letters_are_the_same_as_on_the_server(self):
+        """Коннектор стоит отдельно и держит свою копию таблицы букв: она равна серверной."""
+        text = Path(__file__).resolve().parents[2] / "backend" / "config" / "text.py"
+        pair = re.search(r'KAZAKH = \("(.+?)", "(.+?)"\)', text.read_text(encoding="utf-8"))
+        self.assertEqual(writer.FOLD, str.maketrans(*pair.groups()))
 
     def test_refusals_name_the_reason(self):
         cases = [

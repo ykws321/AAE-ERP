@@ -118,10 +118,15 @@ def with_vat_of(sample: dict, latest: dict) -> dict:
     return {**sample, **head, "Товары": rows}
 
 
+# Казахские буквы в 1С набирают русскими: «Әсем» и «Асем» — 1 имя. То же правило держит
+# backend/config/text.py (fold); коннектор стоит отдельно и код сервера не берёт.
+FOLD = str.maketrans("әғқңөұүһіёi", "агкноуухиеи")
+
+
 def same_person(one: str, two: str) -> int:
     """Имя человека в CRM и в 1С: «Анна Пак» — это «Пак Анна», «Пак А.» и «Анна».
     Отдаёт число совпавших полных слов; 0 — другой человек."""
-    short, long = sorted((re.findall(r"\w+", name.lower().replace("ё", "е"))
+    short, long = sorted((re.findall(r"\w+", name.lower().translate(FOLD))
                           for name in (one, two)), key=len)  # fmt: skip
     left, whole = list(long), 0
     for word in sorted(short, key=len, reverse=True):

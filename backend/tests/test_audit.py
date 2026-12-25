@@ -143,6 +143,15 @@ def test_owner_sees_the_people_of_the_journal(client, make_user):
         {"email": owner.email, "name": owner.email},
         {"email": "mgr@example.kz", "name": "Тимур Абаев"},
     ]
+    # По алфавиту: «Әсем» и «анна» — в начале, а не после «Я».
+    for email, name in (
+        ("a@example.kz", "Яна"),
+        ("b@example.kz", "Әсем"),
+        ("c@example.kz", "анна"),
+    ):
+        record("chat.message_sent", actor=make_user(email=email, first_name=name))
+    listed = [row["name"] for row in client.get(f"{URL}/people").json()]
+    assert listed == [owner.email, "анна", "Әсем", "Тимур Абаев", "Яна"]
     # Сотрудника удалили, а почту дали новому: имя — у того, кто есть.
     AuditLog.objects.filter(actor=manager).first()
     record("chat.message_sent", actor=manager)

@@ -3,7 +3,7 @@
 // меню нет, не спрашиваем.
 import { getJson } from "./api";
 import { dialogFacts, dialogName, nameText } from "./dialogName";
-import { DOT, formatMoment, formatPhone } from "./format";
+import { DOT, formatMoment, formatPhone, says } from "./format";
 import { leftMark, money } from "./orders";
 import type { Card } from "./place";
 import { freeText, stockColumns } from "./products";
@@ -29,12 +29,6 @@ export type FoundGroup = {
 export const FEW = 5;
 
 const facts = (parts: (string | null | undefined | false)[]) => parts.filter(Boolean).join(DOT);
-
-// В value есть каждое слово поиска: строка показывает то, по чему её нашли.
-export function says(value: string, text: string): boolean {
-  const words = text.toLowerCase().split(/\s+/).filter(Boolean);
-  return words.every((word) => value.toLowerCase().includes(word));
-}
 
 // «8 700 000 44» и «+7 700 000 44» — 1 номер. Меньше 4 цифр — не телефон.
 function rings(phone: string, text: string): boolean {

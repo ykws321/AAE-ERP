@@ -30,14 +30,17 @@ CLOSE = "agent.close"
 # Вопрос о цене или наличии: скилл «Цена и наличие».
 PRICE_WORDS = re.compile(
     r"\bцен[аыуе]|сколько|\bпоч[её]м\b|\bпрайс|\bналичи|\bостат|\bесть ли|\bе[щш][её] есть"
-    r"|\bесть\s*\?|\bбаға|\bқанша",
-    re.I,
+    r"|\bесть\s*\?|\bбага|\bканша"
 )
 LIVE = (Draft.Status.READY, Draft.Status.HANDOFF)
 MAX_FILES = 3  # файлов базы в 1 ответе агента
 OFFER = 12  # файлов базы в запросе к модели
 # Ответ агента ушёл клиенту или менеджеру: столько раз агент писал в диалоге по запуску.
 SPOKE = (Run.Status.SENT, Run.Status.DRAFT)
+
+
+def asks_price(text: str) -> bool:
+    return bool(PRICE_WORDS.search(rules.plain(text)))
 
 
 def get_policy() -> Policy:
@@ -73,7 +76,7 @@ def route(dialog, message) -> str:
         return "first_reply"
     if rules.handoff_reason(said) == "complaint":
         return "complaint"
-    if PRICE_WORDS.search(said):
+    if asks_price(said):
         return "price"
     return "qualify" if circle_of(dialog) != "clients" else "product"
 

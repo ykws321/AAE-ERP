@@ -3,6 +3,7 @@ import {
   cleanNumber,
   clockOptions,
   fold,
+  says,
   formatCount,
   formatDecimal,
   formatDate,
@@ -372,6 +373,14 @@ describe("shiftDay", () => {
     expect(shiftDay("2026-12-31", 1)).toBe("2027-01-01");
     expect(shiftDay("2026-03-01", -1)).toBe("2026-02-28");
   });
+});
+
+test("поиск на экране: слова в любом порядке, казахские буквы и «ё» — как на русской раскладке", () => {
+  expect(says("Глазурь белая, жёлтая", "ЖЕЛТ глаз")).toBe(true);
+  expect(says("Таңғы нан", "нан  тангы")).toBe(true);
+  expect(says("Тангы нан", "таңғы")).toBe(true);
+  expect(says("Глазурь белая", "глазурь соль")).toBe(false);
+  expect(says("Глазурь", "  ")).toBe(true);
 });
 
 describe("fold", () => {

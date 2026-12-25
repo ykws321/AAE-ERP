@@ -13,7 +13,7 @@ from apps.accounts.permissions import has_action
 from apps.audit.service import marked, named, record
 from apps.jobs import service as jobs
 from config.errors import ApiProblem
-from config.text import all_words, ascii_digits, fold, number_text, one_line, phone_like
+from config.text import all_words, alphabet, ascii_digits, fold, number_text, one_line, phone_like
 
 from . import dedup, importer
 from .models import (
@@ -82,11 +82,14 @@ def crm_managers(rows) -> dict[int, int]:
 
 
 def _same_person(text: str, names: dict[int, str]) -> int | None:
-    """Сотрудник с таким именем: «Тимур» и «Тимур Ахметов» — 1 человек. Подходит не 1 — никто."""
-    words = set(importer.clean(text).split())
-    same = [
-        pk for pk, name in names.items() if words and words <= set(importer.clean(name).split())
-    ]
+    """Сотрудник с таким именем: «Тимур» и «Тимур Ахметов» — 1 человек. Подходит не 1 — никто.
+    Казахские буквы в файлах набирают русскими: «Асем» — это «Әсем»."""
+
+    def parts(value: str) -> set[str]:
+        return set(fold(importer.clean(value)).split())
+
+    words = parts(text)
+    same = [pk for pk, name in names.items() if words and words <= parts(name)]
     return same[0] if len(same) == 1 else None
 
 
@@ -199,6 +202,7 @@ def search_clients(
     if text:
         digits = ascii_digits(text)
         condition = named(text) | all_words("contact_person", text) | Q(city__folded=text)
+        condition |= Q(city=city_name(text) or None)
         # «Это Айна, директор»: подпись стоит у телефона, а не в карточке (T62, круг 100).
         condition |= all_words("manager_name", text) | all_words("contacts__name", text)
         if "@" in text:
@@ -226,7 +230,7 @@ def pick(query: str) -> list[dict]:
 def cities() -> list[str]:
     """Города клиентов для фильтра списка."""
     names = Client.objects.exclude(city="").values_list("city", flat=True)
-    return sorted(set(names))
+    return sorted(set(names), key=alphabet)
 
 
 def names(ids) -> dict[int, str]:
@@ -314,10 +318,12 @@ def known_client(phones, email: str = "", key: str = "", city: str = "") -> Clie
         found = Client.objects.filter(email=email.lower()).first()
         if found is not None:
             return found
-    if key and city:
-        rows = Client.objects.filter(name_key__folded=key, city__folded=city).order_by("id")
-        same = (fold(key), fold(city))
-        return next((row for row in rows if (fold(row.name_key), fold(row.city)) == same), None)
+    if key and (place := city_name(city)):
+        rows = Client.objects.filter(name_key__folded=key).order_by("id")
+        same = (fold(key), fold(place))
+        return next(
+            (row for row in rows if (fold(row.name_key), fold(city_name(row.city))) == same), None
+        )
     return None
 
 
@@ -740,7 +746,7 @@ def _replan(batch: ImportBatch) -> list[ImportRow]:
     phones = {number for _, item in parsed for number in item.numbers}
     bins = {item.bin for _, item in parsed if item.bin}
     prints = {item.print for _, item in parsed if item.print}
-    keys = {item.key for _, item in parsed if item.key}
+    keys = {fold(item.key) for _, item in parsed if item.key}
     # Сортировка от нового клиента к старому: в словаре остаётся самый старый клиент.
     by_phone = dict(
         Contact.objects.filter(phone__in=phones).order_by("-id").values_list("phone", "client_id")
@@ -755,9 +761,10 @@ def _replan(batch: ImportBatch) -> list[ImportRow]:
     )
     by_key = {
         (key, city): client_id
-        for key, city, client_id in Client.objects.filter(name_key__in=keys)
-        .order_by("-id")
-        .values_list("name_key", "city", "id")
+        for key, city, client_id in Client.objects.order_by("-id").values_list(
+            "name_key", "city", "id"
+        )
+        if fold(key) in keys
     }
     steps = importer.plan(parsed, by_phone, by_bin, by_print, by_key)
     db_ids = {
@@ -926,9 +933,19 @@ def consenting(client_ids) -> set[int]:
     return set(rows.values_list("pk", flat=True))
 
 
+def city_name(text: str) -> str:
+    """1 имя города: «Қарағанды» и «г. караганды» — «Караганда»."""
+    return importer.normalize_city(str(text or ""))
+
+
 def in_city(city: str) -> set[int]:
-    """Клиенты города: сегмент «Регион». Регистр не важен."""
-    return set(Client.objects.filter(city__iexact=city.strip()).values_list("pk", flat=True))
+    """Клиенты города: сегмент «Регион». Регистр и язык имени не важны.
+
+    От «г.» и «—» имени не остаётся: это никто, а не все клиенты без города."""
+    name = city_name(city)
+    if not name:
+        return set()
+    return set(Client.objects.filter(city__iexact=name).values_list("pk", flat=True))
 
 
 # Поля карточки для панели «Качество данных» (S50, D-093). Полная карточка — телефон, город и

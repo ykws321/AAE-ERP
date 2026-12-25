@@ -27,7 +27,7 @@ from apps.printing import service as printing
 from config import files
 from config.edits import need_seen
 from config.errors import ApiProblem
-from config.text import number_text
+from config.text import alphabet, number_text
 from config.undo import need_undo
 
 from . import render
@@ -221,7 +221,7 @@ def _chosen_industries(spec: dict) -> list[Industry]:
             for near in industry.related.all():
                 if near.archived_at is None:
                     chosen.setdefault(near.pk, near)
-    return sorted(chosen.values(), key=lambda industry: industry.name)
+    return sorted(chosen.values(), key=lambda industry: alphabet(industry.name))
 
 
 def _price(value: Decimal, discount: Decimal) -> Decimal:
@@ -293,10 +293,14 @@ def build(spec: dict) -> dict:
             }
         )
     if spec["sort"] == "name":
-        items.sort(key=lambda item: (catalog.name_key(item["name"]), item["id"]))
+        items.sort(key=lambda item: (alphabet(catalog.name_key(item["name"])), item["id"]))
     else:
         items.sort(
-            key=lambda item: (item["group"] == "", item["group"], catalog.name_key(item["name"]))
+            key=lambda item: (
+                item["group"] == "",
+                alphabet(item["group"]),
+                alphabet(catalog.name_key(item["name"])),
+            )
         )
     return {
         "items": items,
@@ -345,7 +349,10 @@ def setup(user) -> dict:
         named.update([*industry.products, *industry.excluded])
     return {
         "industries": industries,
-        "groups": [{"name": name, "count": count} for name, count in sorted(counts.items())],
+        "groups": [
+            {"name": name, "count": count}
+            for name, count in sorted(counts.items(), key=lambda row: alphabet(row[0]))
+        ],
         "price_types": [
             {"id": kind.pk, "name": kind.name, "currency": kind.currency}
             for kind in catalog.price_types()

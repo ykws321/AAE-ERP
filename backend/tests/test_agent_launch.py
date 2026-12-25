@@ -847,12 +847,12 @@ def test_router_picks_the_skill_and_circle(world, clock):
     assert last() == ("price", "clients")
     say("Пришлите описание глазури")
     assert last() == ("product", "clients")
-    assert not runner.PRICE_WORDS.search("Здравствуйте, нужна мука")
+    assert not runner.asks_price("Здравствуйте, нужна мука")
     for calm in ("Почему не отвечаете?", "Этого достаточно", "Оцените наш магазин"):
-        assert not runner.PRICE_WORDS.search(calm), calm
+        assert not runner.asks_price(calm), calm
     for price in ("Почём кунжут?", "Почем кунжут?", "Цены на муку", "Какие остатки", "Мука есть?"):
-        assert runner.PRICE_WORDS.search(price), price
-    assert runner.PRICE_WORDS.search("Бағасы қанша?")
+        assert runner.asks_price(price), price
+    assert runner.asks_price("Бағасы қанша?")
 
 
 def test_manager_redoes_a_draft_by_voice(client, world, model, clock, monkeypatch):

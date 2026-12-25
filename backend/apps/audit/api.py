@@ -8,7 +8,7 @@ from ninja import Query, Router, Schema
 
 from apps.accounts.models import Role
 from apps.accounts.permissions import require_section
-from config.text import record_number
+from config.text import alphabet, record_number
 
 from . import service
 from .models import AuditLog
@@ -218,4 +218,4 @@ def people(request):
     found = dict(pairs)
     names = service.names(service.USER, {pk for pk in found.values() if pk}, request.user)
     listed = [{"email": email, "name": names.get(pk, email)} for email, pk in found.items()]
-    return sorted(listed, key=lambda person: (person["name"].lower(), person["email"]))
+    return sorted(listed, key=lambda person: (alphabet(person["name"]), person["email"]))
