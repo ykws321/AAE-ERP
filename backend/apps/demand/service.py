@@ -92,6 +92,13 @@ def _open_rows(user):
     return rows if has_action(user, "orders.all") else rows.filter(owner=user)
 
 
+def _to_drop(user, whose: dict):
+    """Записи, которые человек снимает вместе с отказом. Лист ожидания ведёт тот, кто ведёт заказы:
+    директор закрывает сделку, но записи менеджеров не трогает, как и в самом листе."""
+    rows = _open_rows(user).filter(**whose)
+    return rows if has_action(user, "orders.work") else rows.none()
+
+
 def _lead(user, waiting_id: int) -> Waiting:
     """Запись под замком. Чужая — «не найдено»: её ведёт свой сотрудник или РОП."""
     row = Waiting.objects.select_for_update().filter(pk=waiting_id).first()
@@ -261,9 +268,9 @@ def close_waiting(user, waiting_id: int, *, done: bool, request=None) -> Waiting
     return row
 
 
-def _finish(row: Waiting, state: str, actor=None) -> None:
+def _finish(row: Waiting, state: str, actor=None, *, at=None) -> None:
     """Запись закрыта — и её задача в сделке тоже: 1 дело не стоит в 2 списках (D-312)."""
-    row.state, row.closed_at, row.closed_by = state, timezone.now(), actor
+    row.state, row.closed_at, row.closed_by = state, at or timezone.now(), actor
     row.save(update_fields=["state", "closed_at", "closed_by"])
     if row.task_id:
         deals.settle_task(row.task_id, done=state == Waiting.State.DONE, actor=actor)
@@ -307,16 +314,52 @@ def reopen_waiting(user, waiting_id: int, *, request=None) -> Waiting:
         need_undo(user, row.closed_by_id, row.closed_at)
         if _twin(row):  # клиента записали заново
             raise ApiProblem(409, "undo_gone")
-        if row.arrived_at:
-            row.state = Waiting.State.ARRIVED
-        else:
-            _wait_on(row)
-        row.closed_at, row.closed_by = None, None
-        row.save()
-        if row.task_id:
-            deals.unsettle_task(row.task_id)
+        _open_again(row)
     record("demand.waiting_reopened", actor=user, request=request, obj=row)
     return row
+
+
+def _open_again(row: Waiting) -> None:
+    if row.arrived_at:
+        row.state = Waiting.State.ARRIVED
+    else:
+        _wait_on(row)
+    row.closed_at, row.closed_by = None, None
+    row.save()
+    if row.task_id:
+        deals.unsettle_task(row.task_id)
+
+
+def waits_of(user, **whose) -> list[dict]:
+    """Чего клиент ждёт: окно отказа спрашивает, ждёт ли он дальше (D-327). whose — заказ
+    (order_id) или весь клиент (client_id). Запись другого менеджера отказ не снимет — и окно её
+    не называет."""
+    rows = _to_drop(user, whose).select_related("product")
+    return [{"id": row.pk, "product": row.product.name, "quantity": row.quantity,
+             "unit": row.unit or row.product.unit} for row in rows.order_by("id")]  # fmt: skip
+
+
+def refused(actor, *, at, request=None, **whose) -> None:
+    """Клиент отказался и товара больше не ждёт (D-327). Звать внутри транзакции.
+    at — момент отказа: по нему refusal_undone находит эти же записи."""
+    _call_off(_to_drop(actor, whose), actor, at=at, request=request)
+
+
+def _call_off(rows, actor, *, at=None, request=None) -> None:
+    for row in rows.select_for_update():
+        _finish(row, Waiting.State.CANCELLED, actor, at=at)
+        record("demand.waiting_closed", actor=actor, request=request, obj=row,
+               data={"state": row.state})  # fmt: skip
+
+
+def refusal_undone(actor, *, at, request=None, **whose) -> None:
+    """Отказ сняли: клиент снова ждёт ровно то, что снял этот отказ, кто бы его ни вернул. Иначе
+    сделка вернулась бы, а ожидание пропало бы молча."""
+    rows = Waiting.objects.filter(state=Waiting.State.CANCELLED, closed_at=at, **whose)
+    for row in rows.select_for_update():
+        if not _twin(row):
+            _open_again(row)
+            record("demand.waiting_reopened", actor=actor, request=request, obj=row)
 
 
 def waiting(user, *, client_id: int | None = None) -> list[dict]:
@@ -702,9 +745,13 @@ def log_lost(user, data: dict, *, request=None) -> Lost:
         if not name:
             raise ApiProblem(422, "lost_name_required")
     quantity = _amount(data, product)
-    row = Lost.objects.create(client=client, product=product, name=name, quantity=quantity,
-                              price=price, reason=reason, docs=docs, order=order,
-                              created_by=user)  # fmt: skip
+    with transaction.atomic():
+        row = Lost.objects.create(client=client, product=product, name=name, quantity=quantity,
+                                  price=price, reason=reason, docs=docs, order=order,
+                                  created_by=user)  # fmt: skip
+        if product and data.get("drop_waits"):  # отказался и ждать не будет (D-327)
+            theirs = _open_rows(user).filter(client=client, product=product, docs=docs)
+            _call_off(theirs, user, request=request)
     record("demand.lost_logged", actor=user, request=request, obj=row,
            data={"client": client.pk, "product": product.pk if product else None,
                  "quantity": str(quantity), "reason": reason})  # fmt: skip

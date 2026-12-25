@@ -227,6 +227,156 @@ def test_an_order_without_goods_keeps_the_wait(client, people, ready, cafe):  # 
     assert Waiting.objects.get().state == "done"
 
 
+def test_the_refused_order_can_take_its_wait_along(client, ready, cafe):  # noqa: F811
+    """Клиент отказался, а запись ждала дальше: товар приходил, и CRM звала того, кто отказался
+    (круг 104). Окно отмены показывает, чего он ждёт, а человек решает."""
+    glaze = ready["glaze"]
+    order = new_order(client, cafe)
+    change(client, order["id"], {"lines": [{"product_id": glaze.pk, "quantity": "52"}]})
+    assert view(client, order)["waits"] == []
+    wait(client, cafe, ready["salt"], "3")  # записан не из заказа: заказ его не трогает
+    row = wait(client, cafe, glaze, "52", order_id=order["id"])
+    assert view(client, order)["waits"] == [
+        {"id": row["id"], "product": "Проба глазурь (13кг)", "quantity": "52.000", "unit": "кг"}
+    ]
+    have(glaze, "100")
+    demand._arrivals_job({})
+    task = Task.objects.get(title__startswith="Товар пришёл")
+    done = step(client, order, "cancel", {"reason": "client_refused", "drop_waits": True}).json()
+    assert (done["stage"], done["waits"]) == ("cancelled", [])
+    task.refresh_from_db()
+    assert (Waiting.objects.get(pk=row["id"]).state, task.state) == ("cancelled", "cancelled")
+    assert [item["product"] for item in everyone(client)] == [ready["salt"].name]
+    log = AuditLog.objects.get(action="demand.waiting_closed")
+    assert (log.object_id, log.data) == (str(row["id"]), {"state": "cancelled"})
+
+
+def test_a_refused_order_keeps_the_wait_unless_told(client, ready, cafe):  # noqa: F811
+    glaze = ready["glaze"]
+    order = new_order(client, cafe)
+    change(client, order["id"], {"lines": [{"product_id": glaze.pk, "quantity": "52"}]})
+    wait(client, cafe, glaze, "52", order_id=order["id"])
+    step(client, order, "cancel", {"reason": "no_product"})
+    assert Waiting.objects.get().state == "waiting"
+
+
+def test_the_refusal_leaves_the_wait_of_another_manager(client, people, ready, cafe):  # noqa: F811
+    """Запись ведёт другой менеджер: окно отмены её не называет и не снимает. РОП снимает любую."""
+    glaze = ready["glaze"]
+    have(glaze, "26")
+    order = asked(client, cafe, glaze, "26")
+    row = wait(client, cafe, ready["salt"], "3", order_id=order["id"])
+    Waiting.objects.update(owner=people["other"])
+    Order.objects.filter(pk=order["id"]).update(paid_at=timezone.now())
+    why = {"reason": "client_refused", "note": "", "drop_waits": True}
+    assert view(client, order)["waits"] == []
+    step(client, order, "ask-cancel", why)
+    assert Waiting.objects.get().state == "waiting"
+    step(client, order, "ask-cancel", {"asked": False})
+    chat.login(client, people["head"])
+    assert [item["id"] for item in view(client, order)["waits"]] == [row["id"]]
+    step(client, order, "ask-cancel", why)
+    assert Waiting.objects.get().state == "cancelled"
+    # Просьбу забрал менеджер заказа: возвращается ровно то, что она сняла.
+    chat.login(client, people["manager"])
+    step(client, order, "ask-cancel", {"asked": False})
+    assert Waiting.objects.get().state == "waiting"
+
+
+def test_the_director_does_not_drop_waits_with_a_deal(client, people, ready, cafe):  # noqa: F811
+    """Директор закрывает сделки, но заказов и листа ожидания не ведёт: отказ в сделке открывал ему
+    обход и снимал записи всех менеджеров (D-327)."""
+    url = f"/api/v1/deals/{Deal.objects.get(client=cafe).pk}"
+    row = wait(client, cafe, ready["glaze"], "52")
+    chat.login(client, people["director"])
+    assert post_json(client, f"/api/v1/demand/waiting/{row['id']}/cancel").status_code == 403
+    assert client.get(url).json()["client_waits"] == []
+    why = {"reason": "price", "drop_waits": True}
+    assert post_json(client, f"{url}/lost", why).status_code == 200
+    assert Waiting.objects.get().state == "waiting"
+    assert post_json(client, f"{url}/reopen").status_code == 200
+    # Отказал менеджер, а сделку вернул директор: клиент снова ждёт, запись не пропала молча.
+    chat.login(client, people["manager"])
+    post_json(client, f"{url}/lost", why)
+    assert Waiting.objects.get().state == "cancelled"
+    chat.login(client, people["director"])
+    assert post_json(client, f"{url}/reopen").status_code == 200
+    assert Waiting.objects.get().state == "waiting"
+
+
+def test_the_lost_deal_can_take_the_waits_along(client, ready, cafe):  # noqa: F811
+    """Отказ в сделке, а клиент стоит в листе ожидания: приход товара звал его снова (круг 104).
+    «Вернуть в работу» возвращает и ожидание."""
+    deal = Deal.objects.get(client=cafe)
+    url = f"/api/v1/deals/{deal.pk}"
+    row = wait(client, cafe, ready["glaze"], "52")
+    seen = [{"id": row["id"], "product": "Проба глазурь (13кг)", "quantity": "52.000",
+             "unit": "кг"}]  # fmt: skip
+    assert client.get(url).json()["client_waits"] == seen
+    # Без ответа о товаре отказ ожидания не трогает.
+    post_json(client, f"{url}/lost", {"reason": "no_product"})
+    assert Waiting.objects.get().state == "waiting"
+    assert client.get(url).json()["client_waits"] == []  # спрашивать больше не о чем
+    assert post_json(client, f"{url}/reopen").json()["client_waits"] == seen
+    post_json(client, f"{url}/lost", {"reason": "price", "drop_waits": True})
+    assert Waiting.objects.get().state == "cancelled"
+    assert post_json(client, f"{url}/reopen").json()["client_waits"] == seen
+    # «Клиент ушёл» в возврате клиента — тот же отказ.
+    Deal.objects.update(funnel="return", stage="signal")
+    left = {"outcome": "left", "reason": "stayed_with_supplier", "drop_waits": True}
+    assert post_json(client, f"{url}/outcome", left).status_code == 200
+    assert Waiting.objects.get().state == "cancelled"
+
+
+def test_the_client_who_changed_his_mind_waits_again(client, ready, cafe):  # noqa: F811
+    """Оплаченный заказ просят отменить, потом просьбу снимают: ожидание возвращается с ней.
+    Запись, которую сняли отдельно, остаётся снятой."""
+    glaze, salt = ready["glaze"], ready["salt"]
+    have(glaze, "26")
+    order = asked(client, cafe, glaze, "26")
+    wait(client, cafe, salt, "3", order_id=order["id"])
+    apart = wait(client, cafe, glaze, "13", order_id=order["id"])
+    Order.objects.filter(pk=order["id"]).update(paid_at=timezone.now())
+    post_json(client, f"{DEMAND}/waiting/{apart['id']}/cancel")
+    why = {"reason": "client_refused", "note": "", "drop_waits": True}
+    assert step(client, order, "ask-cancel", why).json()["waits"] == []
+    assert everyone(client) == []
+    back = step(client, order, "ask-cancel", {"asked": False}).json()
+    assert [row["product"] for row in back["waits"]] == [salt.name]
+    [row] = everyone(client)
+    assert (row["product"], row["state"]) == (salt.name, "waiting")
+    assert AuditLog.objects.filter(action="demand.waiting_reopened").count() == 1
+    # Пока отказ стоял, клиента записали заново: второй записи на тот же товар нет.
+    step(client, order, "ask-cancel", why)
+    again = wait(client, cafe, salt, "9")
+    assert step(client, order, "ask-cancel", {"asked": False}).status_code == 200
+    assert [row["id"] for row in everyone(client)] == [again["id"]]
+
+
+def test_the_refused_goods_can_take_their_wait_along(client, people, ready, cafe):  # noqa: F811
+    """«Отказ клиента» по строке заказа и метка «В листе ожидания» спорили друг с другом."""
+    glaze = ready["glaze"]
+    body = {"client_id": cafe.pk, "product_id": glaze.pk, "quantity": "52", "docs": "with"}
+    row = wait(client, cafe, glaze, "52")
+    papers = wait(client, cafe, glaze, "52", docs="without")
+    assert post_json(client, f"{DEMAND}/lost", {**body, "reason": "no_stock"}).status_code == 200
+    assert len(everyone(client)) == 2  # отказ без галочки ожидания не трогает
+    # Чужую запись отказ не снимает: её ведёт другой менеджер.
+    Waiting.objects.filter(pk=row["id"]).update(owner=people["other"])
+    gone = {**body, "reason": "price", "drop_waits": True}
+    assert post_json(client, f"{DEMAND}/lost", gone).status_code == 200
+    assert Waiting.objects.get(pk=row["id"]).state == "waiting"
+    Waiting.objects.filter(pk=row["id"]).update(owner=people["manager"])
+    assert post_json(client, f"{DEMAND}/lost", gone).status_code == 200
+    assert [item["id"] for item in everyone(client)] == [papers["id"]]
+    assert Waiting.objects.get(pk=row["id"]).state == "cancelled"
+    # Товара нет в каталоге: снимать нечего, отказ записан.
+    unknown = {"client_id": cafe.pk, "name": "Пудра", "quantity": "5", "docs": "without",
+               "reason": "not_in_range", "drop_waits": True}  # fmt: skip
+    assert post_json(client, f"{DEMAND}/lost", unknown).status_code == 200
+    assert len(everyone(client)) == 1
+
+
 def test_an_order_in_another_unit_closes_nothing(client, ready, cafe):  # noqa: F811
     glaze = ready["glaze"]
     have(glaze, "300")

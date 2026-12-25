@@ -266,6 +266,8 @@ export type DealFull = Deal & {
   missing: string[];
   facts: Record<string, string>;
   lost_note: string;
+  // Чего клиент ждёт: об этом спрашивает отказ (D-327).
+  client_waits?: ClientWait[];
   // Ответственный не видит переписку с клиентом: название номера или пустая строка.
   closed_chat: string | null;
   tasks: TaskItem[];
@@ -1486,9 +1488,14 @@ export interface Order extends OrderRow {
   places: string[];
   // Документы о качестве товаров (D-310). null — у заказа их нет или роли они не нужны.
   quality?: OrderPapers | null;
+  // Чего клиент ждёт по этому заказу: об этом спрашивает окно отмены (D-327).
+  waits?: ClientWait[];
   actions: string[];
   skipped: number;
 }
+
+// Чего клиент ждёт: окно отказа называет эти записи (D-327).
+export type ClientWait = Pick<WaitingItem, "id" | "product" | "quantity" | "unit">;
 
 export type QualityFile = {
   id: number;

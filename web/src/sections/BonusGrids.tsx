@@ -14,6 +14,7 @@ import {
 } from "../bonus";
 import { DOT, formatMoney } from "../format";
 import { freshText, problemText, useAgain } from "../hooks";
+import { useStep } from "../place";
 import { t } from "../strings";
 import { same, windowSaved } from "../typed";
 import type { BonusGrid, BonusGrids as Grids, BonusRule, BonusTest } from "../types";
@@ -488,10 +489,17 @@ export default function BonusGrids(props: { today: string; onClose: (changed: bo
     };
   }, [again]);
 
+  // С чего начинается форма: у новой сетки — 1 пустое правило.
+  const start = (grid: BonusGrid | "new") =>
+    grid === "new"
+      ? { name: b.newName, rules: [newRule("percent")] }
+      : { name: grid.name, rules: grid.rules.map(shownRule) };
+
   function show(grid: BonusGrid | "new") {
+    const form = start(grid);
     setOpen(grid);
-    setName(grid === "new" ? b.newName : grid.name);
-    setRules(grid === "new" ? [newRule("percent")] : grid.rules.map(shownRule));
+    setName(form.name);
+    setRules(form.rules);
     setError("");
     setFault(null);
     setNote("");
@@ -524,6 +532,18 @@ export default function BonusGrids(props: { today: string; onClose: (changed: bo
       setBusy(false);
     }
   }
+
+  // «К списку сеток» и «Назад» телефона. Набранное раньше пропадало без вопроса (T62, круг 104).
+  async function toList(): Promise<boolean> {
+    if (busy) return false;
+    const typed = open !== null && !same({ name, rules }, start(open));
+    if (typed && !(await askFirst(b.leave))) return false;
+    setOpen(null);
+    setError("");
+    setNote("");
+    return true;
+  }
+  useStep(open !== null, toList);
 
   const grid = open === "new" ? null : open;
   // Версия сетки, которую человек видит (D-236).
@@ -626,7 +646,7 @@ export default function BonusGrids(props: { today: string; onClose: (changed: bo
       {data && open && (
         <>
           <p className="bonus-back">
-            <button type="button" className="link" onClick={() => setOpen(null)}>
+            <button type="button" className="link" disabled={busy} onClick={() => void toList()}>
               {b.back}
             </button>
           </p>

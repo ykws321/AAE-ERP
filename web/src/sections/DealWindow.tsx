@@ -42,6 +42,7 @@ import { FaultLine, KeptOption, Modal, Reading, SectionLink, TextField } from ".
 import type { Fault } from "../ui";
 import OrderWindow from "./OrderWindow";
 import { ClaimWindow } from "./Claims";
+import { useWaitQuestion } from "./waitQuestion";
 import { DealOrders, DealTerms } from "./OrdersPart";
 import { DealSamples } from "./Samples";
 import { ClientWaits } from "./Waits";
@@ -74,6 +75,7 @@ export default function DealWindow(props: {
   const [turn, setTurn] = useState(0);
   const [reason, setReason] = useState("");
   const [note, setNote] = useState("");
+  const asks = useWaitQuestion(reason, deal?.client_waits ?? [], t.demand.waitsNow);
   // Этапы воронки приходят отдельным ответом: ряд ставим к этапу, когда пришли оба.
   const strip = usePickedInView<HTMLOListElement>(meta && deal?.stage);
 
@@ -438,6 +440,7 @@ export default function DealWindow(props: {
                   </label>
                   <TextField label={t.deals.lostNote} value={note} onChange={setNote} />
                 </div>
+                {asks.block}
                 <FaultLine fault={fault} at="/lost" />
                 <div className="actions">
                   <button
@@ -452,7 +455,7 @@ export default function DealWindow(props: {
                     className="ghost danger"
                     type="button"
                     disabled={busy || reason === ""}
-                    onClick={() => void send("/lost", { reason, note })}
+                    onClick={() => void send("/lost", { reason, note, ...asks.body })}
                   >
                     {t.deals.confirmLost}
                   </button>
@@ -635,6 +638,7 @@ function ReturnPart(props: {
   const [day, setDay] = useState(tomorrow);
   const [reason, setReason] = useState("");
   const [note, setNote] = useState("");
+  const asks = useWaitQuestion(reason, deal.client_waits ?? [], t.demand.waitsNow);
   const open = deal.result === "open";
   const r = t.rhythm;
   const hint =
@@ -704,6 +708,7 @@ function ReturnPart(props: {
               />
             </label>
           )}
+          {outcome === "left" && asks.block}
           {props.refused}
           <div className="actions">
             <button
@@ -716,6 +721,7 @@ function ReturnPart(props: {
                   on: outcome === "left" ? null : day,
                   reason,
                   note,
+                  ...(outcome === "left" && asks.body),
                 })
               }
             >

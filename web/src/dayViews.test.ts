@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { dayViews, nothingToday, quietLists, tilePlace } from "./dayViews";
+import { dayViews, nothingToday, quietLists, tilePlace, tilesThatWait } from "./dayViews";
 import { t } from "./strings";
 import type { Day, RoleDay } from "./types";
 
@@ -108,6 +108,22 @@ test("день без дел: у роли нет ни блоков, ни зак�
     { purchases: 0 },
   ])
     expect(nothingToday(role(block), 0)).toBe(false);
+});
+
+test("ждут решения только плитки, где есть что решать", () => {
+  const none = { campaigns: 0, claims: { count: 0, late: 0 }, site: 0, plan: null, grids: 0 };
+  const quiet = { sent: 5, handoffs: 2, drafts: 3, paused: 0, lessons: 0 };
+  expect(tilesThatWait(role({ approvals: none, agent: quiet, plan_missing: null }))).toEqual([]);
+  expect(tilesThatWait(role({ approvals: null, agent: null }))).toEqual([]);
+  const asked = { campaigns: 1, claims: { count: 2, late: 0 }, site: 1, plan: "2027-01", grids: 1 };
+  const all = role({
+    ...{ approvals: asked, plan_missing: "2027-01-01" },
+    agent: { ...quiet, paused: 1, lessons: 4 },
+  });
+  expect(tilesThatWait(all)).toEqual([
+    ...["campaigns", "claims", "site", "plan", "grids", "plan_missing"],
+    ...["agent_paused", "agent_lessons"],
+  ]);
 });
 
 test("нажимаемая плитка отличается от простого числа и в «Моём дне», и в «Отчётах»", () => {

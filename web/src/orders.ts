@@ -379,6 +379,14 @@ export function stepState(steps: string[], current: string, step: string): "done
   return index === at ? "now" : "next";
 }
 
+// Клиент отказался от заказа, товара или сделки: по этой причине он и товара уже не ждёт (D-327).
+// «Нет товара», «Нет документов», «Нет связи», дубль и ошибка — ждёт дальше.
+const WAITS_OVER = [
+  ...["client_refused", "price", "term"],
+  ...["quality", "stayed_with_supplier", "not_target"],
+];
+export const waitsOver = (reason: string): boolean => WAITS_OVER.includes(reason);
+
 // Почему заказ не ушёл: запреты словами, а не «есть запрет». Блок «Проверка заказа» на телефоне
 // лежит ниже экрана, и человек читал общий отказ.
 export function blockText(checks: OrderCheck[]): string {
