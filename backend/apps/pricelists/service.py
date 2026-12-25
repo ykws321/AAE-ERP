@@ -4,7 +4,8 @@
 1. Индустрии прайса и, по выбору, смежные индустрии.
 2. Товары, которые подходят хотя бы 1 индустрии: рубрика 1С, слово в названии, товар вручную.
 3. Фильтр по рубрикам, товары «добавить» и «убрать» этого прайса.
-4. Цены выбранных типов из 1С. Товар без цены прайс по выбору скрывает.
+4. Цены выбранных типов из 1С. Товар без цены прайс по выбору скрывает; товар, добавленный
+   вручную, остаётся со словами «по запросу» (D-345).
 Цены система не меняет. Скидку прайса задаёт РОП или директор (limits.md, пункт 6).
 """
 
@@ -23,6 +24,7 @@ from apps.catalog import service as catalog
 from apps.channels import service as channels
 from apps.clients import service as clients
 from apps.jobs import service as jobs
+from apps.orders import service as orders
 from apps.printing import service as printing
 from config import files
 from config.edits import need_seen
@@ -271,7 +273,8 @@ def build(spec: dict) -> dict:
             prices.append(None if row is None else _price(row["value"], discount))
             if row is not None and (newest is None or row["period"] > newest):
                 newest = row["period"]
-        if spec["hide_empty"] and all(value is None for value in prices):
+        # Добавленный вручную остаётся: человек нажал «Добавить», а товара в прайсе не было (D-345).
+        if spec["hide_empty"] and why != "added" and all(value is None for value in prices):
             hidden += 1
             continue
         items.append(
@@ -389,6 +392,7 @@ def find_products(query: str) -> list[dict]:
 def find_clients(query: str) -> list[dict]:
     """Клиенты для отправки прайса с подсказкой индустрии по полю «деятельность»."""
     rows, _ = clients.search_clients(query, limit=clients.PICK_ROWS)
+    kinds = orders.price_types_of([row.pk for row in rows])
     return [
         {
             "id": row.pk,
@@ -396,9 +400,16 @@ def find_clients(query: str) -> list[dict]:
             "city": row.city,
             "activity": row.activity,
             "industries": suggest_industries(f"{row.activity} {row.name}"),
+            "price_type": kinds.get(row.pk),
         }
         for row in rows
     ]
+
+
+def dialog_price_type(user, dialog_id: int) -> dict | None:
+    """Тип цен из условий клиента этого диалога (D-345). Условий нет — пусто."""
+    client_id = channels.get_dialog(user, dialog_id).client_id
+    return orders.price_types_of([client_id]).get(client_id) if client_id else None
 
 
 # ---------- Файл прайса ----------

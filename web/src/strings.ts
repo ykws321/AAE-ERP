@@ -5657,7 +5657,7 @@ export const t = {
     groupsChosen: (count: number) => `Выбрано рубрик:\u00a0${formatCount(count)}`,
     groupSearch: "Найти рубрику",
     priceTypes: "Типы цен",
-    priceTypesHint: "До 3\u00a0типов цен.",
+    priceTypesHint: "От\u00a01 до\u00a03\u00a0типов цен.",
     columns: "Колонки",
     columnNames: {
       code: "Код",
@@ -5683,6 +5683,13 @@ export const t = {
     removed: (count: number) => `Убрано вручную:\u00a0${formatCount(count)}`,
     restore: "Вернуть все",
     added: "добавлен вручную",
+    addedNote: (name: string) => `Добавлен в\u00a0прайс: ${name}`,
+    startOver: "Собрать заново",
+    // Человек открыл другой шаблон, а прошлая сборка не сохранена.
+    lastDraft: (title: string) => `Несохранённая сборка: ${quoted(title)}`,
+    otherType: (own: string, chosen: string[]) =>
+      `Цены клиента по условиям\u00a0— ${quoted(own)}. В\u00a0прайсе\u00a0— ${chosen.map(quoted).join(", ")}.`,
+    takeType: "Взять цены клиента",
     pdf: "Скачать PDF",
     excel: "Скачать Excel",
     saveList: "Сохранить шаблон",
@@ -6311,6 +6318,7 @@ export const t = {
     contactNumbers: "Номера компании",
     contactSend: "Отправить контакт",
     contactCard: "Контакт",
+    ownType: (name: string) => `Цены клиента по условиям\u00a0— ${quoted(name)}`,
     priceTitle: "Каталог и прайс",
     priceHint:
       "Отметьте товары. Строки с ценой встанут в поле сообщения: текст можно поправить до отправки.",

@@ -192,7 +192,11 @@ def test_every_route_names_its_section():
                     action = getattr(operation.view_func, "action", None)
                     assert operation.view_func.section == "prices", f"{full} is not in prices"
                     wanted = None
-                    if full in ("/prices/send", "/prices/clients"):
+                    if full in (
+                        "/prices/send",
+                        "/prices/clients",
+                        "/prices/dialogs/{dialog_id}/type",
+                    ):
                         wanted = "prices.send"
                     elif full.startswith("/prices/history"):
                         wanted = "prices.history"

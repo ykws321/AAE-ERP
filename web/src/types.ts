@@ -1178,12 +1178,19 @@ export interface PriceHistory {
   items: PriceSending[];
 }
 
+export interface PriceKindName {
+  id: number;
+  name: string;
+}
+
 export interface PriceClient {
   id: number;
   name: string;
   city: string;
   activity: string;
   industries: number[];
+  // Тип цен из условий клиента: по нему CRM считает его заказ.
+  price_type?: PriceKindName | null;
 }
 
 export interface PriceProduct {

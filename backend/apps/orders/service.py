@@ -300,6 +300,16 @@ def terms_of(client_id: int) -> Terms | None:
     return rows.filter(client_id=client_id).first()
 
 
+def price_types_of(client_ids: list[int]) -> dict[int, dict]:
+    """Тип цен из условий клиентов: по нему заказ берёт цены. Тип убрали из 1С — клиента тут нет."""
+    live = {kind.pk: kind for kind in catalog.price_types()}
+    rows = Terms.objects.filter(client_id__in=client_ids, price_type_id__in=live)
+    return {
+        client: {"id": kind, "name": live[kind].name}
+        for client, kind in rows.values_list("client_id", "price_type_id")
+    }
+
+
 def clients_with_terms():
     """Клиенты, которым РОП утвердил условия: подзапрос номеров."""
     return Terms.objects.values("client_id")
