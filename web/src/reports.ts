@@ -155,6 +155,8 @@ function codeText(column: string, value: unknown): string | null {
   if (BLANKS[column]) return String(value || BLANKS[column]);
   if (column === "group") return groupLabel(String(value ?? ""));
   if (column === "cohort") return String(value).split("-").reverse().join(".");
+  // Ставка бонуса — точная: «0,25 %» читалось как «0,3 %», и сумма с ней не сходилась (круг 117).
+  if (column === "rate") return value === null ? "—" : `${plainNumber(String(value))} %`;
   if (column === "bonus_note") return value ? (t.reports.bonusNotes[String(value)] ?? "") : "";
   if (column === "onec_sum") return value === null ? "—" : null;
   return null;
