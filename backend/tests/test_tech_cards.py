@@ -182,8 +182,11 @@ def test_clean_card_reads_numbers_and_refuses_bad_input(shop, kinds):  # noqa: F
         assert problem(data) == code, code
     for field, value in [("sale_price", "0"), ("sale_price", "0.001"), ("units_per_day", "-1"),
                          ("other_share", "100.01"), ("extra_cost", "NaN"),
-                         ("sale_price", "100000000.01")]:  # fmt: skip
+                         ("sale_price", "100000000.01"), ("sale_price", "12.500"),
+                         ("extra_cost", "12.500")]:  # fmt: skip
         assert problem(good(shop, **{field: value})) == "bad_card_number", (field, value)
+    # 3 знака нельзя только сумме: выпуск в день и доля — дробные числа (T62, круг 110).
+    assert service.clean_card(good(shop, units_per_day="0.333"))["units_per_day"] == D("0.33")
     assert problem(good(shop, lines=[{"product_id": glaze, "qty": "0.0004"}])) == (
         "bad_card_number")  # fmt: skip
     assert problem(good(shop, lines=[{"product_id": True, "qty": "1"}])) == "bad_card_number"

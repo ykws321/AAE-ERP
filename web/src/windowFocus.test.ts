@@ -58,7 +58,7 @@ describe("итог действия в окне", () => {
 
   it("строка встаёт над полосой кнопок", () => {
     const box = dialog(
-      '<p id="line">Ошибка</p><div class="actions" style="position: sticky"></div><div class="actions"></div>',
+      '<p id="line">Ошибка</p><div class="actions" style="position: sticky"><button>Да</button></div><div class="actions"></div>',
     );
     const [bar, plain] = box.querySelectorAll<HTMLElement>(".actions");
     Object.defineProperty(bar, "offsetHeight", { value: 80 });
@@ -90,5 +90,26 @@ describe("итог действия в окне", () => {
     showInWindow(shown, true);
     expect(shown.scrollIntoView).toHaveBeenCalledWith({ block: "nearest" });
     showInWindow(null, true);
+  });
+
+  // «Нажмите ещё раз», а кнопка ушла под край экрана (T62, круг 110).
+  it("под строкой остаётся место для кнопки, которую надо нажать ещё раз", () => {
+    const at = (page: boolean, below: string, height: number) => {
+      const row = `<p id="line">Ошибка</p>${below}`;
+      const box = page ? document.body : dialog(row);
+      if (page) box.innerHTML = `<main>${row}</main>`;
+      const shown = line(box);
+      const next = shown.nextElementSibling;
+      if (next) Object.defineProperty(next, "offsetHeight", { value: height });
+      showInWindow(shown, page);
+      return shown.style.scrollMarginBottom;
+    };
+    const row = '<div class="version-actions"><button>Не подходит</button></div>';
+    expect(at(true, row, 44)).toBe("56px");
+    expect(at(true, "<button>Ещё раз</button>", 44)).toBe("56px");
+    expect(at(true, row, 600)).toBe("108px");
+    expect(at(true, "<p>Текст</p>", 44)).toBe("0px");
+    expect(at(true, "", 0)).toBe("0px");
+    expect(at(false, row, 44)).toBe("68px");
   });
 });

@@ -41,6 +41,7 @@ export default function OrderQuality(props: {
   canWork: boolean;
   onRun: (path: string, body?: object) => void;
   onSend: () => void;
+  refused?: ReactNode;
 }) {
   const { order, busy, canWork, onRun } = props;
   const seen = order.quality;
@@ -101,6 +102,7 @@ export default function OrderQuality(props: {
       {missing.length > 0 && (
         <p className="quality-line muted">{q.missing(q.names(missing.map((r) => r.name)))}</p>
       )}
+      {props.refused}
       {canWork && (missing.length > 0 || seen.files.some((file) => !file.expired)) && (
         <div className="quality-steps">
           {missing.length > 0 && (

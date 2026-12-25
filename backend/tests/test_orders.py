@@ -283,6 +283,7 @@ def test_terms_decide_which_order_needs_approval(client, people, kinds, shop, ca
         ({"deferral_days": 181}, "bad_deferral"),
         ({"credit_limit": "-1"}, "bad_credit_limit"),
         ({"credit_limit": "1.005"}, "bad_credit_limit"),
+        ({"credit_limit": "500.000"}, "bad_credit_limit"),  # 500 тысяч, а не 500 ₸
         ({"credit_limit": "много"}, "bad_credit_limit"),
         ({"docs": "maybe"}, "bad_docs"),
     ):

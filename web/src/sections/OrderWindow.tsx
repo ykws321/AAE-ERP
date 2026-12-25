@@ -1,4 +1,5 @@
 import { Fragment, useCallback, useContext, useEffect, useRef, useState } from "react";
+import type { ReactNode } from "react";
 import {
   Ban,
   Check,
@@ -921,6 +922,7 @@ function Lines(props: {
   // Склад отмечает строку: товара нет / товар есть.
   onMissing?: (line: OrderLine) => void;
   onFound?: (line: OrderLine) => void;
+  refused: (line: OrderLine) => ReactNode;
   // Кто ведёт заказ: отгрузить меньше (D-304).
   onReduce?: (line: OrderLine) => void;
 }) {
@@ -1031,6 +1033,7 @@ function Lines(props: {
                 )}
               </span>
             )}
+            {props.refused(row)}
           </li>
         ))}
       </ul>
@@ -1262,7 +1265,10 @@ export default function OrderWindow(props: {
 }) {
   const [order, setOrder] = useState<Order | null>(null);
   const [setup, setSetup] = useState<OrdersSetup | null>(null);
-  const [error, setError] = useState("");
+  // Ошибка помнит место своей кнопки: внизу окна полоса с ошибкой росла и закрывала кнопку, которую
+  // надо нажать ещё раз (T62, круг 110). Без места ошибка стоит в полосе действий.
+  const [{ error, at: place }, setFailed] = useState({ error: "", at: "" });
+  const setError = useCallback((text: string, at = "") => setFailed({ error: text, at }), []);
   const [again, retry] = useAgain(setError);
   const [busy, setBusy] = useState(false);
   const [dialog, setDialog] = useState<Dialog>(null);
@@ -1282,10 +1288,13 @@ export default function OrderWindow(props: {
   }, []);
   // Закрытие ждёт последнее сохранение. Ошибку человек уже видел — окно закрывается сразу.
   const beforeClose = async () => unsaved !== "" || flushRef.current();
-  const onSaved = useCallback((saved: Order) => {
-    setOrder(saved);
-    setError("");
-  }, []);
+  const onSaved = useCallback(
+    (saved: Order) => {
+      setOrder(saved);
+      setError("");
+    },
+    [setError],
+  );
   const onWaits = useCallback(
     (change: (rows: ClientWait[]) => ClientWait[]) =>
       setOrder((now) => now && { ...now, waits: change(now.waits ?? []) }),
@@ -1306,7 +1315,7 @@ export default function OrderWindow(props: {
       setDialog(null);
       setError(why);
     },
-    [adopt],
+    [setError, adopt],
   );
   // Отметки склада этого заказа, которые ждут связи (S64).
   const [pending, setPending] = useState<Mark[]>([]);
@@ -1352,7 +1361,7 @@ export default function OrderWindow(props: {
     return () => {
       active = false;
     };
-  }, [props.orderId, reload, again, adopt]);
+  }, [props.orderId, reload, again, adopt, setError]);
   // Черновик человек правит: ему меняем проверку и имя, строки остаются его.
   useCardClosed(() => {
     getJson<Order>(`${API}/${props.orderId}`)
@@ -1383,7 +1392,7 @@ export default function OrderWindow(props: {
     };
   }, [waiting, props.orderId, adopt]);
 
-  async function run(path: string, body: object = {}) {
+  async function run(path: string, body: object = {}, at = "") {
     setBusy(true);
     setError("");
     setNotice("");
@@ -1418,7 +1427,7 @@ export default function OrderWindow(props: {
           const now = await read().catch(() => order);
           if (now) adopt(now);
           setError(blockText(now?.checks ?? []));
-        } else setError(problemText(problem));
+        } else setError(problemText(problem), at);
       }
     } finally {
       setBusy(false);
@@ -1433,11 +1442,11 @@ export default function OrderWindow(props: {
   }, [answered, props.orderId]);
 
   // Просьба о документе в черновике: сначала уходит набранное, ответ сервера — заказ целиком.
-  async function runSaved(path: string, body?: object) {
+  async function runSaved(path: string, body?: object, at?: string) {
     setBusy(true);
     const saved = await flushRef.current();
     setBusy(false);
-    if (saved) await run(path, body);
+    if (saved) await run(path, body, at);
   }
 
   // Новое действие начинается с чистого листа: ошибка прошлого к нему не относится.
@@ -1476,6 +1485,8 @@ export default function OrderWindow(props: {
       setBusy(false);
     }
   }
+
+  const refused = (at: string) => (place === at && error ? <ErrorLine text={error} acted /> : null);
 
   const title = order
     ? `${o.title(order.id)}\u00a0· ${nameText(order.client_name)}`
@@ -1564,7 +1575,8 @@ export default function OrderWindow(props: {
                 order={order}
                 busy={busy}
                 canWork={can("send")}
-                onRun={(path, body) => void runSaved(path, body)}
+                onRun={(path, body) => void runSaved(path, body, "quality")}
+                refused={refused("quality")}
                 onSend={() => ask("quality")}
               />
             </aside>
@@ -1607,11 +1619,12 @@ export default function OrderWindow(props: {
                   <p>
                     <b>{holdNote(order)}</b>
                   </p>
+                  {refused("hold")}
                   <button
                     className="ghost compact"
                     type="button"
                     disabled={busy}
-                    onClick={() => void run("/reserve")}
+                    onClick={() => void run("/reserve", {}, "hold")}
                   >
                     {o.actions.extend}
                   </button>
@@ -1660,9 +1673,15 @@ export default function OrderWindow(props: {
                   }
                   onFound={
                     can("missing")
-                      ? (line) => void run("/missing", { line_id: line.id, missing: false })
+                      ? (line) =>
+                          void run(
+                            "/missing",
+                            { line_id: line.id, missing: false },
+                            `line${line.id}`,
+                          )
                       : undefined
                   }
+                  refused={(line) => refused(`line${line.id}`)}
                 />
               )}
               {claims && <OrderClaims order={order} turn={claimTurn} onOpen={setClaimOpen} />}
@@ -1695,7 +1714,7 @@ export default function OrderWindow(props: {
             order={marked}
             busy={busy}
             // Ошибка окна действия видна в нём самом, а не под затемнением (T62).
-            fault={(!dialog && error) || (can("edit") ? unsaved : "")}
+            fault={(!dialog && !place && error) || (can("edit") ? unsaved : "")}
             onRun={run}
             onDialog={ask}
             onSubmit={submit}

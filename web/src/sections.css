@@ -340,6 +340,16 @@ p.muted.hint {
   margin-bottom: 24px;
   break-inside: avoid;
 }
+/* Строки списка держит линия: на широком экране число и кнопка стоят далеко от имени (T62, круг 110). */
+.day-grid .task-list > li + li {
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
+}
+@media (min-width: 1900px) {
+  .day-grid {
+    columns: 3;
+  }
+}
 /* Отступ последнего блока столбцы съедают: строка «Пусто: …» держит его сама. */
 .day-grid:has(> *) + p {
   margin-top: 24px;

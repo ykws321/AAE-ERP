@@ -15,7 +15,7 @@ import {
 } from "lucide-react";
 import { askFirst } from "../ask";
 import { getJson, isChanged, postJson, upload } from "../api";
-import { DOT, formatMoment } from "../format";
+import { DOT, cleanMoney, cleanNumber, formatMoment, plainNumber } from "../format";
 import { problemText, useAgain, useReveal } from "../hooks";
 import { useViews, useStartView } from "../nav";
 import {
@@ -104,6 +104,7 @@ function Line(props: {
   hint?: string;
   type?: "text" | "tel" | "email" | "url";
   inputMode?: "decimal";
+  onBlur?: () => void;
 }) {
   const id = useId();
   const tip = props.problem ? fieldProblemText(props.problem) : props.hint;
@@ -136,6 +137,7 @@ function Line(props: {
           aria-invalid={Boolean(props.problem)}
           aria-describedby={tip ? id : undefined}
           onChange={(event) => props.onChange(event.target.value)}
+          onBlur={props.onBlur}
         />
       )}
       {tip && (
@@ -144,6 +146,34 @@ function Line(props: {
         </small>
       )}
     </label>
+  );
+}
+
+// Число товара. Пока человек печатает, в поле стоит его текст: «0,» как число — это 0, запятая
+// пропадала, и вес «0,5» кг становился 5 (T62, круг 110).
+export function NumberLine(props: {
+  label: string;
+  value: number | string | null;
+  onChange: (value: number | string | null) => void;
+  money?: boolean;
+  problem?: string;
+  hint?: string;
+}) {
+  const [typed, setTyped] = useState<string | null>(null);
+  const shown = plainNumber(String(props.value));
+  return (
+    <Line
+      label={props.label}
+      value={typed ?? (typeof props.value === "number" ? shown : (props.value ?? ""))}
+      inputMode="decimal"
+      problem={props.problem}
+      hint={props.hint}
+      onChange={(text) => {
+        setTyped(text);
+        props.onChange(numberField(text, props.money ? cleanMoney : cleanNumber));
+      }}
+      onBlur={() => setTyped(null)}
+    />
   );
 }
 
@@ -499,12 +529,11 @@ function ProductForm(props: {
         {text("name")}
         {text("short")}
         {text("pack")}
-        <Line
+        <NumberLine
           label={s.fields.kg}
-          value={product.kg === null ? "" : String(product.kg)}
-          inputMode="decimal"
+          value={product.kg}
           problem={at("kg")}
-          onChange={(value) => set("kg", numberField(value))}
+          onChange={(value) => set("kg", value)}
         />
         {/* Цена есть в 1С — на сайт идёт она, и править здесь нечего. */}
         {props.link?.price ? (
@@ -514,13 +543,13 @@ function ProductForm(props: {
             <small>{linkNote(props.link)}</small>
           </div>
         ) : (
-          <Line
+          <NumberLine
             label={s.fields.price}
-            value={product.price === null ? "" : String(product.price)}
-            inputMode="decimal"
+            value={product.price}
+            money
             problem={at("price")}
             hint={props.link && props.typed ? linkNote(props.link) : undefined}
-            onChange={(value) => set("price", numberField(value))}
+            onChange={(value) => set("price", value)}
           />
         )}
         <Choice

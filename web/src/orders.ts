@@ -2,6 +2,7 @@
 // Сервер считает сумму сам. Расчёт здесь только показывает число сразу при вводе.
 import { getJson } from "./api";
 import {
+  cleanMoney,
   cleanNumber,
   formatDate,
   formatMoment,
@@ -101,7 +102,8 @@ export function baseQuantity(line: DraftLine): string | null {
 
 // Цена строки: ввод человека или цена прайса.
 export function linePrice(line: DraftLine): string | null {
-  if (line.price.trim()) return scaled(line.price, 2) === null ? null : cleanNumber(line.price);
+  const typed = cleanMoney(line.price);
+  if (line.price.trim()) return scaled(typed, 2) === null ? null : typed;
   return line.list_price;
 }
 
@@ -154,7 +156,7 @@ export function lineBody(line: DraftLine) {
     // Вес упаковки могли исправить, пока заказ открыт: верно количество, которое видно на экране.
     body.quantity = baseQuantity(line) ?? undefined;
   } else body.quantity = amount;
-  if (line.price.trim()) body.price = cleanNumber(line.price);
+  if (line.price.trim()) body.price = cleanMoney(line.price);
   return body;
 }
 

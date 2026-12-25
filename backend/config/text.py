@@ -127,9 +127,25 @@ def record_number(text: str) -> str | None:
     return number_text(re.sub(r"^\D*№\s*", "", str(text or "")))
 
 
+# Точка или запятая между разрядами суммы: «1.234.567,50». На экране — cleanMoney (format.ts).
+GROUPED_SUM = re.compile(
+    r"([1-9][0-9]{0,2}(?:([.,])[0-9]{3})(?:\2[0-9]{3})*)((?!\2)[.,][0-9]{1,2})?"
+)
+
+
+def cents(number: Decimal) -> bool:
+    """У суммы не больше 2 знаков после точки. «500.000» — это 500 тысяч с точкой между разрядами,
+    а не 500 тенге: такую сумму раздел не принимает (T62, круг 110)."""
+    return number.is_finite() and number.as_tuple().exponent >= -2
+
+
 def money_text(text: str) -> Decimal | None:
-    """Сумма, как её говорят и копируют: «423 550», «423550,00», «423 550 ₸». Иначе None."""
-    clean = re.sub(r"\s", "", str(text or "")).removesuffix("₸").replace(",", ".")
+    """Сумма, как её говорят и копируют: «423 550», «423550,00», «423.550 тг». Иначе None."""
+    clean = re.sub(r"\s", "", str(text or ""))
+    clean = re.sub(r"(₸|тг\.?|тенге|kzt)$", "", clean, flags=re.IGNORECASE)
+    if grouped := GROUPED_SUM.fullmatch(clean):
+        clean = grouped[1].replace(grouped[2], "") + (grouped[3] or "")
+    clean = clean.replace(",", ".")
     if not re.fullmatch(r"[0-9]{1,12}(\.[0-9]{1,2})?", clean):
         return None
     return Decimal(clean)

@@ -30,6 +30,7 @@ export function showInWindow(line: HTMLElement | null, page = false) {
   const body = line?.closest<HTMLElement>(".modal-body");
   if (!line || (!body && !page)) return;
   if (!body) {
+    line.style.scrollMarginBottom = `${roomBelow(line)}px`;
     line.scrollIntoView({ block: "nearest" });
     return;
   }
@@ -39,6 +40,15 @@ export function showInWindow(line: HTMLElement | null, page = false) {
   // Строка в самой полосе уже на экране: прокрутка увела бы человека от строки, которую он правил.
   if (bars.some((bar) => bar.contains(line))) return;
   const height = Math.max(0, ...bars.map((bar) => bar.offsetHeight));
-  line.style.scrollMarginBottom = `${height + 12}px`;
+  const next = bars.includes(line.nextElementSibling as HTMLElement) ? 0 : roomBelow(line);
+  line.style.scrollMarginBottom = `${height + 12 + next}px`;
   line.scrollIntoView({ block: "nearest" });
+}
+
+// «Нажмите ещё раз», а сама кнопка стоит под этой строкой: ошибка сдвигала её за край экрана
+// (T62, круг 110). Высокий блок целиком не нужен: хватает первого ряда кнопок.
+function roomBelow(line: HTMLElement): number {
+  const next = line.nextElementSibling as HTMLElement | null;
+  const pressed = next?.matches("button") || next?.querySelector("button");
+  return next && pressed ? Math.min(next.offsetHeight, 96) + 12 : 0;
 }

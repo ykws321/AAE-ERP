@@ -14,10 +14,18 @@ export function formatPhone(phone: string): string {
 // «+» у количества «1 000» в заказе ставил 1 (T62). Сумму вставляют из экрана, чата и Excel вместе
 // со знаком: «12 500 ₸», «12 500 тг», «15 %». Знак в конце числа не ошибка.
 export function cleanNumber(text: string | undefined): string {
-  return (text ?? "")
-    .replace(/\s/g, "")
-    .replace(/^(\d.*?)(?:₸|тг\.?|тенге|kzt|%)$/i, "$1")
-    .replace(",", ".");
+  return bare(text).replace(",", ".");
+}
+
+const bare = (text: string | undefined) =>
+  (text ?? "").replace(/\s/g, "").replace(/^(\d.*?)(?:₸|тг\.?|тенге|kzt|%)$/i, "$1");
+
+// Сумма: после точки у неё не больше 2 цифр. 3 цифры — это разряды: «500.000 тг» — 500 тысяч, а
+// лимит клиента и цена на сайте записывали 500 ₸ (T62, круг 110). У количества точка — дробь:
+// «1.500» кг — полтора, для него cleanNumber.
+export function cleanMoney(text: string | undefined): string {
+  const sum = /^([1-9]\d{0,2}(?:([.,])\d{3})(?:\2\d{3})*)((?!\2)[.,]\d{1,2})?$/.exec(bare(text));
+  return sum ? sum[1].replaceAll(sum[2], "") + (sum[3] ?? "").replace(",", ".") : cleanNumber(text);
 }
 
 // Часы CRM — часы компании: Казахстан, UTC+5 без перевода. Часы устройства не годятся: старый
@@ -106,7 +114,7 @@ export function formatMoney(value: string): string {
 // Введённая сумма с группами разрядов: «5000000» → «5 000 000». Недописанный или чужой текст
 // остаётся как есть.
 export function groupSum(text: string): string {
-  const match = /^(\d+)([.,]\d*)?$/.exec(text.replace(/\s/g, ""));
+  const match = /^(\d+)(\.\d*)?$/.exec(cleanMoney(text));
   return match ? formatMoney(match[1]) + (match[2] ?? "").replace(".", ",") : text;
 }
 

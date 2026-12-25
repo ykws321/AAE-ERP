@@ -3,7 +3,7 @@ import { Copy, Pencil, Plus } from "lucide-react";
 import { getJson, postJson } from "../api";
 import { expectedText } from "../deals";
 import { nameText } from "../dialogName";
-import { DOT, cleanNumber, formatDate, formatMoment } from "../format";
+import { DOT, cleanMoney, formatDate, formatMoment } from "../format";
 import { problemText, useAgain, useList } from "../hooks";
 import { leftMark, loadOrdersSetup, money, onecDebts, owesMore } from "../orders";
 import { t } from "../strings";
@@ -405,7 +405,7 @@ function TermsForm(props: {
       const body = {
         price_type_id: priceType,
         deferral_days: Number.parseInt(days || "0", 10),
-        credit_limit: cleanNumber(limit) || "0",
+        credit_limit: cleanMoney(limit) || "0",
         docs,
       };
       const path = `${API}/clients/${props.clientId}/terms`;

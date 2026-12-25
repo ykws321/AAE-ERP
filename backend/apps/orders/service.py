@@ -45,7 +45,7 @@ from config import files
 from config.bases import Base
 from config.edits import need_seen, stamp
 from config.errors import ApiProblem
-from config.text import all_words, money_text, note_text, one_line, record_number
+from config.text import all_words, cents, money_text, note_text, one_line, record_number
 
 from . import render
 from .models import File, Line, Order, OrderSetting, Terms
@@ -312,7 +312,7 @@ def _decimal(value, *, places: Decimal, low: Decimal, high: Decimal, code: str) 
         raise ApiProblem(422, code) from None
     if not number.is_finite() or number < low or number > high:
         raise ApiProblem(422, code)
-    if number != number.quantize(places):
+    if number != number.quantize(places) or (places == CENT and not cents(number)):
         raise ApiProblem(422, code)
     return number.quantize(places)
 
