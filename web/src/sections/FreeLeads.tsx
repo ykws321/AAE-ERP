@@ -4,6 +4,7 @@ import { useDealsMeta } from "../deals";
 import { nameText } from "../dialogName";
 import { formatCount, formatMoment } from "../format";
 import { refusal } from "../hooks";
+import { useKept } from "../place";
 import { t } from "../strings";
 import type { Day, DealFull } from "../types";
 import { FaultLine, ListMore, SectionLink } from "../ui";
@@ -27,7 +28,7 @@ export function FreeLeads(props: {
 }) {
   const { day, blind } = props;
   const meta = useDealsMeta();
-  const [every, setEvery] = useState(false);
+  const [every, setEvery] = useKept("day.free", false);
   const [handing, setHanding] = useState(false);
   const [busy, setBusy] = useState(false);
   const [fault, setFault] = useState<Fault>(null);

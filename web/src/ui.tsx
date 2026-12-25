@@ -19,6 +19,7 @@ import type { Question } from "./ask";
 import { formatCount, formatMoment, groupSum } from "./format";
 import { isFinal, LIST_MAX, usePhone, usePickedInView, useRoom } from "./hooks";
 import type { Searched } from "./hooks";
+import { fileLook } from "./links";
 import { useLeave } from "./motion";
 import { copyText } from "./messages";
 import { MenuCodes, OnecSince, OpenSection, PageHeading } from "./nav";
@@ -185,8 +186,9 @@ export type Action = {
   label: string;
   icon?: LucideIcon;
   onPick?: () => void;
-  // Файл: пункт — ссылка на скачивание.
+  // Файл: пункт — ссылка. file — имя файла: бумага и фото открываются, остальное скачивается.
   href?: string;
+  file?: string;
   hint?: string;
   danger?: boolean;
   // Кнопка формы: сохраняет по нажатию и по Enter в поле.
@@ -239,7 +241,7 @@ function ActionItem(props: {
   disabled?: boolean;
   onPicked?: () => void;
 }) {
-  const { label, icon: Icon, onPick, href, hint, danger, submit } = props.item;
+  const { label, icon: Icon, onPick, href, file, hint, danger, submit } = props.item;
   const look = [props.className, danger && "danger"].filter(Boolean).join(" ") || undefined;
   const body = (
     <>
@@ -249,7 +251,7 @@ function ActionItem(props: {
   );
   if (href)
     return (
-      <a className={look} href={href} title={hint} download onClick={props.onPicked}>
+      <a className={look} {...fileLook(href, file ?? "")} title={hint} onClick={props.onPicked}>
         {body}
       </a>
     );

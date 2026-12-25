@@ -59,6 +59,8 @@ def test_manager_queues_the_waybill_and_the_connector_writes_it(client, key, ord
     assert task["post"] is False  # режим по умолчанию: черновик (A-022)
     assert task["client"] == "d6ebc096-ee57-11f1-9c1a-b047e9c3b29c"
     assert task["comment"] == f"CRM заказ №{ordered['id']}"
+    # З-2 печатает менеджера в графе «Ответственный за поставку» (T87).
+    assert task["manager"] == Order.objects.get(pk=ordered["id"]).owner.get_full_name() != ""
     assert task["lines"] == [{"product": shop["glaze"].onec_ref, "quantity": "26.000",
                               "price": "1000.00"}]  # fmt: skip
     # Взятое задание второй раз не выдаётся, пока коннектор не пропал.

@@ -43,6 +43,7 @@ import {
   chooseHint,
   copyText,
   joinTexts,
+  noNumbersText,
   opensUp,
   plainText,
   toggleId,
@@ -61,7 +62,7 @@ import type {
   ChatStart,
 } from "../types";
 import { draftText, keepDraft } from "../typed";
-import { ErrorLine, ListMore, PageTitle, Reading } from "../ui";
+import { Empty, ErrorLine, ListMore, PageTitle, Reading } from "../ui";
 import { AlertsHint } from "./AlertsPart";
 import Composer from "./Composer";
 import DraftPanel from "./DraftPanel";
@@ -1265,20 +1266,17 @@ export default function Chat({ me, start = FROM_MENU }: { me: Me; start?: ChatSt
             )}
             {!dialogs && !error && <p className="muted loading">{t.loading}</p>}
             {dialogs && dialogs.length === 0 && (
-              <p className="muted">
-                {!noNumbers
-                  ? whyEmpty(kind, Boolean(query || channel))
-                  : canConnect
-                    ? t.chat.noNumbers
-                    : t.chat.noNumbersForYou}
-              </p>
-            )}
-            {dialogs && noNumbers && canConnect && (
-              <p>
-                <button className="ghost" type="button" onClick={() => goView("numbers")}>
-                  {t.chat.toNumbers}
-                </button>
-              </p>
+              <Empty
+                {...(noNumbers
+                  ? noNumbersText(canConnect)
+                  : whyEmpty(kind, Boolean(query || channel)))}
+              >
+                {noNumbers && canConnect && (
+                  <button className="ghost" type="button" onClick={() => goView("numbers")}>
+                    {t.chat.toNumbers}
+                  </button>
+                )}
+              </Empty>
             )}
             {/* Пустой список рисовал линию под сообщением «Номеров нет». */}
             {dialogs && dialogs.length > 0 && (

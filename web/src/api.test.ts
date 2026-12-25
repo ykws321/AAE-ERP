@@ -3,6 +3,7 @@ import {
   ApiError,
   fetchMe,
   fetchSetup,
+  getFile,
   getJson,
   login,
   logout,
@@ -339,4 +340,17 @@ describe("краткий обрыв связи", () => {
     await answer;
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
+});
+
+it("файл приходит со своим именем из заголовка, русское имя целиком", async () => {
+  const header = `inline; filename*=utf-8''${encodeURIComponent("Накладная 4771.pdf")}`;
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(() =>
+      Promise.resolve(new Response("%PDF", { headers: { "Content-Disposition": header } })),
+    ),
+  );
+  const file = await getFile("/api/v1/orders/7/files/3?view=1");
+  expect(file.name).toBe("Накладная 4771.pdf");
+  expect(await file.blob.text()).toBe("%PDF");
 });

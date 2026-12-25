@@ -17,7 +17,7 @@ from apps.accounts.permissions import (
 )
 from apps.library import service as library
 from apps.library.api import FilePage, file_out
-from config import net
+from config import files, net
 from config.errors import ApiProblem
 
 from . import gateway, openers, service
@@ -783,9 +783,8 @@ def library_files(request, q: str = "", kind: str = "", offset: int = 0):
 def library_file(request, file_id: int):
     """Просмотр файла базы в окне выбора. Архивный файл окно сообщений не открывает."""
     item, _ = library.for_send(file_id)
-    inline = item.mime in INLINE
-    return FileResponse(library.file_path(item).open("rb"), as_attachment=not inline,
-                        filename=item.name, content_type=item.mime)  # fmt: skip
+    return files.answer(library.file_path(item), item.name, item.mime, view=True,
+                        kinds=files.VIEW | INLINE)  # fmt: skip
 
 
 @router.post("/dialogs/{dialog_id}/send-library", response=MessageOut)

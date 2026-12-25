@@ -168,6 +168,31 @@ test("переход в другой раздел закрывает запис�
   expect(window.location.hash).not.toContain("order");
 });
 
+// Менеджер читал заказ, ушёл в «Претензии» и нажал «Назад»: возвращал список, и заказ искали
+// заново (T62, круг 101).
+test("из записи ушли в другой раздел: «Назад» возвращает к ней, «Вперёд» — в раздел", async () => {
+  await open("#/orders/list/order-325");
+  const claims = [...document.querySelectorAll<HTMLElement>(".rail .nav button")].find((item) =>
+    item.textContent!.includes(sectionName("claims", "manager")),
+  )!;
+  await click(claims);
+  await settle();
+  for (let times = 0; times < 2; times += 1) {
+    await act(async () => window.history.back());
+    await settle(150);
+    expect([windows().length, window.location.hash]).toEqual([1, "#/orders/list/order-325"]);
+    await act(async () => window.history.forward());
+    await settle(150);
+    expect(windows()).toHaveLength(0);
+    expect(window.location.hash).toMatch(/^#\/claims/);
+  }
+  await act(async () => window.history.back());
+  await settle(150);
+  await act(async () => window.history.back());
+  await settle(150);
+  expect([windows().length, window.location.hash]).toEqual([0, "#/orders/list"]);
+});
+
 // Окно отдельно от каркаса: имитацию адреса слушает только оно.
 async function show(card?: { kind: "order"; id: number }) {
   window.history.pushState(null, "", "/#/orders/list");

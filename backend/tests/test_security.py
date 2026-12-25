@@ -18,6 +18,7 @@ from apps.agent import prompt, rules
 from apps.channels import api as chat_api
 from apps.channels import service as channels
 from apps.onec import service as onec
+from config import files
 from config.api import api
 from config.bodies import BIG
 from config.errors import ApiProblem
@@ -220,6 +221,35 @@ def test_browser_opens_only_pictures_sound_and_video():
     """Остальные файлы браузер скачивает: HTML клиента не откроется на странице CRM."""
     assert {kind.split("/")[0] for kind in chat_api.INLINE} == {"image", "audio", "video"}
     assert "image/svg+xml" not in chat_api.INLINE
+
+
+@pytest.mark.parametrize(
+    ("mime", "view", "way"),
+    [("application/pdf", True, "inline"), ("image/jpeg", True, "inline"),
+     ("application/pdf", False, "attachment"), ("text/html", True, "attachment"),
+     ("image/svg+xml", True, "attachment"), ("application/octet-stream", True, "attachment")],
+)  # fmt: skip
+def test_paper_opens_in_a_tab_only_when_asked_and_never_as_code(mime, view, way):
+    """Бумагу и фото вкладка показывает, оттуда их печатают. HTML и SVG — только скачать (D-322)."""
+    answer = files.answer(b"body", "Накладная 1.pdf", mime, view=view)
+    assert answer["Content-Disposition"].startswith(way) and answer["Content-Type"] == mime
+    assert answer["X-Content-Type-Options"] == "nosniff" and answer.getvalue() == b"body"
+
+
+def test_every_paper_route_can_show_its_file():
+    """Ссылка «Открыть» ведёт на ?view=1: маршрут без него молча скачал бы файл."""
+    papers = {"/orders/{order_id}/files/{file_id}", "/orders/{order_id}/quality-file/{file_id}",
+              "/orders/{order_id}/picking", "/orders/{order_id}/copy",
+              "/clients/{client_id}/acts/{act_id}/file", "/library/{file_id}/file",
+              "/prices/history/{sending_id}/file"}  # fmt: skip
+    seen = {}
+    for prefix, router in api._routers:
+        for path, item in router.path_operations.items():
+            for operation in item.operations:
+                if f"{prefix}{path}" in papers and "GET" in operation.methods:
+                    seen[f"{prefix}{path}"] = set(operation.signature.signature.parameters)
+    assert set(seen) == papers
+    assert [path for path, names in seen.items() if "view" not in names] == []
 
 
 # --- Агент: чужой текст в запросе к модели ----------------------------------------------------

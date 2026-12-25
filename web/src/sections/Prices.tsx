@@ -15,7 +15,6 @@ import {
   pricesHint,
   reasonText,
   removeProduct,
-  saveFile,
   sections,
   specFrom,
   toggleColumn,
@@ -23,6 +22,7 @@ import {
   PRICE_COLUMNS,
   droppedText,
 } from "../prices";
+import { saveFile } from "../papers";
 import { t } from "../strings";
 import { toggleId } from "../messages";
 import type { PricePreview, PriceSetup, PriceSpec, PriceTemplate } from "../types";

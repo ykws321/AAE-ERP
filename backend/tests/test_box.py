@@ -195,6 +195,12 @@ def test_storekeeper_reads_no_sums(client, people, packed, tmp_path, settings): 
     assert set(papers) == {"invoice", "waybill", "other"} and seen["approval_note"]
     root = f"{API}/{packed['id']}"
     assert client.get(f"{root}/copy").status_code == 200
+    # «Открыть» показывает бумагу во вкладке, без неё маршрут файл скачивает (D-322).
+    for path in (f"files/{papers['waybill']}", "copy"):
+        ways = [client.get(f"{root}/{path}{ask}") for ask in ("?view=1", "")]
+        assert [way["Content-Disposition"].split(";")[0] for way in ways] == [
+            "inline", "attachment"]  # fmt: skip
+        assert all(way.getvalue()[:4] == b"%PDF" for way in ways)  # дочитан: файл не занят
 
     chat.login(client, people["storekeeper"])
     seen = view(client, packed)
@@ -317,7 +323,7 @@ def test_live_reserve_needs_no_stock_check(client, people, shelf, placed, cafe):
     assert step(client, placed, "reserve").status_code == 200
 
 
-def test_box_and_money_hold_the_goods(client, people, shelf, packed):  # noqa: F811
+def test_box_and_money_hold_the_goods(client, people, shelf, packed, cafe):  # noqa: F811
     salt = shelf["salt"]
     # Срок прошёл, а служба заданий ещё не дошла до заказа без коробки: о коробке не говорят.
     Order.objects.filter(pk=packed["id"]).update(
@@ -337,8 +343,68 @@ def test_box_and_money_hold_the_goods(client, people, shelf, packed):  # noqa: F
     row = expire(packed, paid_sum=0)
     assert row.reserve_released_at and free(salt) == 15
     chat.login(client, people["storekeeper"])
-    step(client, packed, "packed")
+    held = step(client, packed, "packed").json()
     assert free(salt) == 5
+    # Метка говорит то же, что остаток: товар занят, «могут взять в другой заказ» — неправда.
+    assert held["reserve_released"] is False and held["reserved_until"]
+    # Ошиблись, «Не собран»: коробки нет, держать товар снова нечему. Иначе резерв, который CRM
+    # сняла, возвращал бы кладовщик, а товар мог уже взять другой заказ.
+    loose = step(client, packed, "packed", {"packed": False}).json()
+    assert loose["reserve_released"] is True and free(salt) == 15
+    step(client, packed, "packed")
+    chat.login(client, people["manager"])
+    assert reasons(client) == {}
+    # Срок коробки прошёл: менеджер решает о ней, а не о снятом резерве, и продлить может всегда.
+    Order.objects.filter(pk=packed["id"]).update(reserved_until=timezone.now() - timedelta(1))
+    assert reasons(client) == {packed["id"]: ["box_waits"]}
+    rival(people, cafe, salt, 12)
+    assert step(client, packed, "reserve").json()["reserved_until"]
+    assert reasons(client) == {}
+
+
+def test_part_of_the_money_takes_the_goods_back(client, people, shelf, placed, cafe):  # noqa: F811
+    salt = shelf["salt"]
+    row = expire(placed)
+    before = row.updated_at
+    service.set_left(placed["id"], paid=Decimal(100), left=Decimal(50))
+    row.refresh_from_db()
+    assert row.reserve_released_at is None and row.reserved_until and free(salt) == 5
+    assert (row.paid_sum, row.left_sum) == (100, 50)
+    assert row.updated_at == before  # открытая форма менеджера живёт
+    # Деньги вернули: 0 — не часть оплаты, товар не держит.
+    service.set_left(placed["id"], paid=Decimal(0), left=None)
+    expire(placed)
+    service.set_left(placed["id"], paid=Decimal(0), left=Decimal(50))
+    row.refresh_from_db()
+    assert row.reserve_released_at and free(salt) == 15
+    # Товар уже у другого заказа: дело остаётся у менеджера.
+    rival(people, cafe, salt, 12)
+    service.set_left(placed["id"], paid=Decimal(100), left=Decimal(50))
+    row.refresh_from_db()
+    assert row.reserve_released_at
+    # Отгрузили: резерв заново не встаёт.
+    Order.objects.exclude(pk=placed["id"]).delete()
+    Order.objects.filter(pk=placed["id"]).update(shipped_at=timezone.now(), stage="payment")
+    service.set_left(placed["id"], paid=Decimal(200), left=Decimal(20))
+    row.refresh_from_db()
+    assert row.reserved_until is None
+
+
+@pytest.mark.parametrize(
+    "gone",
+    [
+        {"stage": "payment", "shipped_at": timezone.now()},
+        {"stage": "closed"},
+        {"stage": "cancelled"},
+    ],
+)
+def test_released_mark_leaves_with_the_goods(client, people, shelf, placed, gone):  # noqa: F811
+    """Красное «Резерв снят» стояло у закрытого заказа навсегда: товар давно у клиента."""
+    expire(placed)
+    number = placed["id"]
+    assert client.get(f"/api/v1/orders/{number}").json()["reserve_released"] is True
+    Order.objects.filter(pk=number).update(**gone)
+    assert client.get(f"/api/v1/orders/{number}").json()["reserve_released"] is False
 
 
 def test_payment_takes_the_goods_back(client, people, shelf, placed, cafe):  # noqa: F811

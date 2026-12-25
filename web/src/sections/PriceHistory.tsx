@@ -3,6 +3,7 @@ import { getJson } from "../api";
 import type { Me } from "../api";
 import { DOT, formatMoment } from "../format";
 import { useList } from "../hooks";
+import { fileLook } from "../links";
 import { useKept } from "../place";
 import { stateBadge } from "../prices";
 import { t } from "../strings";
@@ -66,12 +67,15 @@ export default function PriceHistory({ me }: { me: Me }) {
                 </span>
                 <a
                   className="icon-button"
-                  href={`${API}/history/${row.id}/file`}
-                  aria-label={p.download}
-                  title={p.download}
-                  download
+                  {...fileLook(`${API}/history/${row.id}/file`, `.${row.format}`)}
+                  aria-label={row.format === "pdf" ? p.openSent : p.download}
+                  title={row.format === "pdf" ? p.openSent : p.download}
                 >
-                  <Download aria-hidden="true" />
+                  {row.format === "pdf" ? (
+                    <FileText aria-hidden="true" />
+                  ) : (
+                    <Download aria-hidden="true" />
+                  )}
                 </a>
               </li>
             );

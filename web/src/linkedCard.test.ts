@@ -8,7 +8,8 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import type { Me } from "./api";
 import App from "./App";
 import { usePulse } from "./hooks";
-import { OpenDialog, OpenOrder } from "./nav";
+import { OpenDialog, OpenOrder, OpenSection } from "./nav";
+import { useLayer } from "./place";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -26,12 +27,15 @@ type Asks = { orderId: number; onOpen?: (id: number) => void; onClose: () => voi
 vi.mock("./sections/OrderWindow", () => ({
   default: function Fake(props: Asks) {
     const write = useContext(OpenDialog);
+    const section = useContext(OpenSection);
+    useLayer(true, props.onClose, 0, { kind: "order", id: props.orderId });
     const step = (name: string, onClick: () => void) =>
       createElement("button", { key: name, onClick }, name);
     return createElement("section", { className: "fake" }, `Заказ ${props.orderId}`, [
       step("повторить", () => props.onOpen?.(9)),
       step("закрыть", props.onClose),
       step("написать", () => write(4)),
+      step("задачи дня", () => section("my_day", "tasks")),
     ]);
   },
 }));
@@ -87,6 +91,16 @@ test("«Написать» ведёт в «Сообщения», заказ за
   await settle();
   expect(windows()).toEqual([]);
   expect(window.location.hash).toMatch(/^#\/chat/);
+  // Клиенту написали: «Назад» возвращает к заказу, из которого ушли (T62, круг 101).
+  await act(async () => window.history.back());
+  await settle(120);
+  expect([windows(), window.location.hash]).toEqual([["Заказ 325"], "#/my_day/order-325"]);
+});
+
+test("из заказа открыли другую часть этого же раздела: заказ закрыт, в адресе его нет", async () => {
+  await press("задачи дня");
+  await settle();
+  expect([windows(), window.location.hash]).toEqual([[], "#/my_day"]);
 });
 
 test("заказ закрыли: список под ним читает себя заново", async () => {

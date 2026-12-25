@@ -4,6 +4,7 @@ import { getJson } from "../api";
 import type { Me } from "../api";
 import { DOT, formatDate, formatPack } from "../format";
 import { validLine } from "../library";
+import { fileLook } from "../links";
 import { moneyIn } from "../prices";
 import { freeText, stockColumns, stockNote } from "../products";
 import { t } from "../strings";
@@ -172,8 +173,7 @@ function ProductList({ canSwap, canLack }: { canSwap: boolean; canLack: boolean 
                   <small className={product.quality.expired ? "late-line num" : "num"}>
                     <a
                       className="link"
-                      href={`/api/v1/library/${product.quality.id}/file`}
-                      download
+                      {...fileLook(`/api/v1/library/${product.quality.id}/file`, ".pdf")}
                     >
                       {t.products.quality}
                     </a>{" "}

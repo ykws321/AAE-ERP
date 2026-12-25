@@ -2,13 +2,13 @@
 
 from datetime import date, datetime
 
-from django.http import FileResponse
 from ninja import Field, File, Form, Router, Schema
 from ninja.files import UploadedFile
 
 from apps.accounts.permissions import require_action, require_section
 from apps.accounts.service import person_name
 from apps.channels import service as channels
+from config import files
 
 from . import service
 
@@ -194,7 +194,6 @@ def archive(request, file_id: int, body: ArchiveIn):
 
 @router.get("/{file_id}/file")
 @require_section("documents")
-def download(request, file_id: int):
+def download(request, file_id: int, view: bool = False):
     item = service.get_file(file_id)
-    return FileResponse(service.file_path(item).open("rb"), as_attachment=True,
-                        filename=item.name, content_type=item.mime)  # fmt: skip
+    return files.answer(service.file_path(item), item.name, item.mime, view=view)

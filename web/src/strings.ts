@@ -799,6 +799,13 @@ export const t = {
     failed: (link: string) => `Скопируйте сами: ${link}`,
     noAccess: "У\u00a0вас нет доступа к\u00a0этой записи.",
   },
+  paper: {
+    title: "Файл",
+    hand: "Напечатать или отправить",
+    hint: (size: string) =>
+      `${size}. Откроется меню iPhone: печать, WhatsApp, «Сохранить в\u00a0Файлы».`,
+    failed: "Меню iPhone не\u00a0открылось. Нажмите ещё раз.",
+  },
   alerts: {
     title: "Уведомления",
     turnOn: "Включить уведомления",
@@ -1139,7 +1146,6 @@ export const t = {
         onec_refused: "1С отказала",
         cards_merged: "карточки клиента слили, запросите акт заново",
       } as Record<string, string>,
-      download: "Скачать PDF",
     },
   },
   clientStatus: {
@@ -3115,7 +3121,7 @@ export const t = {
       take: (name: string, quantity: string) => `Выложить: ${name}\u00a0— ${quantity}`,
       put: (name: string, quantity: string) => `Доложить: ${name}\u00a0— ${quantity}`,
       sheet: (moment: string) =>
-        `Состав заказа изменили ${moment}. Лист сборки, скачанный раньше, не\u00a0годится.`,
+        `Состав заказа изменили ${moment}. Лист сборки, напечатанный раньше, не\u00a0годится.`,
     },
     // Резерв снят или коробка стоит дольше срока (D-306): говорит тому, кто ведёт заказ.
     hold: {
@@ -4463,7 +4469,7 @@ export const t = {
       done: "Отгружено",
     },
     hints: {
-      pick: "Первыми стоят заказы с ближайшим днём отгрузки. Откройте заказ, скачайте лист сборки, соберите и отметьте «Собран». Товара нет\u00a0— отметьте строку.",
+      pick: "Первыми стоят заказы с ближайшим днём отгрузки. Откройте заказ, напечатайте лист сборки, соберите и отметьте «Собран». Товара нет\u00a0— отметьте строку.",
       packed:
         "Собранные заказы ждут документов и оплаты. Ошиблись\u00a0— «Не собран» вернёт заказ в сборку.",
       ship: "Документы и оплата готовы. Отдайте товар и отметьте «Отгружено».",
@@ -5490,6 +5496,7 @@ export const t = {
     historyLine: (rows: number, format: string, who: string) =>
       `товаров:\u00a0${formatCount(rows)}\u00a0· ${format.toUpperCase()}\u00a0· ${who}`,
     download: "Скачать отправленный файл",
+    openSent: "Открыть отправленный файл",
     withDiscount: (value: string) => `скидка ${value}%`,
     // Индустрии
     industryNew: "Новая индустрия",
@@ -5814,9 +5821,12 @@ export const t = {
     nothingFound: "По этому запросу диалогов нет.",
     lead: "Лид",
     search: "Имя, телефон, почта",
-    noDialogs: "Диалогов нет. Новый диалог появится после первого сообщения.",
-    noNumbers: "Номеров нет. Добавьте номер и подключите его по QR-коду.",
-    noNumbersForYou: "У вас нет номеров. Номер закрепляет РОП.",
+    noDialogs: "Диалогов нет.",
+    noDialogsHint: "Новый диалог появится после первого сообщения.",
+    noNumbers: "Номеров нет.",
+    noNumbersHint: "Добавьте номер и подключите его по QR-коду.",
+    noNumbersForYou: "У вас нет номеров.",
+    noNumbersForYouHint: "Номер закрепляет РОП.",
     lost: (title: string, kind: string, moment: string, canConnect: boolean) =>
       `${lostName(title, kind)} без связи с\u00a0${moment}: ${lostWhat(kind)} не\u00a0приходят. ${canConnect ? "Подключите заново в «Номерах»." : "РОП видит это на «Моём дне»."}`,
     lostNote: (moment: string) => `Связи нет с\u00a0${moment}. Подключите заново.`,

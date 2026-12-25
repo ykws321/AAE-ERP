@@ -18,6 +18,7 @@ GOOD_A = "fe869a53-ee57-11f1-9c1a-b047e9c3b29c"
 GOOD_B = "bbbbbbbb-ee57-11f1-9c1a-b047e9c3b29c"
 UNIT = "8f5adb56-3191-11f1-9be1-b047e9c3b29c"
 VAT = "e2dc3ff7-aa9b-11e8-b48e-7446a0a7d5c0"
+VAT_16 = "16161616-aa9b-11e8-b48e-7446a0a7d5c0"
 NEW_CLIENT = "99999999-ee57-11f1-9c1a-b047e9c3b29c"
 NEW_CONTRACT = "98989898-ee57-11f1-9c1a-b047e9c3b29c"
 BIN = "160440007161"
@@ -96,13 +97,13 @@ class FakeOneC:
 
     def __init__(self, *, found=(), clients=(CLIENT,), goods=(GOOD_A, GOOD_B), samples=None,
                  contracts=None, refuse=None, bins=None, bin_filter_ignored=False,
-                 base_contract=True):  # fmt: skip
+                 base_contract=True, users=()):  # fmt: skip
         self.found, self.clients, self.goods = list(found), clients, goods
         self.samples = [sample()] if samples is None else samples
         self.contracts = ([{"Ref_Key": OTHER_CONTRACT, "Owner": CLIENT, "ВидДоговора": "Прочее"}]
                           if contracts is None else list(contracts))  # fmt: skip
         self.bins, self.bin_filter_ignored = dict(bins or {}), bin_filter_ignored
-        self.base_contract = base_contract
+        self.base_contract, self.users = base_contract, users
         self.refuse, self.created, self.paths = refuse, [], []
         self.parties, self.new_contracts = [], []
         self.posted, self.refuse_post = [], None
@@ -146,7 +147,14 @@ class FakeOneC:
             ]
             rows = rows if self.base_contract and CONTRACT in query else []  # fmt: skip
         elif name == "Catalog_СтавкиНДС":
-            rows = [{"Ref_Key": VAT, "Ставка": 12}]
+            rows = [{"Ref_Key": key, "Ставка": rate} for key, rate in ((VAT, 12), (VAT_16, 16))
+                    if key in query]  # fmt: skip
+        elif name == writer.USERS:
+            if self.users is None:
+                raise agent.Stop("1С ответила кодом 404")
+            rows = [{"Ref_Key": f"user-{i}", "Description": user[0],
+                     "DeletionMark": user[1:] == (1,), "Недействителен": user[1:] == (2,)}
+                    for i, user in enumerate(self.users)]  # fmt: skip
         else:
             raise AssertionError(name)
         return {"value": rows}, 0.01
@@ -213,6 +221,73 @@ class WriteSale(unittest.TestCase):
         self.write(onec)
         self.assertEqual(onec.created[0]["ДоговорКонтрагента_Key"], OTHER_CONTRACT)
         self.assertEqual(onec.created[0]["Контрагент_Key"], CLIENT)
+
+    def test_papers_of_the_last_sale_stay_with_it(self):
+        old = sample()
+        papers = {"ДоверенностьНомер": "15", "ДоверенностьДата": "2026-11-01T00:00:00",
+                  "ДоверенностьВыдана": "ТОО «Кафе»", "ДоверенностьЛицо": "Ким А.",
+                  "АдресДоставки": "Абая 1", "НомерДокументаГЗ": "7",
+                  "ДатаДокументаГЗ": "2026-11-01T00:00:00", "ПереченьДокументации": "сертификат",
+                  "ДатаНачалаОтчетногоПериода": "2026-11-01T00:00:00",
+                  "ДатаОкончанияОтчетногоПериода": "2026-11-30T00:00:00",
+                  "РучнаяКорректировка": True, "Автор_Key": "кто-то"}  # fmt: skip
+        onec = FakeOneC(samples=[{**old, **papers}])
+        self.write(onec)
+        self.assertEqual(set(papers) & set(onec.created[0]), set())
+        self.assertEqual(onec.created[0]["Склад_Key"], old["Склад_Key"])
+
+    def test_vat_of_last_year_gives_way_to_the_rate_of_today(self):
+        # Клиент брал в 2025 году с 12 %. С 2026 года ставка 16 %: так продают остальным.
+        old = {**sample(), "Date": "2025-12-20T10:00:00", "УчитыватьНДС": False}
+        now = sample(client=OTHER)
+        now["Товары"] = [{**now["Товары"][0], "Номенклатура_Key": good, "СтавкаНДС_Key": rate,
+                          "СчетУчетаБУ_Key": "чужой счёт"}
+                         for good, rate in ((GOOD_B, VAT), (GOOD_A, VAT_16))]  # fmt: skip
+        now["УчитыватьНДС"] = True
+        lines = [{"product": GOOD_A, "quantity": "1", "price": "116"}]
+        onec = FakeOneC(samples=[now, old])
+        self.write(onec, lines=lines)
+        made = onec.created[0]
+        self.assertEqual(made["Товары"][0]["СтавкаНДС_Key"], VAT_16)
+        self.assertEqual(made["Товары"][0]["СуммаНДС"], 16.0)
+        self.assertIs(made["УчитыватьНДС"], True)
+        # Остальное — от прошлой накладной этого клиента: договор и счета.
+        self.assertEqual(made["ДоговорКонтрагента_Key"], CONTRACT)
+        self.assertEqual(made["Товары"][0]["СчетУчетаБУ_Key"],
+                         old["Товары"][0]["СчетУчетаБУ_Key"])  # fmt: skip
+        # Прошлая накладная клиента этого года — его ставка остаётся.
+        onec = FakeOneC(samples=[now, sample()])
+        self.write(onec, lines=lines)
+        self.assertEqual(onec.created[0]["Товары"][0]["СтавкаНДС_Key"], VAT)
+
+    def test_vat_of_a_new_good_is_the_first_line_of_the_latest_sale(self):
+        old = {**sample(), "Date": "2025-12-20T10:00:00"}
+        now = sample(client=OTHER)
+        now["Товары"] = [{**now["Товары"][0], "Номенклатура_Key": GOOD_B, "СтавкаНДС_Key": VAT_16}]
+        onec = FakeOneC(samples=[now, old])
+        self.write(onec)
+        self.assertEqual({row["СтавкаНДС_Key"] for row in onec.created[0]["Товары"]}, {VAT_16})
+
+    def test_responsible_is_the_manager_of_the_order(self):
+        old = {**sample(), "Ответственный_Key": "прошлый"}
+        cases = [
+            ((("Пак Анна",), ("Ким Олег",)), "Анна Пак", "user-0"),
+            ((("Ким О.",), ("Пак А.",)), "Анна Пак", "user-1"),
+            ((("Анна",), ("Бухгалтер",)), "Анна Пак", "user-0"),
+            ((("Семён Пак",),), "Семен Пак", "user-0"),
+            ((("Пак Анна", 1), ("Анна Пак", 2), ("Пак Анна",)), "Анна Пак", "user-2"),
+            ((("Анна",), ("Пак Анна",)), "Анна Пак", "user-1"),  # полное имя сильнее
+            ((("Анна Пак",), ("Пак Анна",)), "Анна Пак", "прошлый"),  # двое: не угадываем
+            ((("Анна Ким",), ("А.",), ("",)), "Анна Пак", "прошлый"),
+            ((("Ким Олег",),), "Анна Пак", "прошлый"),  # один пользователь — ещё не менеджер
+            ((("Пак Анна",),), "", "прошлый"),
+            (None, "Анна Пак", "прошлый"),  # справочника нет в публикации OData
+        ]
+        for users, name, wanted in cases:
+            with self.subTest(users=users, name=name):
+                onec = FakeOneC(samples=[old], users=users)
+                self.write(onec, manager=name)
+                self.assertEqual(onec.created[0]["Ответственный_Key"], wanted)
 
     def test_refusals_name_the_reason(self):
         cases = [

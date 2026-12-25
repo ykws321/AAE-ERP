@@ -17,7 +17,8 @@ import { freshText, problemText, useAgain } from "../hooks";
 import { t } from "../strings";
 import { same, windowSaved } from "../typed";
 import type { BonusGrid, BonusGrids as Grids, BonusRule, BonusTest } from "../types";
-import { ErrorLine, Modal, NoteLine, Reading } from "../ui";
+import { ErrorLine, FaultLine, Modal, NoteLine, Reading } from "../ui";
+import type { Fault } from "../ui";
 
 const API = "/api/v1/plans";
 const b = t.bonus;
@@ -465,6 +466,8 @@ export default function BonusGrids(props: { today: string; onClose: (changed: bo
   const [since, setSince] = useState(props.today.slice(0, 7));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  // Отказ кнопки из строки списка стоит в этой строке: внизу окна его не видно.
+  const [fault, setFault] = useState<Fault>(null);
   const [again, retry] = useAgain(setError);
   const [note, setNote] = useState("");
   const [changed, setChanged] = useState(false);
@@ -490,12 +493,14 @@ export default function BonusGrids(props: { today: string; onClose: (changed: bo
     setName(grid === "new" ? b.newName : grid.name);
     setRules(grid === "new" ? [newRule("percent")] : grid.rules.map(shownRule));
     setError("");
+    setFault(null);
     setNote("");
   }
 
-  async function act(work: () => Promise<BonusGrid | null>, done: string) {
+  async function act(work: () => Promise<BonusGrid | null>, done: string, at = "") {
     setBusy(true);
     setError("");
+    setFault(null);
     setNote("");
     try {
       const grid = await work();
@@ -513,7 +518,8 @@ export default function BonusGrids(props: { today: string; onClose: (changed: bo
       if (fresh && !typed && name === grid?.name) {
         show(fresh);
         setError(freshText(problem));
-      } else setError(problemText(problem));
+      } else if (at) setFault({ at, text: problemText(problem) });
+      else setError(problemText(problem));
     } finally {
       setBusy(false);
     }
@@ -573,7 +579,11 @@ export default function BonusGrids(props: { today: string; onClose: (changed: bo
                       className="ghost compact"
                       disabled={busy}
                       onClick={() =>
-                        act(() => postJson<BonusGrid>(`${API}/grids/${item.id}/copy`), b.copied)
+                        act(
+                          () => postJson<BonusGrid>(`${API}/grids/${item.id}/copy`),
+                          b.copied,
+                          `grid/${item.id}`,
+                        )
                       }
                     >
                       {b.copy}
@@ -586,16 +596,21 @@ export default function BonusGrids(props: { today: string; onClose: (changed: bo
                       disabled={busy}
                       onClick={async () => {
                         if (!(await askFirst(b.removeAsk(item.name)))) return;
-                        void act(async () => {
-                          await postJson(`${API}/grids/${item.id}/delete`);
-                          return null;
-                        }, b.removed);
+                        void act(
+                          async () => {
+                            await postJson(`${API}/grids/${item.id}/delete`);
+                            return null;
+                          },
+                          b.removed,
+                          `grid/${item.id}`,
+                        );
                       }}
                     >
                       {b.remove}
                     </button>
                   )}
                 </div>
+                <FaultLine fault={fault} at={`grid/${item.id}`} />
               </li>
             ))}
           </ul>

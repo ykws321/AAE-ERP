@@ -1,15 +1,16 @@
 // Связи экранов (T62): обход нажимает каждую ссылку, плитку и первую карточку каждого
 // представления, смотрит, что экран изменился, и возвращается «Назад» (D-201). Внутри окна —
 // то же для его ссылок. Кнопки, которые пишут данные, не нажимает: список слов — SAFE.
-// node e2e/links.cjs <адрес> <почта> <файл пароля> [ШxВ]
+// node e2e/links.cjs <адрес> <почта> <файл пароля> [ШxВ] [разделы через запятую]
 const { openBrowser, watchAnswers } = require("./browser.cjs");
 const fs = require("fs");
-const [base, email, secret, size = "1440x900"] = process.argv.slice(2);
+const [base, email, secret, size = "1440x900", only = ""] = process.argv.slice(2);
 const [width, height] = size.split("x").map(Number);
 const phone = width <= 860;
 const SAFE =
   "^(Открыть( [«»А-Яа-яё ]+)?|№ ?\\d+|Заказ № ?\\d+|Карточка клиента|Диалог|Ещё \\d+.*|\\d+)$";
 const LINK = "client-name|day-more|kpi|tile";
+const UNFOLD = /^Показать ещё/;
 const CARD = "(^| )(order-card|deal-card|row)( |$)";
 
 (async () => {
@@ -29,6 +30,7 @@ const CARD = "(^| )(order-card|deal-card|row)( |$)";
   const me = await page.evaluate(() => fetch("/api/v1/me").then((answer) => answer.json()));
 
   // Что на экране: адрес, число окон, заголовок и начало верхнего окна, раскрытые строки.
+  // Окно раздела стоит внутри страницы, окно по адресу — рядом: его кнопки не строки списка.
   const state = () =>
     page.evaluate(() => {
       const open = [...document.querySelectorAll("dialog[open]")];
@@ -40,9 +42,9 @@ const CARD = "(^| )(order-card|deal-card|row)( |$)";
         parts: open.length
           ? [...top.querySelectorAll("h3,dt")].slice(0, 4).map((part) => part.textContent)
           : [],
-        rows: /ещё/i.test(document.querySelector("main.page")?.textContent ?? "")
-          ? document.querySelectorAll("main.page button").length
-          : 0,
+        rows: [...document.querySelectorAll("main.page button")].filter(
+          (button) => !button.closest("dialog"),
+        ).length,
         unfolded: document.querySelectorAll("main.page [aria-expanded=true]").length,
       });
     });
@@ -64,6 +66,7 @@ const CARD = "(^| )(order-card|deal-card|row)( |$)";
             text: (button.textContent ?? "").trim().replace(/\s+/g, " "),
             kind: button.className,
             place: button.closest("section,li,article,tr")?.className ?? "",
+            head: button.closest("section")?.querySelector("h2,h3")?.textContent ?? "",
             on: button.offsetParent !== null && !button.disabled,
             card: !deep && new RegExp(card).test(button.className),
           }))
@@ -91,10 +94,26 @@ const CARD = "(^| )(order-card|deal-card|row)( |$)";
     await page.goBack();
     await settle();
   };
+  // Экран дня собирается из нескольких ответов: прошлый вид ждём до 4 секунд.
+  // Не дождались — ответ называет, что разошлось.
+  const lost = async (want) => {
+    let now = "";
+    for (let left = 20; left > 0; left -= 1) {
+      now = await state();
+      if (now === want) return "";
+      await page.waitForTimeout(200);
+    }
+    const [was, is] = [JSON.parse(want), JSON.parse(now)];
+    return Object.keys(was)
+      .filter((key) => JSON.stringify(was[key]) !== JSON.stringify(is[key]))
+      .map((key) => `${key}: ${JSON.stringify(was[key])} → ${JSON.stringify(is[key])}`)
+      .join("; ");
+  };
 
   const places = new Set();
   const bad = [];
-  for (const section of me.menu) {
+  const wanted = only ? only.split(",") : me.menu;
+  for (const section of me.menu.filter((code) => wanted.includes(code))) {
     await open(`#/${section}`);
     const hash = () => page.evaluate(() => location.hash);
     if (!(await hash()).startsWith(`#/${section}`)) bad.push(`раздел ${section} не открылся`);
@@ -109,13 +128,23 @@ const CARD = "(^| )(order-card|deal-card|row)( |$)";
 
   // Одинаковые ссылки одного списка ведут одинаково: нажимаем первую.
   const sort = (one) =>
-    one.card ? "карточка" : `${one.kind}|${one.place}|${one.text.replace(/\d+|«.*»/g, "N")}`;
+    one.card
+      ? "карточка"
+      : `${one.kind}|${one.place}|${`${UNFOLD.test(one.text) ? one.head : ""}${one.text}`.replace(/\d+|«.*»/g, "N")}`;
   const seen = new Set();
   const fresh = (key) => !seen.has(key) && Boolean(seen.add(key));
   let pressed = 0;
   for (const place of places) {
     await open(place);
-    for (const one of await buttons(false)) {
+    // Место изменилось — номера кнопок другие: список читаем заново, нажатое второй раз не жмём.
+    let list = await buttons(false);
+    const again = async () => {
+      list = await buttons(false);
+      return 0;
+    };
+    for (let at = 0; at < list.length;) {
+      const one = list[at];
+      at += 1;
       if (!fresh(`${place}|${sort(one)}`)) continue;
       const before = await state();
       await press(false, one.index);
@@ -125,9 +154,14 @@ const CARD = "(^| )(order-card|deal-card|row)( |$)";
         bad.push(`${place} «${one.text}»: экран не изменился`);
         continue;
       }
-      // «Показать ещё 77» добавляет строки в тот же список: возвращаться некуда.
-      if (JSON.parse(after).rows > JSON.parse(before).rows && /ещё/i.test(one.text)) continue;
-      const { windows, title, unfolded } = JSON.parse(after);
+      const { hash, windows, title, unfolded, rows } = JSON.parse(after);
+      // «Показать ещё 77» добавляет строки в тот же список: возвращаться некуда. Список остаётся
+      // раскрытым: следующие ссылки проверят, что «Назад» его не свернул.
+      const more = UNFOLD.test(one.text) && !windows && hash === JSON.parse(before).hash;
+      if (more && rows > JSON.parse(before).rows) {
+        at = await again();
+        continue;
+      }
       if (unfolded > JSON.parse(before).unfolded) {
         await press(false, one.index);
         continue;
@@ -141,15 +175,22 @@ const CARD = "(^| )(order-card|deal-card|row)( |$)";
           continue;
         }
         await back();
-        if ((await state()) !== after) {
-          bad.push(`${place}, окно «${title}», «${inner.text}»: «Назад» вернул не туда`);
+        const gone = await lost(after);
+        if (gone) {
+          bad.push(`${place}, окно «${title}», «${inner.text}»: «Назад» вернул не туда. ${gone}`);
           break;
         }
       }
       if ((await state()) !== before) await back();
-      if ((await state()) !== before) {
-        bad.push(`${place} «${one.text}»: «Назад» вернул не туда`);
+      // Плитка открыла окно в другом разделе: первый «Назад» закрыл окно, второй вернёт место.
+      const now = JSON.parse(await state());
+      if (windows && !now.windows && now.hash === hash && now.hash !== JSON.parse(before).hash)
+        await back();
+      const gone = await lost(before);
+      if (gone) {
+        bad.push(`${place} «${one.text}»: «Назад» вернул не туда. ${gone}`);
         await open(place);
+        at = await again();
       }
     }
   }

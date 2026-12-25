@@ -150,11 +150,11 @@ test("открытый диалог виден в списке, спрятанн
 });
 
 test("пустой список говорит, почему он пуст", () => {
-  expect(whyEmpty("", false)).toBe(t.chat.noDialogs);
-  expect(whyEmpty("waiting", false)).toBe(t.roleDay.dialogsNone);
-  expect(whyEmpty("leads", false)).toBe(t.chat.nothingFound);
-  expect(whyEmpty("waiting", true)).toBe(t.chat.nothingFound);
-  expect(whyEmpty("", true)).toBe(t.chat.nothingFound);
+  expect(whyEmpty("", false)).toEqual({ title: t.chat.noDialogs, hint: t.chat.noDialogsHint });
+  expect(whyEmpty("waiting", false)).toEqual({ title: t.roleDay.dialogsNone });
+  expect(whyEmpty("leads", false)).toEqual({ title: t.chat.nothingFound });
+  expect(whyEmpty("waiting", true)).toEqual({ title: t.chat.nothingFound });
+  expect(whyEmpty("", true)).toEqual({ title: t.chat.nothingFound });
 });
 
 test("«Мой день» ведёт в «Ждут ответа»: и строка, и «Ещё …», и черновики", async () => {

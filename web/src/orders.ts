@@ -474,7 +474,7 @@ export function cutsOf(order: Pick<Order, "files" | "history" | "onec_sale">): O
 }
 
 // Что сказать кладовщику о коробке, собранной до изменения или отмены заказа (D-307), и о листе
-// сборки, который он мог скачать раньше. null — говорить не о чем.
+// сборки, который он мог напечатать раньше. null — говорить не о чем.
 export function boxNote(
   order: Pick<Order, "stage" | "actions" | "box" | "changed_at">,
 ): { title: string; moves: string[] } | null {

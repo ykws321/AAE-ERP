@@ -638,7 +638,7 @@ p.muted.hint {
   min-width: 0;
   overflow-wrap: anywhere;
 }
-/* Файлы заказа стоят в узкой колонке свойств: «Скачать» встаёт под имя. */
+/* Файлы заказа стоят в узкой колонке свойств: «Открыть» встаёт под имя. */
 .order-props .merges li {
   flex-wrap: wrap;
 }
@@ -1835,7 +1835,7 @@ p.note {
 .chat-list {
   border-right: 1px solid var(--line);
 }
-/* Строка «Загрузка», «Диалогов нет» и ошибка стоят с отступом колонки, как поля над ними. */
+/* Строка «Загрузка» и ошибка стоят с отступом колонки, как поля над ними. */
 .chat-list > p {
   padding: 0 16px;
 }
@@ -2165,6 +2165,14 @@ p.note {
 }
 .msg-call svg {
   flex: none;
+}
+/* Окно файла в приложении на iPhone: фото целиком, кнопка печати под ним видна без прокрутки. */
+.paper-photo {
+  display: block;
+  max-width: 100%;
+  max-height: 50dvh;
+  margin: 0 auto 12px;
+  border-radius: var(--r-m);
 }
 .msg-media {
   display: block;
@@ -5127,7 +5135,7 @@ p.price-summary {
   .price-list-actions .ghost {
     flex: 1;
   }
-  /* Отправка прайса: значок, клиент и кнопка «Скачать» в 1 строке; статус и время под ними. */
+  /* Отправка прайса: значок, клиент и кнопка файла в 1 строке; статус и время под ними. */
   .file-row.price-sent {
     display: grid;
     grid-template-columns: 22px minmax(0, 1fr) auto;
@@ -7169,6 +7177,9 @@ small.late,
 }
 .bonus-grids li p {
   margin: 4px 0 0;
+}
+.bonus-grids li > p {
+  flex-basis: 100%;
 }
 .bonus-actions {
   display: flex;

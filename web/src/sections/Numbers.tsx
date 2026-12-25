@@ -18,6 +18,7 @@ import type { Me } from "../api";
 import { DOT, clockOptions, formatCount, formatMoment, formatPhone } from "../format";
 import { problemText } from "../hooks";
 import { labelClass, labelTitle } from "../labels";
+import { noNumbersText } from "../messages";
 import { t } from "../strings";
 import { onlyChanged } from "../typed";
 import type { ChatChannel, ChatChannels, ChatPerson } from "../types";
@@ -663,9 +664,7 @@ export default function Numbers(props: {
           </button>
         </HeadAction>
       )}
-      {data.items.length === 0 && (
-        <Empty title={canManage ? t.chat.noNumbers : t.chat.noNumbersForYou} />
-      )}
+      {data.items.length === 0 && <Empty {...noNumbersText(canManage)} />}
       <ul className="numbers">
         {lostFirst(data.items).map((channel) => {
           const owner = channel.members.find((person) => person.id === channel.owner_id);
