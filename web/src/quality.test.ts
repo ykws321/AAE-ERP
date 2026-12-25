@@ -298,7 +298,9 @@ async function openAsks(actions: string[]) {
   const start = createElement(StartView.Provider, { value: "wanted" }, page);
   const slot = createElement(ViewsSlot.Provider, { value: keepViews }, start);
   await act(async () =>
-    root.render(createElement(Waits.Provider, { value: { claims: 0, files: 1, papers: 2 } }, slot)),
+    root.render(
+      createElement(Waits.Provider, { value: { claims: 0, files: 1, papers: 2, bare: 0 } }, slot),
+    ),
   );
 }
 

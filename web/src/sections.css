@@ -4713,6 +4713,15 @@ fieldset.plain {
   display: grid;
   gap: 8px;
 }
+/* Фото в карточке файла: видно, какой это товар, а поля формы остаются на экране. */
+.file-photo {
+  justify-self: start;
+  max-width: 100%;
+  max-height: 200px;
+  object-fit: contain;
+  border: 1px solid var(--line);
+  border-radius: var(--r-s);
+}
 .chips {
   display: flex;
   flex-wrap: wrap;

@@ -258,11 +258,25 @@ def due_count() -> int:
     return _due().count()
 
 
+def _bare():
+    """Сертификаты и фото, у которых не указан товар: заказ такой документ не видит (T62)."""
+    kinds = (LibraryFile.Kind.QUALITY, LibraryFile.Kind.PHOTO)
+    return LibraryFile.objects.filter(archived_at=None, kind__in=kinds, products=None)
+
+
+def bare_count() -> int:
+    return _bare().count()
+
+
 def search(query: str = "", kind: str = "", *, archived: bool = False, due: bool = False,
-           offset: int = 0, limit: int = PAGE) -> tuple[list[LibraryFile], int]:  # fmt: skip
+           bare: bool = False, offset: int = 0,
+           limit: int = PAGE) -> tuple[list[LibraryFile], int]:  # fmt: skip
     """Файлы базы по названию, имени файла, заметке, товарам и тексту. Архив — отдельно.
-    due — только документы, которым нужна замена: ближайший срок сверху."""
+    due — только документы, которым нужна замена: ближайший срок сверху.
+    bare — только файлы, которым не указали товар."""
     rows = LibraryFile.objects.filter(archived_at__isnull=not archived)
+    if bare:
+        rows = _bare()
     if due:
         rows = _due().order_by("valid_until", "id")
     if kind:

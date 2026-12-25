@@ -24,3 +24,21 @@ export function validLine(file: Pick<LibraryFile, "valid_until" | "expired">): s
   const day = formatDate(file.valid_until);
   return file.expired ? t.library.expired(day) : t.library.until(day);
 }
+
+// Сертификат без товара заказ не видит, а фото без товара не найти (T62, круг 114).
+const OF_PRODUCT = ["quality", "photo"];
+export const needsProduct = (file: Pick<LibraryFile, "kind" | "products">): boolean =>
+  OF_PRODUCT.includes(file.kind) && file.products.length === 0;
+
+// Слова документа и камеры, а не товара: «Сертификат халал глазурь белая», «IMG_1007».
+const NOT_PRODUCT =
+  /^(?:сертификат|деклараци|удостоверени|протокол|соответстви|качеств|испытани|халал|паспорт|парти|документ|файл|фото|скан|для$|еаэс|img|image|pxl|mvimg|screenshot|снимок|photo|scan|whatsapp|dsc|document|file|copy)/;
+
+// Название файла называет товар: подбор начинается с этих слов, их не печатают заново. Слов 2:
+// чем их больше, тем реже товар находится. Товара в названии нет — пустая строка.
+export function productWords(title: string): string {
+  const words = title.split(/[^\p{L}\d]+/u).filter((word) => {
+    return /\p{L}{3}/u.test(word) && !/\d{3}/.test(word) && !NOT_PRODUCT.test(word.toLowerCase());
+  });
+  return words.slice(0, 2).join(" ");
+}

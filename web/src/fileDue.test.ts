@@ -26,6 +26,7 @@ const net = vi.hoisted(() => ({
   items: [] as Record<string, unknown>[],
   due: 0,
   asked: 0,
+  bare: 0,
   swap: null as Error | null,
   me: null as object | null,
 }));
@@ -43,7 +44,9 @@ vi.mock("./api", async (load) => ({
   fetchMe: () => Promise.resolve(net.me as Me),
   getJson: (path: string, query: Record<string, unknown> = {}) => {
     net.gets.push([path, query]);
-    if (path.endsWith("/library/due")) return Promise.resolve({ count: net.due, asked: net.asked });
+    if (path.endsWith("/products/pick")) return Promise.resolve([]);
+    if (path.endsWith("/library/due"))
+      return Promise.resolve({ count: net.due, asked: net.asked, bare: net.bare });
     return Promise.resolve({ items: net.items, total: net.items.length });
   },
   postJson: (path: string, body: unknown) => {
@@ -74,6 +77,7 @@ beforeEach(() => {
     items: [late, near, far],
     due: 0,
     asked: 0,
+    bare: 0,
     swap: null,
   });
   root = createRoot(document.body.appendChild(document.createElement("div")));
@@ -92,7 +96,9 @@ const show = (actions: string[], view: string | null = null) =>
     const page = createElement(Documents as ComponentType<{ me: object }>, { me });
     const start = createElement(StartView.Provider, { value: view }, page);
     const slot = createElement(ViewsSlot.Provider, { value: keepViews }, start);
-    root.render(createElement(Waits.Provider, { value: { claims: 0, files: 2, papers: 0 } }, slot));
+    root.render(
+      createElement(Waits.Provider, { value: { claims: 0, files: 2, papers: 0, bare: 5 } }, slot),
+    );
   });
 const texts = (css: string) => [...document.querySelectorAll(css)].map((one) => one.textContent);
 const press = (label: string) =>
@@ -264,6 +270,16 @@ test("число стоит в меню у «Документов» и нигд�
   const marks = [...document.querySelectorAll(".tabbar .nav-count")];
   expect(marks.map((one) => one.getAttribute("aria-label"))).toEqual([t.library.dueCount(2)]);
   expect(marks[0].textContent).toBe("2");
+});
+
+test("файлы без товара видны в разделе, а в меню их числа нет", async () => {
+  Object.assign(net, { due: 2, bare: 7 });
+  await openApp(menu());
+  expect(document.querySelector(".tabbar .nav-count")!.textContent).toBe("2");
+  const chip = [...document.querySelectorAll("button")].find((one) =>
+    one.textContent!.includes(t.library.bare.view),
+  );
+  expect(chip!.textContent).toContain("7");
 });
 
 test("просьбы менеджеров о документах входят в число и названы отдельно", async () => {
