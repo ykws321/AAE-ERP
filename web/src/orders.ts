@@ -12,6 +12,7 @@ import {
 } from "./format";
 import { t } from "./strings";
 import type {
+  ClientOrders,
   OnecSale,
   Order,
   OrderCheck,
@@ -385,9 +386,34 @@ export function checkText(item: OrderCheck): string {
     debt: item.debt === undefined ? undefined : money(item.debt),
     limit: item.limit === undefined ? undefined : money(item.limit),
     sum: item.sum === undefined ? undefined : money(item.sum),
+    at: item.at ? formatMoment(item.at) : undefined,
   };
   return t.orderChecks[item.code]?.(shown) ?? item.code;
 }
+
+// Сальдо клиента в 1С строками карточки (T71). Базы не складываем: вторая ведёт весь товар, а
+// оплаты стоят в обеих. Минус — аванс клиента. 1С о долге молчит — строк нет: это не «0 ₸».
+export function onecDebts(
+  data: Pick<ClientOrders, "onec_debt" | "onec_debt_second">,
+): { label: string; sum: string }[] {
+  const line = (sum: string | null | undefined, words: { debt: string; advance: string }) =>
+    sum === null || sum === undefined
+      ? []
+      : Number(sum) < 0
+        ? [{ label: words.advance, sum: money(sum.replace("-", "")) }]
+        : [{ label: words.debt, sum: money(sum) }];
+  return [
+    ...line(data.onec_debt, t.orders.onecDebt),
+    ...line(data.onec_debt_second, t.orders.onecDebtSecond),
+  ];
+}
+
+// По 1С клиент должен больше, чем по заказам CRM.
+export const owesMore = (data: ClientOrders) =>
+  Math.max(Number(data.onec_debt ?? 0), Number(data.onec_debt_second ?? 0)) > Number(data.debt);
+
+// Повод стоит в окне решения РОП: всё, что не «факт», и долг по 1С — он влияет на решение.
+export const decides = (item: OrderCheck) => item.level !== "info" || item.code === "onec_debt";
 
 // Итог проверки: block сильнее approval, approval сильнее info.
 export function checkLevel(checks: { level: string }[]): "block" | "approval" | "ok" {

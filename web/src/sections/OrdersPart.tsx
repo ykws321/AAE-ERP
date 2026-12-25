@@ -5,7 +5,7 @@ import { expectedText } from "../deals";
 import { nameText } from "../dialogName";
 import { DOT, cleanNumber, formatDate, formatMoment } from "../format";
 import { problemText, useAgain, useList } from "../hooks";
-import { loadOrdersSetup, money, payLeft } from "../orders";
+import { loadOrdersSetup, money, onecDebts, owesMore, payLeft } from "../orders";
 import { t } from "../strings";
 import type { ClientOrders, Order, OrderList, OrderRow, OrdersSetup } from "../types";
 import { ErrorLine, KeptOption, MoneyInput, Reading } from "../ui";
@@ -276,6 +276,7 @@ export default function OrdersPart(props: {
     );
   }
   const last = data.orders.find((row) => row.stage !== "cancelled");
+  const inOnec = onecDebts(data);
   return (
     <section className="card-part orders-part">
       <h3>{o.inCard}</h3>
@@ -323,6 +324,23 @@ export default function OrdersPart(props: {
       {(data.free_limit !== null || Number(data.debt) > 0) && (
         <p className="form-hint">
           {data.free_limit === null ? o.debtHint : `${o.debtHint} ${o.freeLimitHint}`}
+        </p>
+      )}
+      {inOnec.length > 0 && (
+        <p className="order-debt">
+          {inOnec.map((row) => (
+            <span key={row.label}>
+              {row.label}: <b className="num">{row.sum}</b>
+            </span>
+          ))}
+          {data.onec_debt_at && (
+            <span className="muted num">{o.onecDebtAt(formatMoment(data.onec_debt_at))}</span>
+          )}
+        </p>
+      )}
+      {owesMore(data) && (
+        <p className="form-hint">
+          {data.free_limit === null ? o.onecDebtMore : `${o.onecDebtMore} ${o.onecDebtLimit}`}
         </p>
       )}
       {/* Кнопки стоят над списком: раскрытый список на сотни заказов не уводит их вниз. */}

@@ -774,6 +774,12 @@ export const t = {
     submit: "Создать и войти",
     wait: "Создание…",
   },
+  cardLink: {
+    copy: "Ссылка для коллеги",
+    done: "Ссылка скопирована. Откроет тот, у\u00a0кого есть доступ.",
+    failed: (link: string) => `Скопируйте сами: ${link}`,
+    noAccess: "У\u00a0вас нет доступа к\u00a0этой записи.",
+  },
   alerts: {
     title: "Уведомления",
     turnOn: "Включить уведомления",
@@ -1324,6 +1330,7 @@ export const t = {
   } as Record<string, string>,
   deals: {
     window: "Сделка",
+    notYours: "Эта сделка не\u00a0ваша или её уже нет. Чужую сделку откроет РОП.",
     newLead: "Новый лид",
     newDeal: "Новая сделка",
     leadTitle: "Новый лид",
@@ -2805,6 +2812,15 @@ export const t = {
     creditLimitHint: "Предел неоплаченных отгрузок по отсрочке.",
     debt: "Долг по заказам CRM",
     debtHint: "Долг\u00a0— отгружено и не оплачено.",
+    onecDebt: { debt: "Долг в\u00a01С", advance: "Аванс клиента в\u00a01С" },
+    onecDebtSecond: {
+      debt: "Долг во второй базе\u00a01С",
+      advance: "Аванс клиента во второй базе\u00a01С",
+    },
+    onecDebtAt: (moment: string) => `на\u00a0${moment}`,
+    onecDebtMore:
+      "По\u00a01С клиент должен больше, чем по заказам CRM: это старый долг, продажа мимо CRM или оплата, которой ещё нет в\u00a01С. По документам долг расписан в\u00a0акте сверки.",
+    onecDebtLimit: "Свободный лимит считает только заказы CRM.",
     freeLimit: "Свободный лимит",
     freeLimitHint:
       "Свободный лимит\u00a0— лимит отсрочки минус долг. Заказ сверх него идёт на согласование РОП.",
@@ -3148,6 +3164,8 @@ export const t = {
       `Долг с заказом выше кредитного лимита. Долг ${item.debt ?? "0"}, лимит ${item.limit ?? "0"}.`,
     overdue: (item: { orders?: number; sum?: string }) =>
       `У клиента просрочена оплата: заказов ${item.orders ?? 0} на ${item.sum ?? "0"}.`,
+    onec_debt: (item: { sum?: string; at?: string }) =>
+      `По\u00a01С клиент должен ${item.sum ?? "0"}, больше, чем по заказам CRM.${item.at ? ` Данные\u00a01С на\u00a0${item.at}.` : ""}`,
     docs_always: () => "Клиенту документы нужны всегда, а заказ без документов.",
     stock_unknown: () =>
       "Остатков 1С в CRM пока нет: коннектор их не присылал. Склад подтвердит товар при сборке.",
@@ -3166,6 +3184,7 @@ export const t = {
       limit?: string;
       orders?: number;
       sum?: string;
+      at?: string;
     }) => string
   >,
   orderLevels: {
@@ -3270,6 +3289,7 @@ export const t = {
     tables: {
       managers: "По менеджерам",
       clients: "По клиентам",
+      onec_debts: "Кто должен по\u00a01С",
       top: "Крупные клиенты",
       channels: "По номерам",
       sources: "По источникам",
@@ -3651,6 +3671,9 @@ export const t = {
     debt: "Долг",
     overdue: "Просрочено",
     debt_orders: "Заказов в\u00a0долге",
+    crm_debt: "Долг по заказам CRM",
+    onec_debt: "Долг в\u00a01С",
+    onec_debt_second: "Долг во второй базе\u00a01С",
     top10_share: "Доля 10 крупных клиентов",
     share: "Доля",
     first_reply: "Первый ответ, медиана",
@@ -4443,6 +4466,8 @@ export const t = {
   },
   // Раздел «Претензии» (S45): воронка 5 «Рекламация» с данными претензии.
   claims: {
+    notYours:
+      "Эта претензия не\u00a0по\u00a0вашему клиенту или её уже нет. Чужую претензию откроет РОП.",
     views: {
       accepted: "Принята",
       check: "На проверке",
@@ -4683,6 +4708,7 @@ export const t = {
     stock_unknown: "остатков\u00a01С нет",
     stock_no_modes: "складам\u00a01С не задан режим",
     stock_short: "товара не хватает",
+    onec_debt: "долг в\u00a01С больше",
   } as Record<string, string>,
   auditModes: {
     full: "всё",

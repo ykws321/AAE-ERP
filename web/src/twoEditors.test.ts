@@ -388,7 +388,7 @@ test.each([
     expect(sent()).toEqual([[path, seen]]);
     expect(text()).toContain(t.errors.changed_elsewhere);
     reads[list] = make("v2", "Стало");
-    await click(document.querySelector<HTMLElement>("dialog .modal-head button"));
+    await click(document.querySelector<HTMLElement>("dialog .modal-head button:last-of-type"));
     await wait(20);
     await click(card());
     expect(holding("Стало")).toBeTruthy();
@@ -442,7 +442,7 @@ test("индустрия: правка уходит с версией, закр�
   await submit();
   expect(sent()).toEqual([["/prices/industries/1", "v1"]]);
   reads["/prices/setup"] = prices(industry("v2", "Стало"));
-  await click(document.querySelector<HTMLElement>("dialog .modal-head button"));
+  await click(document.querySelector<HTMLElement>("dialog .modal-head button:last-of-type"));
   await wait(20);
   await click(document.querySelector<HTMLElement>(".file-row"));
   await submit();
@@ -458,7 +458,7 @@ test("техкарта: правка уходит с версией, закры�
   await submit();
   expect(sent()).toEqual([["/prices/cards/4", "v1"]]);
   reads["/prices/cards"] = { items: [card("v2", "Стало")], can_edit: true };
-  await click(document.querySelector<HTMLElement>("dialog .modal-head button"));
+  await click(document.querySelector<HTMLElement>("dialog .modal-head button:last-of-type"));
   await wait(20);
   await click(button(t.priceCards.change));
   expect(holding("Стало")).toBeTruthy();

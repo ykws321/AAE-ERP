@@ -69,6 +69,7 @@ def book(docs: str = "") -> str | None:
 
 
 PARTIES = "Catalog_Контрагенты"
+DEBTS = "AccountingRegister_Типовой_Долги"  # сальдо счетов 1210 и 3510 (T71, D-316)
 SALES = "Document_РеализацияТоваровУслуг"
 SALE_LINES = "AccumulationRegister_РеализацияТМЗ"
 RETURNS = "Document_ВозвратТоваровОтПокупателя"
@@ -127,6 +128,7 @@ def _parties(payloads, base: str) -> dict[str, int]:
         .values_list("onec_ref", "client_id")
     )  # fmt: skip
     known = {row.onec_ref: row for row in Counterparty.objects.filter(base=base)}
+    owed = {item["Контрагент_Key"]: _money(item.get("Сумма")) for item in payloads(DEBTS)}
     live = set()
     for item in payloads(PARTIES):
         if item.get("IsFolder"):
@@ -135,14 +137,18 @@ def _parties(payloads, base: str) -> dict[str, int]:
         code = str(item.get("ИдентификационныйКодЛичности") or "").strip()[:12]
         values = {"name": str(item.get("Description") or "")[:255], "bin": code,
                   "client_id": chosen.get(ref) or (bins.get(code) if code else None),
-                  "is_active": not item.get("DeletionMark")}  # fmt: skip
+                  "is_active": not item.get("DeletionMark"),
+                  # Среза нет — долга CRM не знает; срез есть, а строки нет — клиент в расчёте.
+                  "owed": owed.get(ref, Decimal(0)) if owed else None}  # fmt: skip
         row = known.get(ref)
         if row is None:
             known[ref] = Counterparty.objects.create(base=base, onec_ref=ref, **values)
         elif any(getattr(row, name) != value for name, value in values.items()):
             Counterparty.objects.filter(pk=row.pk).update(**values)
         live.add(ref)
-    Counterparty.objects.filter(base=base).exclude(onec_ref__in=live).update(is_active=False)
+    # Покупателя в 1С больше нет: прежний долг не стоит как нынешний.
+    lost = Counterparty.objects.filter(base=base).exclude(onec_ref__in=live)
+    lost.update(is_active=False, owed=None)
     return {ref: row.pk for ref, row in known.items()}
 
 
@@ -531,6 +537,19 @@ def returned_totals(refs) -> dict[str, Decimal]:
         sums = rows.values_list("sale_ref").annotate(sum=Sum("total")).order_by()
         found.update({qualified(base, ref): total for ref, total in sums})
     return found
+
+
+def debts(client_ids=None) -> dict[int, dict[str, Decimal]]:
+    """Долг клиентов по 1С (T71): {клиент: {база: сальдо}}. Минус — аванс клиента. Базы не
+    складываем: вторая ведёт весь товар, а оплаты стоят в обеих. Клиента без покупателя 1С и
+    клиента, о долге которого 1С молчит, в ответе нет. client_ids — только их."""
+    rows = Counterparty.objects.filter(client__isnull=False, owed__isnull=False)
+    if client_ids is not None:
+        rows = rows.filter(client_id__in=client_ids)
+    found: dict[int, dict[str, Decimal]] = defaultdict(dict)
+    for row in rows.order_by().values("client_id", "base").annotate(total=Sum("owed")):
+        found[row["client_id"]][row["base"]] = row["total"]
+    return dict(found)
 
 
 def client_onec_ref(client_id: int, base: str = Base.MAIN, same_ref: str = "") -> str:

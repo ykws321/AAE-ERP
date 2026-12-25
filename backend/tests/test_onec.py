@@ -441,6 +441,7 @@ def test_every_entity_of_the_connector_is_accepted():
         spec.loader.exec_module(agent)
     finally:
         sys.path.remove(str(path.parent))
-    sent = {entity for entity, *_ in agent.ENTITIES} | {agent.WAREHOUSES[0], agent.STOCK}
+    sent = {entity for entity, *_ in agent.ENTITIES}
+    sent |= {agent.WAREHOUSES[0], agent.STOCK, agent.DEBTS}
     assert sent <= service.ENTITIES
     assert {entity for entity, *_, day in agent.ENTITIES if day} == set(service.WINDOW_FIELDS)

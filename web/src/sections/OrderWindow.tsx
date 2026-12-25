@@ -28,6 +28,7 @@ import type { Me } from "../api";
 import { DOT, formatDate, formatMoment, formatMoney, formatQty, plainNumber } from "../format";
 import {
   afterMove,
+  cardFault,
   problemText,
   useAgain,
   useCardClosed,
@@ -52,6 +53,7 @@ import {
   baseQuantity,
   checkLevel,
   checkText,
+  decides,
   cutsOf,
   draftBody,
   draftFrom,
@@ -1284,8 +1286,7 @@ export default function OrderWindow(props: {
       })
       .catch((problem) => {
         if (!active) return;
-        const lost = problem instanceof ApiError && problem.code === "not_found";
-        setError(lost ? o.notYours : problemText(problem));
+        setError(cardFault(problem, o.notYours));
       });
     return () => {
       active = false;
@@ -1399,8 +1400,16 @@ export default function OrderWindow(props: {
   };
   const marked = order && withMarks(order, pending);
   return (
-    <Modal title={title} onClose={props.onClose} beforeClose={beforeClose} wide xl sticky>
-      {!order && <Reading error={error} onRetry={error === o.notYours ? undefined : retry} />}
+    <Modal
+      title={title}
+      card={{ kind: "order", id: props.orderId }}
+      onClose={props.onClose}
+      beforeClose={beforeClose}
+      wide
+      xl
+      sticky
+    >
+      {!order && <Reading error={error} onRetry={retry} />}
       {order && marked && setup && (
         <>
           <div className="order-layout">
@@ -1858,11 +1867,9 @@ function ActionWindow(props: {
         {kind === "decide" && (
           <>
             <ul className="order-facts">
-              {order.checks
-                .filter((item) => item.level !== "info")
-                .map((item) => (
-                  <li key={item.code}>{checkText(item)}</li>
-                ))}
+              {order.checks.filter(decides).map((item) => (
+                <li key={item.code}>{checkText(item)}</li>
+              ))}
             </ul>
             {/* Условия задают в карточке клиента, а окно решения об этом молчало (T62, круг 73). */}
             {props.canTerms && openClient && order.checks.some((c) => c.code === "no_terms") && (

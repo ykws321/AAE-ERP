@@ -1237,6 +1237,7 @@ export interface OrderCheck {
   limit?: string;
   orders?: number;
   sum?: string;
+  at?: string | null;
 }
 
 export interface OrderLine {
@@ -1799,6 +1800,10 @@ export interface ClientOrders {
   debt: string;
   overdue: string;
   overdue_orders: number;
+  // Сальдо клиента в каждой базе 1С (T71): минус — его аванс, пусто — 1С о нём молчит.
+  onec_debt?: string | null;
+  onec_debt_second?: string | null;
+  onec_debt_at?: string | null;
   // Лимит минус долг; условий нет — null (A-035).
   free_limit: string | null;
   orders: OrderRow[];

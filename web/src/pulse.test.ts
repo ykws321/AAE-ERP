@@ -8,8 +8,8 @@ import { createRoot } from "react-dom/client";
 import type { Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { ApiError } from "./api";
-import { PULSE_MS, useList, usePulse } from "./hooks";
-import { StartView } from "./nav";
+import { PULSE_MS, SLOW_PULSE_MS, useList, usePulse } from "./hooks";
+import { CardTurn, StartView } from "./nav";
 import { t } from "./strings";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -175,11 +175,31 @@ test.each(SCREENS)("%s: новое встаёт само через минуту
   expect(document.querySelector("p.error")).toBeNull();
 });
 
-function Beat(props: { on: () => void }) {
-  usePulse(props.on);
+function Beat(props: { on: () => void; every?: number }) {
+  usePulse(props.on, props.every);
   return createElement("div", null, createElement("textarea"), createElement("input", SEARCH));
 }
 const SEARCH = { type: "search" };
+
+test("запись поверх раздела закрыли: очередь свежая сразу, отчёт ждёт своего срока", async () => {
+  const [queue, report] = [vi.fn(), vi.fn()];
+  const show = (value: number) =>
+    act(async () =>
+      root.render(
+        createElement(
+          ...([CardTurn.Provider, { value }] as const),
+          createElement(Beat, { on: queue }),
+          createElement(Beat, { on: report, every: SLOW_PULSE_MS }),
+        ),
+      ),
+    );
+  await show(0);
+  await show(1);
+  expect([queue.mock.calls.length, report.mock.calls.length]).toEqual([1, 0]);
+  state.onLine = false;
+  await show(2);
+  expect(queue).toHaveBeenCalledTimes(1);
+});
 
 test("под рукой экран не меняется: окно, набор текста, скрытая вкладка, нет сети", async () => {
   const on = vi.fn();

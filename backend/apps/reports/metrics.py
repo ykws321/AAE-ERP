@@ -25,6 +25,10 @@ CATALOG = {
     "debt": "money",
     "overdue": "money",
     "debt_orders": "count",
+    # Долг по 1С (T71): рядом долг по заказам CRM, сальдо официальной и второй базы.
+    "crm_debt": "money",
+    "onec_debt": "money",
+    "onec_debt_second": "money",
     "top10_share": "percent",
     "share": "percent",
     "first_reply": "minutes",

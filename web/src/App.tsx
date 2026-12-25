@@ -90,10 +90,11 @@ import {
   readPlace,
   scrollBack,
   seenTop,
+  takeCard,
   watchBack,
   writePlace,
 } from "./place";
-import type { Place } from "./place";
+import type { Card, Place } from "./place";
 import { forgetTyped, watchLeaving } from "./typed";
 import Access from "./sections/Access";
 import Agent from "./sections/Agent";
@@ -101,7 +102,7 @@ import Audit from "./sections/Audit";
 import Reports from "./sections/Reports";
 import Campaigns from "./sections/Campaigns";
 import Site from "./sections/Site";
-import Claims from "./sections/Claims";
+import Claims, { ClaimWindow } from "./sections/Claims";
 import Samples from "./sections/Samples";
 import Stock from "./sections/Stock";
 import StockOutbox from "./sections/StockOutbox";
@@ -111,6 +112,7 @@ import Console from "./sections/Console";
 import MyDay from "./sections/MyDay";
 import Clients from "./sections/Clients";
 import ClientWindow from "./sections/ClientWindow";
+import DealWindow from "./sections/DealWindow";
 import OrderWindow from "./sections/OrderWindow";
 import Products from "./sections/Products";
 import Documents from "./sections/Documents";
@@ -834,6 +836,23 @@ function RailItems(props: {
   );
 }
 
+// Запись по ссылке: заказ, клиент, сделка или претензия поверх раздела (T73, D-315). Права
+// проверяет сервер: чужую запись окно не покажет и скажет почему.
+function LinkedCard(props: {
+  me: Me;
+  card: Card;
+  onOrder: (id: number) => void;
+  onClose: () => void;
+}) {
+  const { me, card, onClose } = props;
+  const same = { me, onClose };
+  if (card.kind === "order")
+    return <OrderWindow {...same} orderId={card.id} onOpen={props.onOrder} />;
+  if (card.kind === "client") return <ClientWindow {...same} clientId={card.id} />;
+  if (card.kind === "deal") return <DealWindow {...same} dealId={card.id} />;
+  return <ClaimWindow {...same} claimId={card.id} />;
+}
+
 function Shell(props: { me: Me; newer: string; onRenew: () => void; onLogout: () => void }) {
   const { me: first, newer, onRenew, onLogout } = props;
   const [me, setMe] = useState(first);
@@ -860,6 +879,25 @@ function Shell(props: { me: Me; newer: string; onRenew: () => void; onLogout: ()
   const [clientOpen, setClientOpen] = useState<number | null>(null);
   const [cardTurn, setCardTurn] = useState(0);
   const [orderOpen, setOrderOpen] = useState<number | null>(null);
+  // Запись, которую назвал адрес: ссылка коллеги, обновление страницы, «Вперёд» (T73).
+  // turn: та же ссылка ещё раз — новое окно, прошлое в это время закрывается.
+  const [linked, setLinked] = useState<{ card: Card; turn: number } | null>(null);
+  const linkTurn = useRef(0);
+  const openLinked = useCallback((card: Card) => {
+    linkTurn.current += 1;
+    setLinked({ card, turn: linkTurn.current });
+  }, []);
+  useEffect(() => {
+    const card = takeCard();
+    if (card) openLinked(card);
+  }, [openLinked]);
+  const closeCards = useCallback(() => {
+    setClientOpen(null);
+    setOrderOpen(null);
+    setLinked(null);
+  }, []);
+  // Запись закрыли: окно и список под ней читают себя заново.
+  const cardClosed = () => setCardTurn((value) => value + 1);
   // На телефоне прокручивается каркас, на компьютере — страница.
   const shell = useRef<HTMLDivElement>(null);
   const leaveHere = useCallback(
@@ -876,10 +914,9 @@ function Shell(props: { me: Me; newer: string; onRenew: () => void; onLogout: ()
       setChatStart({ id: dialogId, text, kind });
       setChatTurn((turn) => turn + 1);
       setSection("chat");
-      setClientOpen(null);
-      setOrderOpen(null);
+      closeCards();
     },
-    [section, leaveHere],
+    [section, leaveHere, closeCards],
   );
   const [error, setError] = useState("");
 
@@ -892,13 +929,12 @@ function Shell(props: { me: Me; newer: string; onRenew: () => void; onLogout: ()
       setMore(false);
       setChatStart(null);
       setStartView(view ?? null);
-      setClientOpen(null);
-      setOrderOpen(null);
+      closeCards();
       if (code !== section) putViews(null);
       else if (view) views?.pick(view);
       setSection(code);
     },
-    [section, views],
+    [section, views, closeCards],
   );
   // Представление выбрал человек: «Назад» вернёт прошлое. Раздел сменил его сам — не вернёт.
   const byHand = useRef(false);
@@ -955,13 +991,16 @@ function Shell(props: { me: Me; newer: string; onRenew: () => void; onLogout: ()
       const known = next && me.menu.includes(next.section) ? next : null;
       const code = known?.section ?? me.menu[0] ?? "";
       const view = known?.view ?? "";
+      const card = next?.card ? takeCard() : null;
       if (code === section) {
-        if (!view || !views || view === views.current) return false;
-        views.pick(view);
-        return true;
+        const other = Boolean(view && views && view !== views.current);
+        if (other) views?.pick(view);
+        if (card) openLinked(card);
+        return other || card !== null;
       }
       written.current = code;
       show(code, view || undefined);
+      if (card) openLinked(card);
       return true;
     };
   });
@@ -1176,7 +1215,22 @@ function Shell(props: { me: Me; newer: string; onRenew: () => void; onLogout: ()
                             me={me}
                             orderId={orderOpen}
                             onOpen={setOrderOpen}
-                            onClose={() => setOrderOpen(null)}
+                            onClose={() => {
+                              setOrderOpen(null);
+                              cardClosed();
+                            }}
+                          />
+                        )}
+                        {linked && (
+                          <LinkedCard
+                            key={linked.turn}
+                            me={me}
+                            card={linked.card}
+                            onOrder={(id) => openLinked({ kind: "order", id })}
+                            onClose={() => {
+                              setLinked(null);
+                              cardClosed();
+                            }}
                           />
                         )}
                         {clientOpen !== null && (
@@ -1186,7 +1240,7 @@ function Shell(props: { me: Me; newer: string; onRenew: () => void; onLogout: ()
                             clientId={clientOpen}
                             onClose={() => {
                               setClientOpen(null);
-                              setCardTurn((value) => value + 1);
+                              cardClosed();
                             }}
                           />
                         )}

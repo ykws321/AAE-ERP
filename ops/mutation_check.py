@@ -1736,6 +1736,18 @@ MUTATIONS = [
         "    order.reserved_until, order.refund_asked_at = None, None\n",
         "    order.reserved_until = None\n",
     ),
+    # Долг по 1С (D-316): «не знаем» — не ноль, пропавший покупатель без долга, заказ не держит.
+    (
+        "apps/ledger/service.py",
+        '"owed": owed.get(ref, Decimal(0)) if owed else None',
+        '"owed": owed.get(ref, Decimal(0))',
+    ),
+    (
+        "apps/ledger/service.py",
+        "lost.update(is_active=False, owed=None)",
+        "lost.update(is_active=False)",
+    ),
+    ("apps/orders/service.py", '"onec_debt": "info"', '"onec_debt": "approval"'),
     # Уведомление на устройство (D-314): закрытый вход молчит, чужой адрес не проходит.
     ("apps/alerts/service.py", "        login__ended_at=None,\n", ""),
     ("apps/alerts/service.py", "HOURS = (8, 20)", "HOURS = (0, 24)"),

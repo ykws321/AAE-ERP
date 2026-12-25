@@ -6,6 +6,7 @@ import type { Me } from "../api";
 import { DOT, formatDate, formatStamp } from "../format";
 import { mailHref, placeHref, siteHref } from "../links";
 import { OpenClient } from "../nav";
+import type { Card } from "../place";
 import { canWrite } from "../rights";
 import { t } from "../strings";
 import type { Client, Deal, Merge } from "../types";
@@ -45,6 +46,8 @@ export default function ClientCard(props: {
   // null: карточка ещё читается, окно уже на экране и показывает reading.
   client: Client | null;
   reading?: ReactNode;
+  // Чья карточка читается: номер стоит в адресе и пока её нет (T73).
+  card?: Card;
   // Имя собеседника: в «Сообщениях» клиент без имени назван им, а не номером.
   called?: string;
   canEdit: boolean;
@@ -128,7 +131,7 @@ export default function ClientCard(props: {
   // Ответ меняет текст этого же окна: 2 окна подряд мигали и стояли друг на друге (T62).
   if (!given)
     return (
-      <Modal title={t.chat.profileTitle} onClose={onClose}>
+      <Modal title={t.chat.profileTitle} card={props.card} onClose={onClose}>
         {props.reading}
       </Modal>
     );
@@ -476,7 +479,7 @@ export default function ClientCard(props: {
   if (props.frame !== "panel")
     return (
       window ?? (
-        <Modal title={name} onClose={onClose}>
+        <Modal title={name} card={{ kind: "client", id: client.id }} onClose={onClose}>
           {body}
         </Modal>
       )

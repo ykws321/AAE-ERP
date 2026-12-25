@@ -193,6 +193,51 @@ def test_second_base_book_keeps_its_parties_and_its_own_products(client, key):  
     assert Sale.objects.filter(base="main").count() == 3  # официальная база не тронута
 
 
+DEBTS = "AccountingRegister_Типовой_Долги"
+
+
+def debts(client, key, run, *rows, complete=(DEBTS,)):  # noqa: F811
+    items = [{"Ref_Key": ref, "Контрагент_Key": ref, "Сумма": amount} for ref, amount in rows]
+    answer = load(client, key, {DEBTS: items}, run=RUN.replace("aaaa", run), complete=complete)
+    assert answer.status_code == 200, answer.content
+
+
+def owed(ref, base="main"):
+    return Counterparty.objects.get(base=base, onec_ref=ref).owed
+
+
+def test_debt_of_a_buyer_follows_1c(client, key):  # noqa: F811
+    """T71: 1С долгов не присылала — «не знаем», прислала без строки покупателя — «должен 0»."""
+    cafe, _ = full(client, key)
+    assert owed("party-1") is None and ledger.debts() == {}
+    debts(client, key, "bbb1", ("party-1", 1500.4), ("party-3", -70))
+    assert (owed("party-1"), owed("party-2"), owed("party-3")) == (Decimal("1500.40"), 0, -70)
+    # Покупатель без карточки клиентом не считается.
+    assert ledger.debts() == {cafe.pk: {"main": Decimal("1500.40")}}
+    assert ledger.debts([cafe.pk]) == ledger.debts() and ledger.debts([cafe.pk + 1]) == {}
+    # Второй покупатель 1С той же карточки: долги складываются.
+    Counterparty.objects.filter(onec_ref="party-2").update(client=cafe, decision="link")
+    debts(client, key, "bbb2", ("party-1", 500), ("party-2", 25.5))
+    assert ledger.debts() == {cafe.pk: {"main": Decimal("525.50")}}
+    # Покупателя из 1С удалили совсем: его прежний долг не стоит как нынешний.
+    left = {PARTIES: [BOOK[PARTIES][0], BOOK[PARTIES][2]]}
+    load(client, key, left, run=RUN.replace("aaaa", "bbb4"))
+    assert owed("party-2") is None and ledger.debts() == {cafe.pk: {"main": Decimal(500)}}
+    # 1С перестала отдавать долги: старое число не стоит как нынешнее.
+    debts(client, key, "bbb3")
+    assert owed("party-1") is None and ledger.debts() == {}
+
+
+def test_debts_of_two_bases_are_not_summed(client, key):  # noqa: F811
+    cafe, _ = full(client, key)
+    debts(client, key, "bbb1", ("party-1", 1000))
+    second_key = onec.issue_token("office-pc-2", "second")
+    assert load(client, second_key, {**second_data(), **BOOK}, run=SECOND_RUN).status_code == 200
+    assert owed("party-1", "second") is None  # вторая база долгов ещё не прислала
+    debts(client, second_key, "bbb2", ("party-1", 3000))
+    assert ledger.debts() == {cafe.pk: {"main": Decimal(1000), "second": Decimal(3000)}}
+
+
 def test_return_knows_its_sale(client, key):  # noqa: F811
     """T78: возврат по накладной уменьшает долг по ней. Чей возврат — говорит сам документ 1С."""
     empty = "00000000-0000-0000-0000-000000000000"

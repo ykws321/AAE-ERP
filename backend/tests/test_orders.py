@@ -8,6 +8,7 @@ from pathlib import Path
 import pytest
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.utils import timezone
+from django.utils.dateparse import parse_datetime
 
 from apps.accounts.models import Role
 from apps.audit.models import AuditLog
@@ -578,6 +579,61 @@ def test_prepaid_order_goes_documents_payment_shipment_and_closes(client, people
     assert deal.result == "won"  # условие воронки 1: заказ отгружен и оплачен
     assert AuditLog.objects.filter(action="orders.closed").count() == 1
     assert post_json(client, f"{API}/{number}/shipped").json() == {"error": "bad_stage"}
+
+
+def test_debt_in_1c_is_a_fact_of_the_check_and_of_the_card(client, people, kinds, shop, cafe):
+    """T71: по 1С клиент должен больше, чем по заказам CRM. Заказ это не держит (D-316)."""
+    from apps.ledger.models import Counterparty
+    from apps.onec.models import ConnectorToken, SyncRun
+
+    order = confirmed(client, people, kinds, shop, cafe, deferral_days=7,
+                      credit_limit=Decimal("100000"))  # fmt: skip
+    chat.login(client, people["manager"])
+
+    def card():
+        found = client.get(f"{API}/clients/{cafe.pk}").json()
+        return found["onec_debt"], found["onec_debt_second"], found["onec_debt_at"]
+
+    def fact():
+        found = client.get(f"{API}/{draft['id']}").json()["checks"]
+        return next((item for item in found if item["code"] == "onec_debt"), None)
+
+    draft = new_order(client, cafe)
+    assert card() == (None, None, None) and fact() is None  # 1С о долге молчит
+    row = Counterparty.objects.create(onec_ref="buyer-1", name="Кафе", client=cafe, owed=0)
+    assert card() == ("0.00", None, None) and fact() is None
+    Counterparty.objects.filter(pk=row.pk).update(owed=1)
+    assert fact() == {"code": "onec_debt", "level": "info", "sum": "1.00", "at": None}
+    token = ConnectorToken.objects.create(name="офис", token_hash="x")
+    moment = timezone.now().replace(microsecond=0)
+    SyncRun.objects.create(run="r1", token=token, finished_at=moment)
+    Counterparty.objects.filter(pk=row.pk).update(owed=None)
+    assert card() == (None, None, None)  # часа без числа нет
+    Counterparty.objects.filter(pk=row.pk).update(owed=Decimal("-500"))
+    assert card()[0] == "-500.00" and fact() is None  # аванс — не долг
+    Counterparty.objects.filter(pk=row.pk).update(owed=Decimal("0.01"))
+    assert fact()["sum"] == "0.01"
+    # Отгрузили на 26 000: столько же в 1С — нового 1С не говорит, на тиын больше — говорит.
+    Order.objects.filter(pk=order["id"]).update(stage="payment", shipped_at=timezone.now())
+    assert client.get(f"{API}/clients/{cafe.pk}").json()["debt"] == "26000.00"
+    Counterparty.objects.filter(pk=row.pk).update(owed=Decimal("26000"))
+    assert fact() is None
+    Counterparty.objects.create(base="second", onec_ref="buyer-1", name="Кафе", client=cafe,
+                                owed=Decimal("26000.01"))  # fmt: skip
+    assert card()[:2] == ("26000.00", "26000.01")
+    assert parse_datetime(card()[2]) == moment
+    found = fact()
+    assert (found["level"], found["sum"]) == ("info", "26000.01")
+    assert parse_datetime(found["at"]) == moment
+    assert client.get(f"{API}/clients/{cafe.pk}").json()["free_limit"] == "74000.00"
+    # Факт заказ не держит: он идёт в резерв без решения РОП.
+    change(client, draft["id"], {"lines": [{"product_id": shop["salt"].pk, "quantity": "1"}]})
+    sent = post_json(client, f"{API}/{draft['id']}/submit").json()
+    assert sent["stage"] == "reserve"
+    assert "onec_debt" in codes(sent)
+    # Склад сумм не видит.
+    chat.login(client, people["storekeeper"])
+    assert client.get(f"{API}/{draft['id']}").json()["checks"] == []
 
 
 def test_deferred_order_ships_first_then_waits_for_payment_and_goes_overdue(client, people, kinds,

@@ -18,7 +18,7 @@ from config.bases import Base
 from . import test_channels as chat
 from .test_before_crm import card, party, sold, tiles
 from .test_channels import gw, staff  # noqa: F401
-from .test_ledger import PARTIES
+from .test_ledger import DEBTS, PARTIES
 from .test_ledger import party as onec_party
 from .test_reports import get
 
@@ -149,7 +149,7 @@ def test_exchange_keeps_the_answer_of_a_person(client, staff, gw, today):  # noq
     Client.objects.filter(pk=stranger.pk).update(bin=BIN)
     rows = [onec_party(row.onec_ref, "ИП Кафе", BIN), onec_party(other.onec_ref, "Лишний")]
     fresh = onec_party("новый", "По БИН", BIN)
-    ledger._parties(lambda entity: {PARTIES: [*rows, fresh]}[entity], Base.MAIN)
+    ledger._parties(lambda entity: {PARTIES: [*rows, fresh], DEBTS: []}[entity], Base.MAIN)
     row.refresh_from_db()
     assert row.client_id == cafe.pk  # человек сказал своё: БИН другой карточки связь не меняет
     assert Counterparty.objects.get(onec_ref="новый").client_id == stranger.pk

@@ -1,16 +1,36 @@
 // Место в CRM стоит в адресе страницы: «#/clients/risk» (D-201). «Назад» браузера и жест телефона
 // закрывают верхнее окно, затем возвращают прошлое место. Обновление страницы место не теряет.
+// Открытая запись стоит в адресе номером: «#/orders/list/order-325» (T73, D-315). Имени и телефона
+// клиента в нём нет.
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 
-export type Place = { section: string; view: string };
+// Записи, у которых есть адрес, и раздел, в котором ссылка их открывает.
+const HOMES = { order: "orders", client: "clients", deal: "clients", claim: "claims" } as const;
+export type Card = { kind: keyof typeof HOMES; id: number };
+export type Place = { section: string; view: string; card?: Card };
+
+const CARD = Object.keys(HOMES).join("|");
+const PLACE = new RegExp(`^#/([a-z_]+)(?:/([a-z0-9_]+))?(?:/(${CARD})-([1-9][0-9]{0,8}))?$`);
 
 export function readPlace(hash: string): Place | null {
-  const found = /^#\/([a-z_]+)(?:\/([a-z0-9_]+))?$/.exec(hash);
-  return found ? { section: found[1], view: found[2] ?? "" } : null;
+  const found = PLACE.exec(hash);
+  if (!found) return null;
+  const place: Place = { section: found[1], view: found[2] ?? "" };
+  if (found[3]) place.card = { kind: found[3] as Card["kind"], id: Number(found[4]) };
+  return place;
 }
 
-export function placeHash({ section, view }: Place): string {
-  return view ? `#/${section}/${view}` : `#/${section}`;
+const sameCard = (one?: Card, two?: Card) =>
+  one !== undefined && one.kind === two?.kind && one.id === two.id;
+
+export function placeHash({ section, view, card }: Place): string {
+  return [`#/${section}`, view, card && `${card.kind}-${card.id}`].filter(Boolean).join("/");
+}
+
+// Ссылка для коллеги: раздел записи, а не тот, из которого её открыли.
+export function cardLink(card: Card): string {
+  const { origin, pathname } = window.location;
+  return `${origin}${pathname}${placeHash({ section: HOMES[card.kind], view: "", card })}`;
 }
 
 // Запись истории: номер по порядку. layer — запись открытого окна, адрес у неё прежний.
@@ -18,7 +38,7 @@ export function placeHash({ section, view }: Place): string {
 type Mark = { at?: number; layer?: boolean; home?: number } | null;
 // close отвечает false, если окно уже закрыто и ждёт снятия с экрана: шаг «Назад» ему не нужен.
 type Close = () => boolean | void;
-type Layer = { at: number; close: Close };
+type Layer = { at: number; close: Close; card?: Card };
 
 const mark = () => window.history.state as Mark;
 let at = mark()?.at ?? 0;
@@ -26,6 +46,11 @@ let home = mark()?.home ?? at;
 // Место, которое сейчас на экране.
 let shown = "";
 const layers: Layer[] = [];
+// Каркас на экране и слушает «Назад».
+let watching = false;
+// Записи истории, чьё окно человек закрыл крестиком, пока поверх лежала другая запись: меню окна
+// тоже занимает свою. «Назад» проходит их и закрытое окно не открывает.
+const passed = new Map<number, Card>();
 
 // Что человек видел на месте: отборы, раскрытые страницы списка, прокрутка (D-252). «Назад»
 // возвращает его к той же строке, а не к началу списка. Хранит только эта вкладка: слова поиска —
@@ -97,9 +122,34 @@ export function scrollBack(boxes: (Element | null)[], top: number): () => void {
 // 20 открытых и закрытых окон — это 1 запись, и «Назад» не нажимают 20 раз.
 const spare = () => Boolean(mark()?.layer) && !layers.some((layer) => layer.at === at);
 
+// Адрес того, что на экране: место и верхняя открытая запись. Окно без адреса (вопрос, выбор
+// товара) оставляет адрес записи под ним.
+function address(): string {
+  const place = readPlace(shown) ?? readPlace(window.location.hash);
+  if (!place) return window.location.hash;
+  const card = layers.filter((layer) => layer.card).at(-1)?.card;
+  return placeHash({ ...place, card });
+}
+
+function rewrite() {
+  // Экран заблокирован: каркас ушёл вместе с окнами. Адрес помнит запись, вход её вернёт.
+  if (!watching) return;
+  const hash = address();
+  if (hash !== window.location.hash) window.history.replaceState(mark(), "", hash);
+}
+
+// Адрес назвал запись: её откроет каркас. Место под окном остаётся без неё: «Назад» закроет окно.
+export function takeCard(): Card | null {
+  const place = readPlace(window.location.hash);
+  if (!place?.card) return null;
+  window.history.replaceState(mark(), "", placeHash({ ...place, card: undefined }));
+  return place.card;
+}
+
 // Записи впереди стёрты, их номера займут другие места.
 function forgetAhead() {
   for (const key of seen.keys()) if (key >= at) seen.delete(key);
+  for (const key of passed.keys()) if (key >= at) passed.delete(key);
 }
 
 // CRM открыли по адресу раздела: у первой записи номера ещё нет, «Назад» приняла бы её за новую.
@@ -119,21 +169,26 @@ function enter(hash: string, layer: boolean) {
 }
 
 // Окно открыто: «Назад» закроет его, а не уйдёт из раздела. Ответ — окно закрыто иначе.
-export function openLayer(close: Close): () => void {
+export function openLayer(close: Close, card?: Card): () => void {
   enter(window.location.hash, true);
-  const layer = { at, close };
+  const layer: Layer = { at, close, card };
   layers.push(layer);
+  rewrite();
   return () => {
     const index = layers.indexOf(layer);
-    if (index >= 0) layers.splice(index, 1);
+    if (index < 0) return;
+    layers.splice(index, 1);
+    // Крестик: запись истории осталась, а окна на экране уже нет — нет его и в адресе.
+    if (card) passed.set(layer.at, card);
+    rewrite();
   };
 }
 
 // Новое место на экране. moved — человек перешёл сам: «Назад» вернёт прошлое место.
 // Иначе экран лишь уточнил представление: запись та же, адрес точнее.
 export function writePlace(place: Place, moved: boolean): void {
-  const hash = placeHash(place);
-  shown = hash;
+  shown = placeHash(place);
+  const hash = moved ? shown : address();
   if (hash === window.location.hash) return;
   if (moved) enter(hash, false);
   else window.history.replaceState({ at, layer: Boolean(mark()?.layer), home }, "", hash);
@@ -153,6 +208,11 @@ export function watchBack(
   leave: () => void = () => undefined,
 ): () => void {
   numberFirst();
+  watching = true;
+  // Каркас встал заново, например после блокировки: место и номер записи называет адрес.
+  at = mark()?.at ?? at;
+  home = mark()?.home ?? at;
+  shown = window.location.hash;
   const step = () => {
     leave();
     // Адрес набрали руками или открыли закладку: браузер сделал запись без номера. Это новое место.
@@ -173,25 +233,44 @@ export function watchBack(
       layers.splice(layers.indexOf(layer), 1);
       if (layer.close() !== false) acted = true;
     }
+    const place = readPlace(window.location.hash);
+    // Запись, которую назвал адрес, открывают, если её окна нет на экране и человек его не закрывал.
+    const known =
+      layers.some((layer) => layer.at === to) ||
+      [...passed].some(([key, card]) => key >= to && sameCard(card, place?.card)) ||
+      (!typed && over.some((layer) => sameCard(layer.card, place?.card)));
+    if (place && known) delete place.card;
     // Шаг назад закрыл окно: экран под ним остаётся, даже если он успел сменить представление.
-    if (acted && near) {
-      if (shown && shown !== window.location.hash) window.history.replaceState(mark(), "", shown);
+    if (acted && near && !place?.card) {
+      if (shown) rewrite();
       return;
     }
-    if (go(readPlace(window.location.hash))) acted = true;
+    shown = window.location.hash;
+    if (go(place)) acted = true;
+    // Окно этой записи закрыто: адрес его больше не называет.
+    rewrite();
     // Запись закрытого окна: на экране ничего не изменилось, шаг человека идёт дальше.
     if (back && !acted) window.history.back();
   };
   window.addEventListener("popstate", step);
-  return () => window.removeEventListener("popstate", step);
+  return () => {
+    watching = false;
+    window.removeEventListener("popstate", step);
+  };
 }
 
 // Окно, меню или диалог поверх места: «Назад» закрывает его, пока on.
 // stayed растёт, когда окно отказалось закрыться: следующий «Назад» снова придёт к нему.
-export function useLayer(on: boolean, close: Close, stayed = 0): void {
+// card — запись, которую показывает окно: она стоит в адресе.
+export function useLayer(on: boolean, close: Close, stayed = 0, card?: Card): void {
   const latest = useRef(close);
   useLayoutEffect(() => {
     latest.current = close;
   });
-  useEffect(() => (on ? openLayer(() => latest.current()) : undefined), [on, stayed]);
+  const { kind, id } = card ?? {};
+  useEffect(
+    () =>
+      on ? openLayer(() => latest.current(), kind && id ? { kind, id } : undefined) : undefined,
+    [on, stayed, kind, id],
+  );
 }
