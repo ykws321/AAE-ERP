@@ -413,6 +413,8 @@ def test_not_a_picture_is_refused(client, make_user, site):
     login(client, make_user, Role.MARKETER)
     answer = client.post(f"{URL}/photos", {"file": io.BytesIO(b"%PDF-1.4 not a picture")})
     assert (answer.status_code, answer.json()) == (422, {"error": "photo_bad"})
+    iphone = client.post(f"{URL}/photos", {"file": io.BytesIO(b"\0\0\0\x18ftypmif1\0\0")})
+    assert (iphone.status_code, iphone.json()) == (422, {"error": "photo_heic"})
     # Пустой файл: раньше ответ говорил «Файл сообщения не найден на сервере» (T62).
     empty = client.post(f"{URL}/photos", {"file": io.BytesIO(b"")})
     assert (empty.status_code, empty.json()) == (422, {"error": "file_required"})

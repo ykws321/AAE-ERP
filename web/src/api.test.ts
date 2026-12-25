@@ -244,6 +244,19 @@ describe("postJson and upload", () => {
     expect(errorText("file_too_big")).toContain(`${UPLOAD_MAX / 1024 / 1024}\u00a0МБ`);
   });
 
+  it("файл поправили после выбора: CRM просит выбрать его заново, а не проверить сеть", async () => {
+    const file = new File(["x"], "компании.csv");
+    // Так отвечает Chrome на файл, который изменили или удалили на диске.
+    const gone = () => Promise.reject(new DOMException("changed", "NotReadableError"));
+    file.slice = () => Object.assign(new Blob(), { arrayBuffer: gone });
+    await expect(upload("/api/v1/clients/imports", file)).rejects.toMatchObject({
+      status: 422,
+      code: "file_changed",
+    });
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(errorText("file_changed")).toContain("Выберите его ещё раз");
+  });
+
   it("gives the code of a refused file", async () => {
     fetchMock.mockResolvedValueOnce(json(422, { error: "xls_not_supported" }));
     const file = new File(["x"], "clients.xls");

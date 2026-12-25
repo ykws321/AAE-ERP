@@ -16,6 +16,16 @@ from django.utils import timezone
 VIEW = frozenset({"application/pdf", "image/jpeg", "image/png", "image/webp"})
 
 
+# Виды HEIC: так снимает iPhone. Файл с телефона на компьютер переносят и под именем .jpg.
+HEIC = {b"heic", b"heix", b"hevc", b"hevx", b"heim", b"heis", b"mif1", b"msf1"}
+
+
+def is_heic(name: str, data: bytes) -> bool:
+    """Фото iPhone: Chrome и Windows его не показывают. «Файл не фото» о нём сказать нельзя."""
+    named = name.lower().endswith((".heic", ".heif"))
+    return named or (data[4:8] == b"ftyp" and data[8:12] in HEIC)
+
+
 def save(folder: str, name: str, data: bytes) -> str:
     """Кладёт файл в папку модуля. Ответ — путь от MEDIA_ROOT для записи в базу."""
     extension = Path(name).suffix.lower()

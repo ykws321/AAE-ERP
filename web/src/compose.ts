@@ -110,6 +110,9 @@ export const PICKS = {
 const KINDS = Object.values(PICKS).join(",").split(",");
 export const canAttach = (name: string) =>
   KINDS.some((ending) => name.toLowerCase().endsWith(ending));
+// Почему файлы не взяты. Фото iPhone (HEIC) — фото: о нём говорим отдельно (T62, круг 112).
+export const attachFault = (names: string[]) =>
+  names.some((name) => /\.hei[cf]$/i.test(name)) ? "photo_heic" : "attachment_type";
 
 // Строка прайса для сообщения: товар, цена выбранного типа и единица.
 // Нет цены этого типа — только название: цену вне прайса подтверждает человек (limits.md, п. 6).

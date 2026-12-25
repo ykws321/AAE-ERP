@@ -25,6 +25,7 @@ import {
 import { postJson, upload } from "../api";
 import {
   addFiles,
+  attachFault,
   canAttach,
   EMOJI,
   fileGroup,
@@ -239,7 +240,8 @@ export default function Composer(props: {
     const good = list.filter((file) => canAttach(file.name));
     const result = addFiles(files, good);
     putFiles(result.files);
-    if (good.length < list.length) props.onError(errorText("attachment_type"));
+    const names = list.map((file) => file.name);
+    if (good.length < list.length) props.onError(errorText(attachFault(names)));
     else props.onError(result.dropped ? t.chat.filesDropped(result.dropped) : "");
   }
 

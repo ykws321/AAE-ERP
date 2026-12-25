@@ -739,6 +739,27 @@ export function MoneyInput({
   );
 }
 
+// Файл в окне с кнопкой отправки. Тот же файл после правки в Excel браузер новым не считает и о
+// выборе молчит: поэтому выбор открыли — прежний файл снят (T62, круг 112).
+export function FilePick(props: {
+  accept: string;
+  required?: boolean;
+  onPick: (file: File | null) => void;
+}) {
+  return (
+    <input
+      type="file"
+      accept={props.accept}
+      required={props.required}
+      onClick={(event) => {
+        event.currentTarget.value = "";
+        props.onPick(null);
+      }}
+      onChange={(event) => props.onPick(event.target.files?.[0] ?? null)}
+    />
+  );
+}
+
 // acted — ответ на нажатие в строке списка: он виден и под нижней карточкой (FaultLine).
 export function ErrorLine(props: {
   text: string;

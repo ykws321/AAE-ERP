@@ -94,6 +94,9 @@ def test_claim_goes_through_check_decision_and_execution(client, staff, world):
     assert photo(client, item["id"], "акт.pdf", b"%PDF").json() == {"error": "photo_bad"}
     # От фото только имя: раньше файл сохранялся и стоял в претензии битой картинкой (T62).
     assert photo(client, item["id"], "фото.jpg", b"text").json() == {"error": "photo_bad"}
+    # Фото iPhone с компьютера: «Файл не фото» о нём неправда (T62, круг 112).
+    for name, data in (("IMG_1.HEIC", b"x"), ("IMG_1.jpg", b"\0\0\0\x18ftypheic\0\0\0\0")):
+        assert photo(client, item["id"], name, data).json() == {"error": "photo_heic"}
     picture = client.get(f"{CLAIMS}/{item['id']}/photos/{with_photo['photos'][0]['id']}")
     assert b"".join(picture.streaming_content) == PNG
 

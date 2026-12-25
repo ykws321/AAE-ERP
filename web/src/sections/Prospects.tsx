@@ -23,6 +23,7 @@ import {
   Empty,
   ErrorLine,
   FaultLine,
+  FilePick,
   HeadAction,
   Modal,
   NoteLine,
@@ -625,12 +626,7 @@ function UploadWindow(props: { criteria: ProspectCriteria; onClose: () => void }
         <p className="form-hint">{p.uploadHint}</p>
         <label className="field">
           {p.file}
-          <input
-            type="file"
-            required
-            accept=".xlsx,.csv"
-            onChange={(e) => setFile(e.target.files?.[0] ?? null)}
-          />
+          <FilePick accept=".xlsx,.csv" required onPick={setFile} />
         </label>
         <label className="field">
           {p.fileCity}
@@ -641,7 +637,7 @@ function UploadWindow(props: { criteria: ProspectCriteria; onClose: () => void }
         {error && <ErrorLine text={error} />}
         <div className="actions">
           <button className="primary" type="submit" disabled={busy || !file}>
-            {p.uploadRun}
+            {busy ? t.sendingFile(1, 1) : p.uploadRun}
           </button>
         </div>
       </form>

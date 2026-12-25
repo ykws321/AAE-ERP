@@ -4,15 +4,14 @@
 Правило: текст из файла не теряется. Что система не поняла, она кладёт в заметку.
 """
 
-import csv
 import hashlib
-import io
 import re
 import unicodedata
 from dataclasses import asdict, dataclass, field
 from datetime import date, datetime
 
-from config.text import ascii_digits, file_text, fold, number_text
+from config import tables
+from config.text import ascii_digits, fold, number_text
 
 MAX_ROWS = 20_000
 MAX_SCAN = 200_000  # столько строк книги читаем, вместе с пустыми
@@ -140,10 +139,6 @@ def cell_text(value) -> str:
     return str(value).translate(CHAR_FIX).strip()
 
 
-def _values(sheet):
-    return sheet.iter_rows(values_only=True)
-
-
 @dataclass
 class Sheet:
     name: str
@@ -154,23 +149,10 @@ def read_book(data: bytes, file_name: str) -> list[Sheet]:
     """Читает .xlsx или .csv. Отдаёт листы с непустыми строками и их номерами в файле."""
     lowered = file_name.lower()
     if lowered.endswith(".xlsx"):
-        from openpyxl import load_workbook
-
-        try:
-            book = load_workbook(io.BytesIO(data), read_only=True, data_only=True)
-        except Exception as problem:  # любой сбой чтения значит плохой файл
-            raise TableError("bad_file") from problem
-        sources = [
-            (sheet.title.strip(), (list(map(cell_text, row)) for row in _values(sheet)))
-            for sheet in book.worksheets
-        ]
+        sources = [(name, (list(map(cell_text, row)) for row in rows))
+                   for name, rows in tables.excel(data)]  # fmt: skip
     elif lowered.endswith(".csv"):
-        text = file_text(data)
-        if text is None:
-            raise TableError("bad_file")
-        delimiter = max(";,\t", key=text.split("\n", 1)[0].count)
-        reader = csv.reader(io.StringIO(text), delimiter=delimiter)
-        sources = [("", ([cell_text(cell) for cell in row] for row in reader))]
+        sources = [("", (list(map(cell_text, row)) for row in tables.comma(data)))]
     elif lowered.endswith(".xls"):
         raise TableError("xls_not_supported")
     else:

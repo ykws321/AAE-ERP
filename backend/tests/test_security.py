@@ -217,6 +217,17 @@ def test_photo_is_known_by_its_first_bytes(data, photo):
     assert channels.check_upload("x.txt", data)[1] == "text/plain"
 
 
+def test_iphone_photo_is_told_apart_from_a_video():
+    """У HEIC и MP4 1 начало «ftyp»: различает их следующее слово (T62, круг 112)."""
+    box = b"\0\0\0\x18ftyp"
+    assert channels.check_upload("ролик.mp4", box + b"mp42\0\0") == ("ролик.mp4", "video/mp4")
+    assert channels.check_upload("голос.m4a", box + b"M4A \0\0")[0] == "голос.m4a"
+    for name, data in (("IMG.jpg", box + b"heic\0\0"), ("IMG.HEIC", b"x"), ("a.heif", b"x")):
+        with pytest.raises(ApiProblem) as problem:
+            channels.check_upload(name, data)
+        assert problem.value.code == "photo_heic"
+
+
 def test_browser_opens_only_pictures_sound_and_video():
     """Остальные файлы браузер скачивает: HTML клиента не откроется на странице CRM."""
     assert {kind.split("/")[0] for kind in chat_api.INLINE} == {"image", "audio", "video"}

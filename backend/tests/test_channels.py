@@ -1667,6 +1667,7 @@ def test_employee_sends_a_file_from_the_system(client, staff, gw, settings, monk
     refused(post("без расширения", b"x"), "attachment_type")
     refused(post("Пусто.pdf", b""), "file_required")
     refused(post("Не фото.jpg", b"text"), "photo_bad")
+    refused(post("IMG_1.heif", b"x"), "photo_heic")
     refused(post("Прайс.pdf", caption="х" * 4001), "too_long")
     limit = service.MAX_UPLOAD
     monkeypatch.setattr(service, "MAX_UPLOAD", 10)
