@@ -1736,6 +1736,10 @@ MUTATIONS = [
         "    order.reserved_until, order.refund_asked_at = None, None\n",
         "    order.reserved_until = None\n",
     ),
+    # Уведомление на устройство (D-314): закрытый вход молчит, чужой адрес не проходит.
+    ("apps/alerts/service.py", "        login__ended_at=None,\n", ""),
+    ("apps/alerts/service.py", "HOURS = (8, 20)", "HOURS = (0, 24)"),
+    ("apps/alerts/webpush.py", "        and HOST.fullmatch(host) is not None\n", ""),
     # Отказ и возвращение клиента (D-313): прежний менеджер, срок, чужая сделка.
     (
         "apps/deals/service.py",

@@ -81,6 +81,7 @@ INSTALLED_APPS = [
     "apps.demand",
     "apps.plans",
     "apps.telegram",
+    "apps.alerts",
     "apps.summary",
     "apps.reports",
     "apps.ledger",

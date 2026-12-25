@@ -1808,6 +1808,33 @@ p.note {
   margin: 0 16px 12px;
   font-size: var(--t-s);
 }
+/* «Включить уведомления» (T67): текст, под ним кнопка-ссылка, крестик у края. */
+.alerts-hint {
+  display: flex;
+  flex: none;
+  gap: 8px;
+  align-items: flex-start;
+  padding: 4px 4px 0 12px;
+  margin: 0 16px 12px;
+  font-size: var(--t-s);
+  background: var(--surface-2);
+  border-radius: var(--r-m);
+}
+.alerts-hint > svg {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  margin-top: 8px;
+}
+.alerts-hint > div {
+  flex: 1 1 auto;
+  min-width: 0;
+  padding-top: 7px;
+}
+.alerts-hint .link {
+  display: block;
+  padding: 6px 0 8px;
+}
 .inbox-head {
   display: flex;
   flex-wrap: wrap;

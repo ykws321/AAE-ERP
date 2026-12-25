@@ -80,6 +80,7 @@ import {
   useFilesDue,
   useOnecSince,
   useReveal,
+  useAlertsHere,
   useUnread,
 } from "./hooks";
 import {
@@ -984,6 +985,7 @@ function Shell(props: { me: Me; newer: string; onRenew: () => void; onLogout: ()
   const canCheck = me.actions.includes("payments.check") && me.menu.includes("payments");
   const canChat = me.menu.includes("chat") && me.actions.includes("chat.work");
   const [unread, tellUnread] = useUnread(section !== "chat", canChat);
+  useAlertsHere(me, canChat, section === "chat", unread, () => pick("chat"));
   const claims = useClaimsWait(!me.viewed && me.menu.includes("claims"));
   const keepsFiles = me.menu.includes("documents") && me.actions.includes("library.edit");
   const files = useFilesDue(!me.viewed && keepsFiles);

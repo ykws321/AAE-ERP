@@ -1,7 +1,9 @@
 // Служебный файл для установки приложения. Данные он не кэширует: каждый запрос идёт на сервер,
 // и сотрудник всегда видит свежее.
-// Ещё он отвечает, когда CRM не открылась (T62): адрес работает только в сети офиса, и без неё
-// человек видел ошибку браузера. Слова и цвета лежат здесь: ни один файл CRM в этот миг не придёт.
+// Ещё он показывает «Новое сообщение», когда CRM закрыта (T67): сигнал сервера пуст, имени и
+// текста клиента в нём нет. И отвечает, когда CRM не открылась (T62): адрес работает только в сети
+// офиса, и без неё человек видел ошибку браузера. Слова и цвета лежат здесь: ни один файл CRM в
+// этот миг не придёт.
 const WAIT_MS = 12000;
 
 const PAGE = `<!doctype html>
@@ -72,4 +74,29 @@ self.addEventListener("fetch", (event) => {
   // Только сама страница CRM. Данные, файлы и консоль сервера идут мимо.
   const { mode, url } = event.request;
   if (mode === "navigate" && new URL(url).pathname === "/") event.respondWith(open(event.request));
+});
+
+self.addEventListener("push", (event) => {
+  event.waitUntil(
+    self.registration.showNotification("Новое сообщение", {
+      body: "Клиент ждёт ответа в CRM",
+      icon: "/icon-192.png",
+      tag: "chat", // второе уведомление встаёт на место первого
+      renotify: true,
+    }),
+  );
+});
+
+// Нажали на уведомление: открытая CRM выходит вперёд и показывает «Сообщения», закрытая —
+// открывается на них.
+async function toChat() {
+  const pages = await self.clients.matchAll({ type: "window" });
+  const page = pages.find((item) => item.focused) ?? pages[0];
+  if (!page) return self.clients.openWindow("/#/chat");
+  page.postMessage({ open: "chat" });
+  return page.focus();
+}
+self.addEventListener("notificationclick", (event) => {
+  event.notification.close();
+  event.waitUntil(toChat());
 });

@@ -330,6 +330,11 @@ def active_user(user_id) -> User | None:
     return User.objects.filter(pk=user_id, is_active=True).first()
 
 
+def working(user_ids, *, since) -> set[int]:
+    """Кто из этих людей работает в CRM сейчас: последнее действие позже since (T67)."""
+    return sessions.active(user_ids, since)
+
+
 def totp_start(user: User) -> dict:
     """Новый ключ для приложения кодов. Ключ работает после первого верного кода."""
     secret = totp.new_secret()

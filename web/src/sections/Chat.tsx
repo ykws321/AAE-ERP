@@ -62,6 +62,7 @@ import type {
 } from "../types";
 import { draftText, keepDraft } from "../typed";
 import { ErrorLine, ListMore, PageTitle, Reading } from "../ui";
+import { AlertsHint } from "./AlertsPart";
 import Composer from "./Composer";
 import DraftPanel from "./DraftPanel";
 import ForwardWindow from "./ForwardWindow";
@@ -1251,6 +1252,7 @@ export default function Chat({ me, start = FROM_MENU }: { me: Me; start?: ChatSt
                 </select>
               </div>
             )}
+            {!me.viewed && !noNumbers && <AlertsHint who={me.id} />}
             {error && <ErrorLine text={error} onRetry={reload} />}
             {/* Тихий список читался как «никто не пишет», а у номера не было связи (T62). */}
             {channels?.items.map(
