@@ -31,9 +31,10 @@ import {
   Users,
   Wallet,
   Warehouse,
+  X,
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
-import { formatCount, fullName } from "./format";
+import { DOT, formatCount, fullName } from "./format";
 import { browserStore } from "./browser";
 import {
   ApiError,
@@ -98,8 +99,10 @@ import {
 } from "./place";
 import type { Card, Place } from "./place";
 import { findable } from "./find";
+import { canWrite, rightsNews } from "./rights";
+import type { RightsNews } from "./rights";
 import type { Go } from "./find";
-import { forgetTyped, typedNow, watchLeaving } from "./typed";
+import { forgetTyped, same, typedNow, watchLeaving } from "./typed";
 import Access from "./sections/Access";
 import Agent from "./sections/Agent";
 import Audit from "./sections/Audit";
@@ -251,7 +254,8 @@ export default function App() {
   // Кто вошёл на самом деле. Другой человек — чужие данные уходят с экрана, вкладка грузит своё.
   const settle = useCallback((me: Me) => {
     if (owner.current !== null && owner.current !== me.id) reopen();
-    else setState((now) => (now.kind === "user" ? now : { kind: "user", me }));
+    // Права того же человека могли смениться: новый ответ доходит до экрана, прежний его не трогает.
+    else setState((now) => (now.kind === "user" && same(now.me, me) ? now : { kind: "user", me }));
   }, []);
 
   // Действия человека продлевают сессию. Простой проверяет сервер: он и решает, закрыть ли экран.
@@ -941,6 +945,11 @@ function Shell(props: { me: Me; newer: string; onRenew: () => void; onLogout: ()
     [section, leaveHere, closeCards],
   );
   const [error, setError] = useState("");
+  // Права сменили, пока CRM открыта (T62, круг 106). Убрали раздел или кнопку — окна закрываются,
+  // место читается заново, из закрытого раздела человек попадает на главный экран.
+  const [news, setNews] = useState<(RightsNews & { typed: boolean }) | null>(null);
+  const [rightsTurn, setRightsTurn] = useState(0);
+  const known = useRef(first);
 
   // Представление, с которого раздел открывается: экран дня открывает воронку (S49).
   const [startView, setStartView] = useState<string | null>(startPlace?.view || null);
@@ -958,6 +967,18 @@ function Shell(props: { me: Me; newer: string; onRenew: () => void; onLogout: ()
     },
     [section, views, closeCards],
   );
+  useEffect(() => {
+    if (known.current === first) return;
+    const changed = rightsNews(known.current, first);
+    known.current = first;
+    setMe(first);
+    if (!changed) return;
+    setNews({ ...changed, typed: changed.less && typedNow() });
+    if (!changed.less) return;
+    closeCards();
+    setRightsTurn((value) => value + 1);
+    if (!first.menu.includes(section)) show(first.menu[0] ?? "");
+  }, [first, section, show, closeCards]);
   // Представление выбрал человек: «Назад» вернёт прошлое. Раздел сменил его сам — не вернёт.
   const byHand = useRef(false);
   // Переход человека: «Назад» вернёт его к той же строке (D-252).
@@ -1068,7 +1089,7 @@ function Shell(props: { me: Me; newer: string; onRenew: () => void; onLogout: ()
   const entries = railEntries(me.menu);
   const title = pageTitle(views, sectionName(section, me.role));
   const canCheck = me.actions.includes("payments.check") && me.menu.includes("payments");
-  const canChat = me.menu.includes("chat") && me.actions.includes("chat.work");
+  const canChat = canWrite(me);
   const [unread, tellUnread] = useUnread(section !== "chat", canChat);
   useAlertsHere(me, canChat, section === "chat", unread, () => pick("chat"));
   const claims = useClaimsWait(!me.viewed && me.menu.includes("claims"));
@@ -1115,7 +1136,10 @@ function Shell(props: { me: Me; newer: string; onRenew: () => void; onLogout: ()
           там стоит полоса «Вы смотрите экран …», и отметить оплату всё равно нельзя.
           Полоса 1: новая версия CRM важнее, оплаты напомнят о себе после обновления. */}
           {!me.viewed && newer && <NewVersion build={newer} />}
-          {!me.viewed && !newer && canCheck && (
+          {!me.viewed && !newer && news && (
+            <RightsBand news={news} role={me.role} onHide={() => setNews(null)} />
+          )}
+          {!me.viewed && !newer && !news && canCheck && (
             <PayReminder
               who={me.id}
               away={section === "payments"}
@@ -1214,7 +1238,7 @@ function Shell(props: { me: Me; newer: string; onRenew: () => void; onLogout: ()
             <CardTurn.Provider value={cardTurn}>
               <MenuCodes.Provider value={me.menu}>
                 <PageHeading.Provider value={title}>
-                  <OpenDialog.Provider value={openDialog}>
+                  <OpenDialog.Provider value={canChat ? openDialog : null}>
                     <OpenSection.Provider value={pick}>
                       <OpenClient.Provider
                         value={me.menu.includes("clients") ? setClientOpen : null}
@@ -1225,7 +1249,10 @@ function Shell(props: { me: Me; newer: string; onRenew: () => void; onLogout: ()
                           <GoView.Provider value={goView}>
                             <ViewsSlot.Provider value={setViews}>
                               <StartView.Provider value={startView}>
-                                <main className={pageClass(section)} key={`${section}|${listTurn}`}>
+                                <main
+                                  className={pageClass(section)}
+                                  key={`${section}|${listTurn}|${rightsTurn}`}
+                                >
                                   {/* Склад (S64): отметки без связи ждут и уходят на сервер в любом разделе. */}
                                   {!me.viewed && me.actions.includes("orders.ship") && (
                                     <StockOutbox who={me.id} />
@@ -1252,7 +1279,7 @@ function Shell(props: { me: Me; newer: string; onRenew: () => void; onLogout: ()
                                     </TellUnread.Provider>
                                   )}
                                   {section === "console" && <Console />}
-                                  {section === "agent" && <Agent me={me} />}
+                                  {section === "agent" && <Agent />}
                                   {section === "documents" && <Documents me={me} />}
                                   {section === "prices" && <Prices me={me} />}
                                   {section === "orders" && <Orders me={me} />}
@@ -1400,6 +1427,41 @@ function NewVersion({ build }: { build: string }) {
       </p>
       <button type="button" className="ghost compact" onClick={() => reload(build)}>
         {t.shell.newVersionTake}
+      </button>
+    </div>
+  );
+}
+
+// Руководитель сменил права (S97, T37): что закрыто и что открыто. Меню уже новое.
+function RightsBand(props: {
+  news: RightsNews & { typed: boolean };
+  role: string;
+  onHide: () => void;
+}) {
+  const { closed, opened, typed } = props.news;
+  const names = (codes: string[]) => codes.map((code) => sectionName(code, props.role));
+  const s = t.shell;
+  const parts = [
+    closed.length > 0 && s.rightsClosed(names(closed)),
+    opened.length > 0 && s.rightsOpened(names(opened)),
+    closed.length + opened.length === 0 && s.rightsButtons,
+    typed && s.rightsTyped,
+  ].filter(Boolean);
+  return (
+    <div className="top-band" role="status">
+      <KeyRound aria-hidden="true" />
+      <p>
+        <b>{s.rights}</b>
+        <small>{parts.join(DOT)}</small>
+      </p>
+      <button
+        type="button"
+        className="icon-button"
+        aria-label={s.rightsHide}
+        title={s.rightsHide}
+        onClick={props.onHide}
+      >
+        <X aria-hidden="true" />
       </button>
     </div>
   );

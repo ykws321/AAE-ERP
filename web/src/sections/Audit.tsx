@@ -29,14 +29,14 @@ const PAGE = 50;
 const a = t.audit;
 
 // Запись о заказе, клиенте или диалоге ведёт к нему. Раздела у сотрудника нет — ссылки нет.
-function ObjectLink({ row, chat }: { row: AuditRow; chat: boolean }) {
+function ObjectLink({ row }: { row: AuditRow }) {
   const openOrder = useContext(OpenOrder);
   const openClient = useContext(OpenClient);
   const openDialog = useContext(OpenDialog);
   const target = objectTarget(row);
   if (!target) return null;
   const [kind, id] = target;
-  const open = { order: openOrder, client: openClient, dialog: chat ? openDialog : null }[kind];
+  const open = { order: openOrder, client: openClient, dialog: openDialog }[kind];
   if (!open) return null;
   return (
     <button className="link" type="button" onClick={() => open(id)}>
@@ -45,7 +45,7 @@ function ObjectLink({ row, chat }: { row: AuditRow; chat: boolean }) {
   );
 }
 
-function Row({ row, chat }: { row: AuditRow; chat: boolean }) {
+function Row({ row }: { row: AuditRow }) {
   const [open, setOpen] = useState(false);
   const details = detailRows(row.data);
   const Icon = open ? ChevronDown : ChevronRight;
@@ -75,7 +75,7 @@ function Row({ row, chat }: { row: AuditRow; chat: boolean }) {
               ))}
             </dl>
           )}
-          <ObjectLink row={row} chat={chat} />
+          <ObjectLink row={row} />
           <p className="muted">
             {[
               row.actor_email && `${t.access.email}: ${row.actor_email}`,
@@ -248,7 +248,7 @@ export default function Audit({ me }: { me: Me }) {
           </div>
           <ul className="audit-list">
             {rows.map((row) => (
-              <Row key={row.id} row={row} chat={me.menu.includes("chat")} />
+              <Row key={row.id} row={row} />
             ))}
           </ul>
         </div>

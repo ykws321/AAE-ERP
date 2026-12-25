@@ -8,7 +8,7 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import type { Me } from "./api";
 import App from "./App";
 import { CLAIMS_MS, claimsMoved } from "./hooks";
-import { OpenDialog } from "./nav";
+import { MenuCodes, OpenDialog } from "./nav";
 import { payDraft, payParts } from "./orders";
 import CarePart from "./sections/CarePart";
 import Claims, { ClaimStart, ClaimWindow } from "./sections/Claims";
@@ -103,7 +103,8 @@ afterEach(async () => {
   vi.useRealTimers();
   vi.unstubAllGlobals();
 });
-const show = (screen: ReactElement) => act(async () => root.render(screen));
+const show = (screen: ReactElement, menu = me().menu) =>
+  act(async () => root.render(createElement(MenuCodes.Provider, { value: menu }, screen)));
 const buttons = (label: string) =>
   [...document.querySelectorAll("button")].filter((item) => item.textContent?.trim() === label);
 const press = (label: string) => act(async () => buttons(label)[0].click());
@@ -210,6 +211,23 @@ test("«Другой товар» не повторяет подпись «То�
   // Без заказа список не стоит: подпись даёт сам поиск.
   await pick(t.claims.order, "");
   expect(text()).toContain(t.claims.product);
+});
+
+test("без раздела «Заказы» претензия не просит заказов, а товар ищут по каталогу", async () => {
+  const start = { me: me(), client: { id: 3, name: "Проба" }, onClose: none };
+  await show(createElement(ClaimStart, start), ["claims"]);
+  expect(field(t.claims.order)).toBeUndefined();
+  expect(document.querySelector('input[type="search"]')).not.toBeNull();
+  await act(async () => root.unmount());
+  root = createRoot(document.body.appendChild(document.createElement("div")));
+  // Претензию начали из заказа 7: он стоит в поле, но состав заказа закрыт.
+  await show(createElement(ClaimStart, { ...start, orderId: 7 }), ["claims"]);
+  expect(field(t.claims.order).querySelector("select")!.value).toBe("7");
+  expect(net.gets.filter(([path]) => path.startsWith("/orders"))).toEqual([]);
+  await write(t.claims.problem, "Комки");
+  net.answer["/claims"] = claim();
+  await press(t.claims.create);
+  expect(net.posts[0][1]).toMatchObject({ client_id: 3, order_id: 7, problem: "Комки" });
 });
 
 test("карточка клиента: «Новая претензия» стоит и без прежних претензий", async () => {

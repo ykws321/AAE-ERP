@@ -255,7 +255,7 @@ test("запись из карточки клиента: товар, колич�
   await press(t.waits.add);
   const save = () => buttons(t.demand.waitSave)[0];
   expect(save().disabled).toBe(true); // товар не выбран
-  net.reads["/products"] = { items: [{ id: 9, name: "Какао", unit: "кг" }], total: 1 };
+  net.reads["/products/pick"] = [{ id: 9, code: "9", name: "Какао", unit: "кг" }];
   vi.useFakeTimers();
   await type(t.claims.findProduct, "какао");
   await act(async () => vi.advanceTimersByTimeAsync(1000));

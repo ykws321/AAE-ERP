@@ -4,7 +4,6 @@ import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
 import type { Root } from "react-dom/client";
 import { afterEach, expect, test, vi } from "vitest";
-import type { Me } from "./api";
 import { StartView } from "./nav";
 import css from "./sections.css?raw";
 import { t } from "./strings";
@@ -29,9 +28,8 @@ afterEach(async () => {
 
 test("«Расход»: скилл и день слева, запросы и токены справа — в шапке и в строках", async () => {
   const { default: Agent } = await import("./sections/Agent");
-  const me = { menu: ["agent"], actions: [], role: "platform_owner" } as unknown as Me;
   root = createRoot(document.body.appendChild(document.createElement("div")));
-  const screen = createElement(Agent, { me });
+  const screen = createElement(Agent);
   await act(async () => root.render(createElement(StartView.Provider, { value: "costs" }, screen)));
   const table = document.querySelector(".rows.figures")!;
   const names = (row: Element) => [...row.children].map((cell) => cell.className);

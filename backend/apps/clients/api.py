@@ -8,7 +8,7 @@ from django.utils import timezone
 from ninja import File, Query, Router, Schema
 from ninja.files import UploadedFile
 
-from apps.accounts.permissions import has_action, require_action, require_section
+from apps.accounts.permissions import has_action, require_action, require_section, sections_of
 from apps.accounts.service import person_name, person_names, sellers
 from apps.audit.service import record
 from apps.channels import service as channels
@@ -223,6 +223,26 @@ def list_clients(
         "managers": managers,
         "items": [_client(request.user, item, facts, (risk or {}).get(item.id)) for item in items],
     }
+
+
+class PickOut(Schema):
+    id: int
+    name: str
+    city: str
+
+
+@router.get("/pick", response=list[PickOut])
+@require_section("clients", "orders", "claims")
+def pick_client(request, q: str = ""):
+    """Подбор 1 клиента в окне: новый заказ, новая претензия, карточка покупателю 1С.
+
+    Видит тот, у кого есть раздел «Клиенты», и тот, кто заводит заказ или претензию (D-329).
+    Директор связывает покупателей 1С с карточками, но заказов не ведёт."""
+    user = request.user
+    makes = has_action(user, "orders.work") or has_action(user, "claims.create")
+    if not makes and "clients" not in sections_of(user):
+        raise ApiProblem(403, "forbidden")
+    return service.pick(q)
 
 
 @router.post("/imports", response=ImportOut)

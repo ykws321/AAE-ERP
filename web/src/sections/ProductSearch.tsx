@@ -1,9 +1,8 @@
 import { useState } from "react";
 import { Plus, Search } from "lucide-react";
-import { getJson } from "../api";
-import { useSearch, PICK } from "../hooks";
+import { pickProducts, useSearch, PICK } from "../hooks";
 import { t } from "../strings";
-import type { Product, ProductPage } from "../types";
+import type { ProductRef } from "../types";
 import { SearchCut, SearchNote } from "../ui";
 
 const c = t.claims;
@@ -12,12 +11,10 @@ const c = t.claims;
 export default function ProductSearch(props: {
   nested?: boolean;
   value: { name: string } | null | undefined;
-  onPick: (row: Product | null) => void;
+  onPick: (row: ProductRef | null) => void;
 }) {
   const [text, setText] = useState("");
-  const search = useSearch<Product>(text, (q) =>
-    getJson<ProductPage>("/api/v1/products", { q, limit: PICK.few }).then((page) => page.items),
-  );
+  const search = useSearch<ProductRef>(text, pickProducts);
 
   return (
     <div className="field">

@@ -84,6 +84,17 @@ class ProductPage(Schema):
     stock_at: datetime | None
 
 
+@router.get("/pick", response=list[ProductRef])
+@require_section("products", "orders", "claims", "samples", "documents", "catalog_queue")
+def pick_products(request, q: str = "", limit: int = Query(8, ge=1, le=service.PICK_ROWS)):
+    """Подбор 1 товара в окне: претензия, образец, лист ожидания, документ, сверка прайса, замена.
+
+    Раздел «Товары» у человека бывает снят (S97), а товар он выбирает в своём окне (D-329).
+    Ответ — название и код, без цены и остатка: их показывает раздел «Товары»."""
+    items, _ = service.search_products(q, limit=limit)
+    return items
+
+
 @router.get("", response=ProductPage)
 @require_section("products")
 def list_products(

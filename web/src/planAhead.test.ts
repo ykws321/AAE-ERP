@@ -660,11 +660,8 @@ describe("агент замолчал сам", () => {
       items: [card(more)],
       ...{ readiness: [], cross: [], channels: [], own: [], can_edit },
     };
-    const me = { id: 4, menu, actions: [] } as unknown as Me;
-    await show(
-      createElement(OpenDialog, { value: went }, createElement(Agent, { me })),
-      "launches",
-    );
+    const value = menu.includes("chat") ? went : null;
+    await show(createElement(OpenDialog, { value }, createElement(Agent)), "launches");
   };
   const note = () => clean(document.querySelector(".pause-note")!.textContent!);
 

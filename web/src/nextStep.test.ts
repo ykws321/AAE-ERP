@@ -174,7 +174,9 @@ const typed = async (value: string, next: string) => {
 const cross = async () => {
   const ask = vi.fn(async () => false);
   setAsker(ask);
-  await act(async () => document.querySelector<HTMLElement>("dialog .modal-head button:last-of-type")!.click());
+  await act(async () =>
+    document.querySelector<HTMLElement>("dialog .modal-head button:last-of-type")!.click(),
+  );
   return ask.mock.calls.length;
 };
 
@@ -361,7 +363,7 @@ test("сайт: старые цены названы, 3 товара по име
 
 // «0,5 кг» образца — обычный ввод, а сервер понимает только точку: заявка не уходила.
 test("заявка на образцы понимает «0,5» и «1 000»", async () => {
-  net.reads["/products"] = { items: [{ id: 9, name: "Проба", unit: "кг" }], total: 1 };
+  net.reads["/products/pick"] = [{ id: 9, code: "9", name: "Проба", unit: "кг" }];
   await show(SampleForm, { dealId: 5, onClose: () => undefined });
   const find = document.querySelector<HTMLInputElement>("input[type=search]")!;
   await put(find, "проба");

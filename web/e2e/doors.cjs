@@ -2,6 +2,8 @@
 // каждую кнопку раздела и его окон и снимает то, что открылось: форму, меню, подтверждение,
 // строку ошибки. Записи не уходят: каждый запрос, кроме чтения, обход обрывает сам. После отказа
 // и ошибка, и сама кнопка должны быть на экране: иначе человек не видит, что не прошло.
+// В поиск каждого окна обход печатает текст: ответ «нет доступа» значит, что окно роли открыто,
+// а выбрать в нём нечего.
 // node e2e/doors.cjs <адрес> <почта> <файл пароля> <папка> <ШxВ> [light|dark] [разделы]
 const fs = require("fs");
 const path = require("path");
@@ -43,6 +45,14 @@ const DOORS = "button, select:not(form *), input[type=checkbox]:not(form *)";
       return route.continue();
     if (!QUEUED.test(request.url())) stopped += 1;
     return route.abort();
+  });
+  // Чтение, на которое у роли нет права: кнопка или поиск есть, а данных за ними не будет.
+  const closed = new Set();
+  let trailNow = "";
+  page.on("response", (answer) => {
+    if (!entered || answer.status() !== 403) return;
+    const { pathname } = new URL(answer.url());
+    closed.add(`${trailNow}: ${pathname.replace("/api/v1", "").replace(/\d+/g, "N")}`);
   });
   const crashes = [];
   page.on("pageerror", (error) => crashes.push(error.message.slice(0, 160)));
@@ -94,6 +104,7 @@ const DOORS = "button, select:not(form *), input[type=checkbox]:not(form *)";
 
   const settle = () => calm();
   const open = async (hash) => {
+    trailNow = hash;
     await page.goto(`${base}?r=${Math.random()}${hash}`);
     await page.locator("main.page h1").first().waitFor({ state: "attached" });
     await settle();
@@ -177,6 +188,21 @@ const DOORS = "button, select:not(form *), input[type=checkbox]:not(form *)";
       return gone.join(" и ");
     });
 
+  // Поиск верхнего окна: слово в 3 буквы и снова пустое поле.
+  const lookUp = async () => {
+    const box = page.locator("dialog[open]").last();
+    const field = box.locator("input[type=search]:enabled:visible").first();
+    if (!(await field.count())) return;
+    looked += 1;
+    await field.fill("про");
+    await page.waitForTimeout(400);
+    await settle();
+    await field.fill("");
+    await page.waitForTimeout(400);
+    await settle();
+  };
+  let looked = 0;
+
   const report = [];
   // Охват: сколько представлений обход увидел в каждом разделе.
   const covered = [];
@@ -221,6 +247,8 @@ const DOORS = "button, select:not(form *), input[type=checkbox]:not(form *)";
       if (!first && JSON.stringify(await state()) !== JSON.stringify(start)) await back();
       first = false;
       const before = stopped;
+      const name = `${trail} → ${one.card ? "карточка" : one.text}`;
+      trailNow = name;
       // Фильтр, выбранный шагом раньше, мог убрать карточки: возврат к началу и вторая попытка.
       if (!(await press(one))) {
         await back();
@@ -233,7 +261,6 @@ const DOORS = "button, select:not(form *), input[type=checkbox]:not(form *)";
       }
       pressed += 1;
       const now = await state();
-      const name = `${trail} → ${one.card ? "карточка" : one.text}`;
       if (stopped > before && now.errors <= start.errors) silent.push(name);
       if (now.hash !== start.hash && now.windows <= start.windows) continue;
       const grown = now.windows > start.windows;
@@ -250,6 +277,7 @@ const DOORS = "button, select:not(form *), input[type=checkbox]:not(form *)";
         if (gone) hidden.push(`${name}: ${gone}`);
       }
       await shoot(code, name);
+      if (grown) await lookUp();
       if (depth >= 2 || (!grown && now.layers <= start.layers)) continue;
       await walk(code, name, depth + 1, async () => {
         await back();
@@ -286,10 +314,11 @@ const DOORS = "button, select:not(form *), input[type=checkbox]:not(form *)";
   );
   if (covered.length) console.log(`представлений: ${covered.join(", ")}`);
   console.log(
-    `отказов проверено ${refused}, не видно на экране ${hidden.length}, молчат ${silent.length}, вопросов ${asked.size}`,
+    `отказов проверено ${refused}, не видно на экране ${hidden.length}, молчат ${silent.length}, вопросов ${asked.size}, поисков в окнах ${looked}, без права ${closed.size}`,
   );
   for (const line of hidden) console.log("НЕ ВИДНО", line);
   for (const line of silent) console.log("МОЛЧИТ", line);
+  for (const line of closed) console.log("НЕТ ДОСТУПА", line);
   for (const line of new Set(lostDoors)) console.log("НЕ НАЙДЕНА", line);
   for (const line of new Set(crashes)) console.log("СБОЙ", line);
   await browser.close();

@@ -217,6 +217,12 @@ def search_clients(
     return page, total
 
 
+def pick(query: str) -> list[dict]:
+    """Строки подбора клиента в окне: номер, название, город."""
+    rows, _ = search_clients(query, limit=PICK_ROWS)
+    return [{"id": row.pk, "name": row.name, "city": row.city} for row in rows]
+
+
 def cities() -> list[str]:
     """Города клиентов для фильтра списка."""
     names = Client.objects.exclude(city="").values_list("city", flat=True)

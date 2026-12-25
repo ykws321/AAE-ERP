@@ -14,11 +14,12 @@ import {
   useSearch,
   useSize,
   PICK,
+  pickProducts,
 } from "../hooks";
 import { useViews, useStartView } from "../nav";
 import { t } from "../strings";
 import { windowSaved } from "../typed";
-import type { Product, ProductPage, SamplePage, SampleRequest } from "../types";
+import type { ProductRef, SamplePage, SampleRequest } from "../types";
 import {
   Empty,
   ErrorLine,
@@ -412,15 +413,13 @@ export function SampleWindow(props: {
   );
 }
 
-type Line = { product: Product; quantity: string };
+type Line = { product: ProductRef; quantity: string };
 
 // Новая заявка на образцы из сделки: товары, количество, заметка для склада.
 export function SampleForm(props: { dealId: number; onClose: (changed: boolean) => void }) {
   const [lines, setLines] = useState<Line[]>([]);
   const [text, setText] = useState("");
-  const search = useSearch<Product>(text, (q) =>
-    getJson<ProductPage>("/api/v1/products", { q, limit: PICK.few }).then((page) => page.items),
-  );
+  const search = useSearch<ProductRef>(text, pickProducts);
   const [note, setNote] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");

@@ -12,6 +12,7 @@ from apps.accounts.models import Role, RoleGrant, SectionOff, User
 from apps.accounts.permissions import actions_of, menu_of
 from apps.accounts.roles import ACTIONS, ALL_SECTIONS, MENU, SECTIONS, actions_for, sections_for
 from apps.audit.models import AuditLog
+from apps.catalog.models import Product
 from apps.clients.models import Client
 from apps.orders.models import Order
 from config.api import api
@@ -485,3 +486,70 @@ def test_switched_off_account_with_a_hidden_section_is_not_switched_on(client, s
     assert not User.objects.get(pk=staff["manager"].pk).is_active
     # Имя меняется: доступа оно не даёт.
     assert post_json(client, url, {"first_name": "Тимур"}).status_code == 200
+
+
+@pytest.mark.parametrize(
+    ("role", "closed", "opens"),
+    [
+        # Директор связывает покупателей 1С с карточками, но заказов не ведёт: подбор молчал.
+        (Role.DIRECTOR, (), True),
+        # Заказ и претензию заводят и без раздела «Клиенты», претензию — и без «Заказов».
+        (Role.MANAGER, ("clients",), True),
+        (Role.MANAGER, ("clients", "orders"), True),
+        (Role.MANAGER, ("clients", "orders", "claims"), False),
+        # Разделы «Заказы» и «Претензии» есть, но клиента эти роли не выбирают.
+        (Role.STOREKEEPER, (), False),
+        (Role.ACCOUNTANT, (), False),
+        (Role.CASHIER, (), False),
+    ],
+)
+def test_client_is_picked_where_a_card_an_order_or_a_claim_is_made(
+    client, make_user, role, closed, opens
+):
+    Client.objects.create(name="Проба подбора", city="Астана")
+    user = make_user(email="pick@example.kz", role=role)
+    for code in closed:
+        SectionOff.objects.create(user=user, code=code)
+    do_login(client, "pick@example.kz")
+    answer = client.get("/api/v1/clients/pick?q=подбора")
+    if opens:
+        assert [(row["name"], row["city"]) for row in answer.json()] == [
+            ("Проба подбора", "Астана")
+        ]
+    else:
+        assert (answer.status_code, answer.json()) == (403, {"error": "forbidden"})
+
+
+@pytest.mark.parametrize(
+    ("role", "closed", "opens"),
+    [
+        (Role.MANAGER, ("products",), True),
+        (Role.MANAGER, ("products", "orders", "claims", "documents"), True),  # остались образцы
+        (Role.MANAGER, ("products", "orders", "claims", "documents", "samples"), False),
+        (Role.CATALOG_KEEPER, ("products", "documents"), True),  # сверка прайса
+        (Role.MARKETER, (), False),
+        (Role.CASHIER, (), False),
+    ],
+)
+def test_product_is_picked_without_the_products_section(client, make_user, role, closed, opens):
+    """Без «Товаров» в претензии и заявке на образец товар было не выбрать (T62, круг 106)."""
+    for number in range(10):
+        Product.objects.create(
+            onec_ref=f"r-{number}", code=f"{number}", name=f"Какао {number}", name_key="какао",
+            unit="кг", synced_at=timezone.now(),
+        )  # fmt: skip
+    user = make_user(email="pick@example.kz", role=role)
+    for code in closed:
+        SectionOff.objects.create(user=user, code=code)
+    do_login(client, "pick@example.kz")
+    answer = client.get("/api/v1/products/pick?q=какао")
+    if not opens:
+        assert (answer.status_code, answer.json()) == (403, {"error": "forbidden"})
+        return
+    rows = answer.json()
+    assert len(rows) == 8
+    # Цену и остаток подбор не отдаёт: их показывает раздел «Товары».
+    assert set(rows[0]) == {"id", "code", "name", "unit"}
+    assert rows[0]["unit"] == "кг"
+    assert len(client.get("/api/v1/products/pick?q=какао&limit=3").json()) == 3
+    assert client.get("/api/v1/products/pick?q=какао&limit=500").status_code == 422

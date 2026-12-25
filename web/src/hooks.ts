@@ -8,6 +8,7 @@ import { CardTurn } from "./nav";
 import { seenValue, useSeen } from "./place";
 import { errorText, t } from "./strings";
 import { typedNow } from "./typed";
+import type { ProductRef } from "./types";
 import type { Fault } from "./ui";
 
 // Значение, которое меняется через паузу после последнего ввода.
@@ -118,6 +119,11 @@ export function useCardClosed(read: () => void) {
 // Сколько строк отдаёт подбор: заказ, прайс и кампания. Числа держит сервер (PICK_ROWS в модулях
 // товаров и клиентов), равенство проверяет test_web_contract. few — подбор внутри формы.
 export const PICK = { products: 20, clients: 8, few: 8 };
+
+// Подбор товара в окне претензии, образца, листа ожидания, документа и сверки прайса. Свой адрес:
+// каталог открывает раздел «Товары», а товар выбирают и там, где этого раздела нет (T62, круг 106).
+export const pickProducts = (q: string) =>
+  getJson<ProductRef[]>("/api/v1/products/pick", { q, limit: PICK.few });
 
 // Поиск в форме начинается со 2-го знака: 1 буква подходит почти всему каталогу.
 const SEARCH_FROM = 2;

@@ -69,6 +69,19 @@ export const t = {
     newVersion: "CRM обновилась",
     newVersionHint: "Откроется этот же раздел",
     newVersionTake: "Обновить",
+    // Права сменили, пока CRM открыта (S97, T37).
+    rights: "Ваши права изменились",
+    rightsClosed: (names: string[]) =>
+      names.length === 1
+        ? `Закрыто: ${quoted(names[0])}`
+        : `Закрыто разделов:\u00a0${formatCount(names.length)}`,
+    rightsOpened: (names: string[]) =>
+      names.length === 1
+        ? `Открыто: ${quoted(names[0])}`
+        : `Открыто разделов:\u00a0${formatCount(names.length)}`,
+    rightsButtons: "Кнопки на экране уже другие",
+    rightsTyped: "Набранное не записано",
+    rightsHide: "Скрыть",
   },
   // Короткие имена разделов: колонка разделов и нижнее меню телефона.
   menuShort: {

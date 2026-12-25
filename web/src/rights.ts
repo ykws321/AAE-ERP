@@ -17,6 +17,21 @@ export function canWrite(me: Pick<Me, "menu" | "actions">): boolean {
   return me.menu.includes("chat") && me.actions.includes("chat.work");
 }
 
+// Права сменили, пока CRM открыта: что в меню закрыли и открыли. less — что-то убрали, и экран
+// под рукой читается заново. null — права те же.
+export type RightsNews = { closed: string[]; opened: string[]; less: boolean };
+type Rights = Pick<Me, "menu" | "actions" | "role">;
+export function rightsNews(was: Rights, now: Rights): RightsNews | null {
+  const gone = (before: string[], after: string[]) =>
+    before.filter((code) => !after.includes(code));
+  const closed = gone(was.menu, now.menu);
+  const opened = gone(now.menu, was.menu);
+  const fewer = gone(was.actions, now.actions).length > 0;
+  const more = gone(now.actions, was.actions).length > 0;
+  if (!closed.length && !opened.length && !fewer && !more && was.role === now.role) return null;
+  return { closed, opened, less: closed.length > 0 || fewer };
+}
+
 // Действия по группам: группа — начало кода до точки, в порядке первого действия группы.
 export function actionGroups(items: Right[]): { group: string; items: Right[] }[] {
   const groups = new Map<string, Right[]>();

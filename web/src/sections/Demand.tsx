@@ -3,8 +3,8 @@ import type { FormEvent, ReactNode } from "react";
 import { Hourglass, MessageCircleQuestion, PackageX, Plus, Search, X } from "lucide-react";
 import { getJson, postJson } from "../api";
 import { DOT, cleanNumber, formatCount, formatMoment, momentFact, plainNumber } from "../format";
-import { problemText, refusal, useAgain, useSearch, PICK } from "../hooks";
-import { OpenDialog, OpenSection } from "../nav";
+import { pickProducts, problemText, refusal, useAgain, useSearch, PICK } from "../hooks";
+import { MenuCodes, OpenDialog, OpenSection } from "../nav";
 import { useKept } from "../place";
 import { t } from "../strings";
 import type {
@@ -12,7 +12,6 @@ import type {
   OrderSubstitute,
   Product,
   ProductAsk,
-  ProductPage,
   ProductPair,
   ProductRef,
   PurchaseTask,
@@ -316,13 +315,15 @@ export function AskBlock(props: { turn: number; onChanged: () => void }) {
             >
               {d.askLog}
             </button>
-            <button
-              className="ghost compact"
-              type="button"
-              onClick={() => openDialog(row.dialog_id)}
-            >
-              {d.askOpen}
-            </button>
+            {openDialog && (
+              <button
+                className="ghost compact"
+                type="button"
+                onClick={() => openDialog(row.dialog_id)}
+              >
+                {d.askOpen}
+              </button>
+            )}
             <button
               className="ghost compact"
               type="button"
@@ -522,9 +523,7 @@ export function SubstitutesWindow(props: {
 }) {
   const [rows, setRows] = useState<ProductRef[]>(props.product.substitutes);
   const [text, setText] = useState("");
-  const search = useSearch<Product>(text, (q) =>
-    getJson<ProductPage>("/api/v1/products", { q, limit: PICK.few }).then((page) => page.items),
-  );
+  const search = useSearch<ProductRef>(text, pickProducts);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
 
@@ -977,6 +976,7 @@ function SupplyWindow(props: {
 // Что закупить (T62, круг 74): экран закупщика показывал только ссылку на отчёт.
 export function BuyBlock({ buy }: { buy: NonNullable<RoleDay["to_buy"]> }) {
   const open = useContext(OpenSection);
+  const seesReports = useContext(MenuCodes).includes("reports");
   return (
     <section className="day-block">
       <h2>
@@ -1001,11 +1001,17 @@ export function BuyBlock({ buy }: { buy: NonNullable<RoleDay["to_buy"]> }) {
           </li>
         ))}
       </ul>
-      <p className="day-line">
-        <button className="ghost compact" type="button" onClick={() => open("reports", "purchase")}>
-          {buy.count > buy.rows.length ? d.buyAll(buy.count) : t.day.openPurchase}
-        </button>
-      </p>
+      {seesReports && (
+        <p className="day-line">
+          <button
+            className="ghost compact"
+            type="button"
+            onClick={() => open("reports", "purchase")}
+          >
+            {buy.count > buy.rows.length ? d.buyAll(buy.count) : t.day.openPurchase}
+          </button>
+        </p>
+      )}
     </section>
   );
 }

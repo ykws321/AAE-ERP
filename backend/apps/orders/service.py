@@ -2932,11 +2932,6 @@ def product_out(product, price_type_id: int | None, stock=None, both=None) -> di
     }
 
 
-def find_clients(query: str) -> list[dict]:
-    rows, _ = clients.search_clients(query, limit=clients.PICK_ROWS)
-    return [{"id": row.pk, "name": row.name, "city": row.city} for row in rows]
-
-
 # ---------- Карточка заказа ----------
 
 

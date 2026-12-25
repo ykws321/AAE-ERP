@@ -19,7 +19,13 @@ const MENU = ["products", "chat", "audit", "reports"];
 vi.mock("./api", async (load) => ({
   ...(await load<typeof import("./api")>()),
   fetchMe: () =>
-    Promise.resolve({ id: 1, email: "", role: "", menu: MENU, actions: [] } as unknown as Me),
+    Promise.resolve({
+      id: 1,
+      email: "",
+      role: "",
+      menu: MENU,
+      actions: ["chat.work"],
+    } as unknown as Me),
   getJson: (url: string, params: Record<string, unknown> = {}) => {
     asked.push({ url, params });
     if (url.endsWith("/chat/dialogs")) {
@@ -54,7 +60,7 @@ vi.mock("./sections/Products", () => ({
       "p",
       null,
       createElement("button", { onClick: () => setWord("перец") }, "отбор"),
-      createElement("button", { onClick: () => write(7) }, "написать"),
+      createElement("button", { onClick: () => write!(7) }, "написать"),
       createElement("i", { id: "word" }, word),
     );
   },

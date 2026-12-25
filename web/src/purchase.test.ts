@@ -4,7 +4,7 @@ import { createRoot } from "react-dom/client";
 import type { Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { DOT } from "./format";
-import { OpenSection } from "./nav";
+import { MenuCodes, OpenSection } from "./nav";
 import { supplyOf } from "./orders";
 import { t } from "./strings";
 import type { OrderRow, PurchaseTask, Supply } from "./types";
@@ -85,7 +85,15 @@ async function buyBlock(count: number, stock: string | null = "0.000") {
   const open = vi.fn();
   const rows = count ? [{ ...buy, stock_qty: stock }] : [];
   const body = createElement(BuyBlock, { buy: { count, rows } });
-  await act(async () => root.render(createElement(OpenSection.Provider, { value: open }, body)));
+  await act(async () =>
+    root.render(
+      createElement(
+        OpenSection.Provider,
+        { value: open },
+        createElement(MenuCodes, { value: ["reports"] }, body),
+      ),
+    ),
+  );
   return open;
 }
 

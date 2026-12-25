@@ -1,9 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { TOUCH_EVERY, watchActivity } from "./activity";
-import { fetchMe, SESSION_END, touchSession } from "./api";
+import { REFUSED_EVERY, TOUCH_EVERY, watchActivity } from "./activity";
+import { fetchMe, REFUSED, SESSION_END, touchSession } from "./api";
 
 vi.mock("./api", () => ({
   SESSION_END: "aae-session-end",
+  REFUSED: "aae-refused",
   fetchMe: vi.fn<() => Promise<unknown>>(),
   touchSession: vi.fn<() => Promise<void>>(),
 }));
@@ -65,8 +66,34 @@ describe("watchActivity", () => {
     expect(ended).toHaveBeenCalledWith("anonymous");
   });
 
+  it("tells the rights to a person who works without a pause", async () => {
+    for (let minute = 1; minute <= 3; minute += 1) {
+      await vi.advanceTimersByTimeAsync(TOUCH_EVERY);
+      seen.mockClear();
+      window.dispatchEvent(new Event("pointerdown"));
+      await vi.advanceTimersByTimeAsync(0);
+      expect(seen).toHaveBeenCalledTimes(1);
+    }
+  });
+
+  it("asks for the rights right after a refusal, once for a burst", async () => {
+    const refuse = async () => {
+      window.dispatchEvent(new Event(REFUSED));
+      await vi.advanceTimersByTimeAsync(0);
+    };
+    await refuse();
+    await refuse();
+    expect(seen).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(REFUSED_EVERY);
+    await refuse();
+    expect(seen).toHaveBeenCalledTimes(2);
+    expect(touch).not.toHaveBeenCalled(); // отказ сам сессию не продлевает
+  });
+
   it("stops listening after the exit", () => {
     stop();
+    window.dispatchEvent(new Event(REFUSED));
+    expect(me).not.toHaveBeenCalled();
     vi.advanceTimersByTime(TOUCH_EVERY * 2);
     window.dispatchEvent(new Event("pointerdown"));
     expect(touch).not.toHaveBeenCalled();

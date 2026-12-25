@@ -16,7 +16,7 @@ export default function ClientPick(props: {
 }) {
   const [text, setText] = useState("");
   const search = useSearch(text, (q) =>
-    getJson<{ id: number; name: string; city: string }[]>("/api/v1/orders/clients", { q }),
+    getJson<{ id: number; name: string; city: string }[]>("/api/v1/clients/pick", { q }),
   );
   return (
     <Modal title={props.title ?? o.pickClient} onClose={props.onClose}>

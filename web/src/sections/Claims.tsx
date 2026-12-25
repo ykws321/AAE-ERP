@@ -16,7 +16,7 @@ import {
   useSize,
 } from "../hooks";
 import { claimStart } from "../care";
-import { GoView, useViews, useStartView, StartView } from "../nav";
+import { GoView, MenuCodes, useViews, useStartView, StartView } from "../nav";
 import { t } from "../strings";
 import type { Claim, ClaimPage, Order, OrderList } from "../types";
 import { nameText } from "../dialogName";
@@ -138,6 +138,8 @@ function ClaimFacts(props: {
   refused: ReactNode;
 }) {
   const kept = props.claim?.order_id ?? props.orderId ?? null;
+  // Без раздела «Заказы» список и состав заказа не откроются: заказ в претензии необязателен.
+  const seesOrders = useContext(MenuCodes).includes("orders");
   const [orders, setOrders] = useState<OrderList | null>(null);
   const [lost, setLost] = useState("");
   const [again, retry] = useAgain(setLost);
@@ -148,6 +150,7 @@ function ClaimFacts(props: {
   const [problem, setProblem] = useState(props.claim?.problem ?? "");
 
   useEffect(() => {
+    if (!seesOrders) return;
     let active = true;
     getJson<OrderList>("/api/v1/orders/list", { client_id: props.clientId })
       .then((page) => active && setOrders(page))
@@ -155,10 +158,10 @@ function ClaimFacts(props: {
     return () => {
       active = false;
     };
-  }, [props.clientId, again]);
+  }, [props.clientId, again, seesOrders]);
 
   useEffect(() => {
-    if (!order) return;
+    if (!order || !seesOrders) return;
     let active = true;
     getJson<Order>(`/api/v1/orders/${order}`)
       .then((data) => {
@@ -173,7 +176,7 @@ function ClaimFacts(props: {
     return () => {
       active = false;
     };
-  }, [order]);
+  }, [order, seesOrders]);
 
   // Другой заказ — другие товары: товар прошлого заказа в нём не остаётся.
   function pickOrder(next: string) {
@@ -202,21 +205,23 @@ function ClaimFacts(props: {
 
   return (
     <form id={FACTS} className="form" onSubmit={save}>
-      <label className="field">
-        {c.order}
-        <select value={order} onChange={(event) => pickOrder(event.target.value)}>
-          <option value="">{c.noOrder}</option>
-          {/* Заказ претензии бывает у другого менеджера: в списке его нет, а в поле он стоит. */}
-          {kept !== null && !orders?.items.some((row) => row.id === kept) && (
-            <option value={kept}>{`№\u00a0${kept}`}</option>
-          )}
-          {(orders?.items ?? []).map((row) => (
-            <option key={row.id} value={row.id}>
-              {c.orderOption(row.id, formatDate(row.created_at))}
-            </option>
-          ))}
-        </select>
-      </label>
+      {(seesOrders || kept !== null) && (
+        <label className="field">
+          {c.order}
+          <select value={order} onChange={(event) => pickOrder(event.target.value)}>
+            <option value="">{c.noOrder}</option>
+            {/* Заказ претензии бывает у другого менеджера: в списке его нет, а в поле он стоит. */}
+            {kept !== null && !orders?.items.some((row) => row.id === kept) && (
+              <option value={kept}>{`№\u00a0${kept}`}</option>
+            )}
+            {(orders?.items ?? []).map((row) => (
+              <option key={row.id} value={row.id}>
+                {c.orderOption(row.id, formatDate(row.created_at))}
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
       {lost && <ErrorLine text={c.ordersLost(lost)} onRetry={retry} />}
       <ProductChoice
         value={product}

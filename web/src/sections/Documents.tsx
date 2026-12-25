@@ -17,6 +17,7 @@ import { Waits, useViews, useStartView } from "../nav";
 import type { Me } from "../api";
 import {
   PICK,
+  pickProducts,
   filesMoved,
   problemText,
   useDayTurn,
@@ -29,7 +30,7 @@ import { opensInTab } from "../links";
 import { useKept } from "../place";
 import { t } from "../strings";
 import { onlyChanged, same } from "../typed";
-import type { LibraryFile, LibraryPage, Product, ProductPage } from "../types";
+import type { LibraryFile, LibraryPage, ProductRef } from "../types";
 import {
   ActionBar,
   Empty,
@@ -130,9 +131,7 @@ function FileEditor(props: {
   const [valid, setValid] = useState(file.valid_until ?? "");
   const [products, setProducts] = useState(file.products);
   const [query, setQuery] = useState("");
-  const search = useSearch<Product>(query, (q) =>
-    getJson<ProductPage>("/api/v1/products", { q, limit: PICK.few }).then((page) => page.items),
-  );
+  const search = useSearch<ProductRef>(query, pickProducts);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
 

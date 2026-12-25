@@ -6,7 +6,7 @@ import { createRoot } from "react-dom/client";
 import type { Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import type { Me } from "./api";
-import { OpenClient, StartView } from "./nav";
+import { OpenClient, OpenDialog, StartView } from "./nav";
 import { t } from "./strings";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -81,6 +81,29 @@ test("найденная компания показывает сайт, поч�
     (card) => card.querySelectorAll("p").length,
   );
   expect(lines[0] - lines[1]).toBe(3);
+});
+
+test("«Открыть диалог» у компании видит только тот, кто пишет клиентам", async () => {
+  const { default: Prospects } = await import("./sections/Prospects");
+  reads["/prospects/setup"] = {
+    criteria: [{ id: 1, name: "К", version: 1, rules: null, count: 1 }],
+    ...{ channels: [], can_manage: true, can_touch: false, reasons: [], name_mark: "{название}" },
+  };
+  const talked = { ...company, state: "touched", dialog_id: 7 };
+  // У второй рядом стоит «Отклонить»: строка кнопок остаётся и без диалога.
+  const fresh = { ...company, id: 2, dialog_id: 7 };
+  reads["/prospects/criteria/1/items"] = { items: [talked, fresh], total: 2 };
+  const label = () =>
+    [...document.querySelectorAll("button")].find((b) => b.textContent === t.prospects.openChat);
+  const write = vi.fn();
+  await show(createElement(OpenDialog, { value: write }, createElement(Prospects)), "");
+  await act(async () => label()!.click());
+  expect(write).toHaveBeenCalledWith(7);
+  // Директор компании видит, а раздела «Сообщения» у него нет.
+  await show(createElement(OpenDialog, { value: null }, createElement(Prospects)), "");
+  expect(document.querySelectorAll(".prospect-card")).toHaveLength(2);
+  expect(document.body.textContent).toContain(t.prospects.reject);
+  expect(label()).toBeUndefined();
 });
 
 test("ссылка и номер в заявке с сайта открываются", async () => {

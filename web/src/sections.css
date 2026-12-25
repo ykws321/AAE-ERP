@@ -4740,6 +4740,10 @@ fieldset.plain {
   flex-wrap: wrap;
   gap: 6px;
 }
+/* Название в 2 строки стоит слева, как соседние. */
+.product-picks > button {
+  text-align: left;
+}
 /* Состояние заявки на образцы и претензии в карточке: метка по ширине текста. */
 .order-card > .badge {
   justify-self: start;

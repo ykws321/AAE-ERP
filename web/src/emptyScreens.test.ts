@@ -6,7 +6,7 @@ import { createRoot } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
 import type { Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import { OpenSection, StartView } from "./nav";
+import { MenuCodes, OpenSection, StartView } from "./nav";
 import { SampleCard } from "./sections/Samples";
 import { formatMoment, momentFact } from "./format";
 import { t } from "./strings";
@@ -167,7 +167,8 @@ const myDay = async (role: string, menu: string[], pick = vi.fn()) => {
   const { default: MyDay } = await import("./sections/MyDay");
   const me = { role, menu, actions: [] } as unknown as Parameters<typeof MyDay>[0]["me"];
   const screen = createElement(MyDay, { me });
-  await act(async () => root.render(createElement(OpenSection, { value: pick }, screen)));
+  const inside = createElement(MenuCodes, { value: menu }, screen);
+  await act(async () => root.render(createElement(OpenSection, { value: pick }, inside)));
   return pick;
 };
 
@@ -262,6 +263,10 @@ test("«Закуп» ведёт в отчёт «Что закупить», да�
   expect(pick).toHaveBeenCalledWith("reports", "purchase");
   expect(empties()).toEqual([]);
   expect(document.body.textContent).toContain(t.demand.buyNone);
+  // Раздел «Отчёты» у человека снят: список остаётся, ссылки в закрытый раздел нет.
+  await myDay("purchaser", ["my_day", "orders"]);
+  expect(document.body.textContent).toContain(t.demand.buyNone);
+  expect(document.body.textContent).not.toContain(t.day.openPurchase);
 });
 
 // Маркетолог правит черновик, но не публикует: кнопки «Опубликовать» у него нет (круг 41).
