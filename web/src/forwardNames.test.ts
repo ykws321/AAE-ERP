@@ -7,10 +7,12 @@ import { t } from "./strings";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
+const net = vi.hoisted(() => ({ total: 0 }));
 vi.mock("./api", async (load) => ({
   ...(await load<typeof import("./api")>()),
   getJson: () =>
     Promise.resolve({
+      ...(net.total ? { total: net.total } : {}),
       items: [
         {
           ...{ id: 5, title: "77001112233", phone: "+77001112233", client: "+77001112233" },
@@ -47,5 +49,20 @@ test("номер читается с пробелами и стоит 1 раз: 
   const failed = document.querySelector(".error")!.textContent;
   expect(failed).toContain(number);
   expect(failed).not.toContain(t.chat.forwardTitle);
+  await act(async () => root.unmount());
+});
+
+test("диалогов больше, чем строк: окно зовёт уточнить поиск", async () => {
+  Element.prototype.scrollIntoView = () => undefined;
+  HTMLDialogElement.prototype.showModal = () => undefined;
+  const { default: ForwardWindow } = await import("./sections/ForwardWindow");
+  const root = createRoot(document.body.appendChild(document.createElement("div")));
+  for (const total of [0, 1, 2]) {
+    net.total = total;
+    const props = { messages: [1], onClose: () => undefined, key: total };
+    await act(async () => root.render(createElement(ForwardWindow, props)));
+    const said = document.querySelector(".search-cut")?.textContent;
+    expect(said).toBe(total > 1 ? t.lookup.cut : undefined);
+  }
   await act(async () => root.unmount());
 });

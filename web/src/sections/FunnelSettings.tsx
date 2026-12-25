@@ -62,6 +62,10 @@ function fault(rows: Row[], rhythm: Record<string, string>, limits: Settings["li
   }
   if (Number(rhythm.min_days) > Number(rhythm.max_days))
     return s.badOrder(t.rhythmFields.min_days, t.rhythmFields.max_days);
+  // «Потерян» раньше порога риска: CRM не позвала бы вернуть клиента (T62, круг 121).
+  for (const key of ["max_days", "new_days"])
+    if (Number(rhythm.lost_days) <= Number(rhythm[key]))
+      return s.badLost(t.rhythmFields.lost_days, t.rhythmFields[key]);
   return "";
 }
 

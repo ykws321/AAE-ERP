@@ -182,8 +182,27 @@ it("keeps the saved choice in the list when it is no longer offered", async () =
   expect(shown()[0]).toBe(1);
 });
 
-// Новый список с сохранённым номером из данных обязан держать своё значение.
-it("every list with a saved id keeps its choice", () => {
+// Строки списка — записи сервера, а сохранённого выбора за списком нет: новая запись, отбор на
+// экране, шаг окна. Файл и число таких списков. «Номера» и заказ претензии держат выбор сами.
+const FRESH: Record<string, number> = {
+  "ActPart.tsx": 1,
+  "BonusGrids.tsx": 1,
+  "Claims.tsx": 2,
+  "FreeLeads.tsx": 1,
+  "LeadForm.tsx": 1,
+  "Numbers.tsx": 1,
+  "OrderWindow.tsx": 1,
+  "PriceListWindow.tsx": 1,
+  "Prices.tsx": 1,
+  "Prospects.tsx": 2,
+  "RecipientField.tsx": 2,
+  "SummaryBlock.tsx": 1,
+  "TransferWindow.tsx": 1,
+  "WriteButton.tsx": 1,
+};
+
+// Раньше сторож узнавал список по имени переменной, и список консоли прошёл мимо (T62, круг 121).
+it("every list of records keeps its choice or is named here", () => {
   const files = import.meta.glob<string>("./sections/*.tsx", {
     query: "?raw",
     import: "default",
@@ -193,20 +212,15 @@ it("every list with a saved id keeps its choice", () => {
     [...body.matchAll(/<select\b[\s\S]*?<\/select>/g)].map((match) => ({ file, body: match[0] })),
   );
   expect(selects.length).toBeGreaterThan(70);
-  // Значение взято из записи: owner_id, price_type_id, channel_id, industry_id.
-  const saved = selects.filter(({ body }) =>
-    /value=\{(?:\w+\.\w+_id|channel|priceType)(?: \?\? "")?\}/.test(body),
-  );
-  const names = saved.map(({ file }) => file.split("/").at(-1));
-  expect(new Set(names)).toEqual(
-    new Set(["Campaigns.tsx", "Chat.tsx", "DealWindow.tsx", "OrderWindow.tsx", "OrdersPart.tsx", "PriceCards.tsx", "Prospects.tsx", "SummaryBlock.tsx"]), // prettier-ignore
-  );
-  // Фильтр диалогов и номер первого касания живут, пока открыт экран: записи за ними нет.
-  const free = ["./sections/Chat.tsx", "./sections/Prospects.tsx"];
-  const bad = saved.filter(
-    ({ file, body }) => !free.includes(file) && !body.includes("<KeptOption"),
-  );
-  expect(bad.map(({ file }) => file)).toEqual([]);
+  const records = selects.filter(({ body }) => /value=\{\w+\.id\}|<PeopleOptions/.test(body));
+  const bare = records.filter(({ body }) => !/<KeptOption|keptUnknown|keptOption/.test(body));
+  expect(records.length - bare.length).toBeGreaterThan(8);
+  const found: Record<string, number> = {};
+  for (const { file } of bare) {
+    const name = file.split("/").at(-1)!;
+    found[name] = (found[name] ?? 0) + 1;
+  }
+  expect(found).toEqual(FRESH);
 });
 
 it("month plan marks the employee and the product group that are gone", async () => {

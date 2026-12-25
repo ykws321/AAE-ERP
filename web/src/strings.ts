@@ -29,6 +29,7 @@ const workNames = (work: WorkParts): [string, number][] => [
 ];
 
 // Человек уходит, а набранное не записано: окно и шаг внутри окна теряют одно и то же.
+const personAway = (name: string) => `${name}${DOT}в\u00a0отпуске`;
 const lostTyped = {
   text: "То, что вы ввели, не сохранится.",
   yes: "Закрыть без сохранения",
@@ -209,6 +210,7 @@ export const t = {
   goneProduct: "нет в\u00a0каталоге",
   goneProductHint: "Уберите строку или добавьте другой товар: сохранить её нельзя.",
   // Сохранённый выбор, которого в списке больше нет.
+  personAway,
   keptOption: (name: string) => `${name} (выбрать нельзя)`,
   keptUnknown: "Прежний выбор недоступен",
   notChosen: "Не выбрано",
@@ -1612,7 +1614,7 @@ export const t = {
       `${name} не\u00a0видит переписку. Клиентов:\u00a0${formatCount(count)}.`,
     // Кому отдать: сколько у человека сделок сейчас. Отпускник работу не берёт.
     taker: (name: string, deals: number, away: boolean) =>
-      `${name}${DOT}${away ? "в\u00a0отпуске" : `сделок:\u00a0${formatCount(deals)}`}`,
+      away ? personAway(name) : `${name}${DOT}сделок:\u00a0${formatCount(deals)}`,
     takerBlind: (count: number) => `не\u00a0видит переписку, клиентов:\u00a0${formatCount(count)}`,
     // Передача на время (D-302).
     leaveKind: "На\u00a0какой срок",
@@ -2710,6 +2712,8 @@ export const t = {
       `${quoted(name)}: введите число от\u00a0${low} до\u00a0${high}.`,
     badOrder: (low: string, high: string) =>
       `${quoted(low)} больше, чем ${quoted(high)}. Поменяйте одно из них.`,
+    badLost: (lost: string, limit: string) =>
+      `${quoted(lost)} поставьте больше, чем ${quoted(limit)}. Иначе CRM не\u00a0успеет позвать менеджера вернуть клиента.`,
     readOnly: "Настройки меняет РОП или директор.",
     saved: "Настройки сохранены.",
     savedRhythm: "Настройки сохранены. Ритм клиентов CRM пересчитает за несколько минут.",
@@ -2957,7 +2961,7 @@ export const t = {
       notLinked:
         "Карточка не связана с покупателем\u00a01С. Связь даёт БИН в карточке. Нет БИН\u00a0— руководитель связывает их в «Клиентах»: «Покупатели\u00a01С без карточки».",
       year: (year: number, sales: string, returns: string, sum: string) =>
-        `${year}: реализаций ${sales}, ${returns && `возвратов ${returns}, `}сумма ${sum}\u00a0₸`,
+        `${year}: реализаций\u00a0${sales}, ${returns && `возвратов\u00a0${returns}, `}сумма ${sum}\u00a0₸`,
       sale: "Реализация",
       returned: "Возврат",
       doc: (label: string, number: string, day: string) =>

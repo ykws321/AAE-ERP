@@ -195,7 +195,8 @@ export type DealsMeta = {
   facts: string[];
   reasons: string[];
   sources: string[];
-  people: { id: number; name: string; role: string }[];
+  // away — в отпуске: работу ведёт другой (D-302).
+  people: { id: number; name: string; role: string; away?: boolean }[];
 };
 
 export type TaskItem = {

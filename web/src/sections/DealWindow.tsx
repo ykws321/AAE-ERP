@@ -38,7 +38,15 @@ import { canWrite } from "../rights";
 import { t } from "../strings";
 import { windowSaved } from "../typed";
 import type { DealFull, RhythmSignal, TaskItem } from "../types";
-import { FaultLine, KeptOption, Modal, Reading, SectionLink, TextField } from "../ui";
+import {
+  FaultLine,
+  KeptOption,
+  Modal,
+  PeopleOptions,
+  Reading,
+  SectionLink,
+  TextField,
+} from "../ui";
 import type { Fault } from "../ui";
 import OrderWindow from "./OrderWindow";
 import { ClaimWindow } from "./Claims";
@@ -514,11 +522,7 @@ export default function DealWindow(props: {
             >
               {deal.owner_id === null && <option value="">{t.deals.noOwner}</option>}
               <KeptOption value={deal.owner_id} among={meta?.people ?? []} name={deal.owner} />
-              {(meta?.people ?? []).map((person) => (
-                <option key={person.id} value={person.id}>
-                  {person.name}
-                </option>
-              ))}
+              <PeopleOptions people={meta?.people ?? []} />
             </select>
           </label>
         ) : (

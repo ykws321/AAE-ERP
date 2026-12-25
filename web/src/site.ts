@@ -343,3 +343,50 @@ export function pickLabels(
     ]),
   );
 }
+
+// Убрать строку черновика и вернуть её на прежнее место (T62, круг 121).
+export const cutAt = <Row>(rows: Row[], at: number) => rows.filter((_, place) => place !== at);
+export const putAt = <Row>(rows: Row[], at: number, row: Row) => [
+  ...rows.slice(0, at),
+  row,
+  ...rows.slice(at),
+];
+
+const eachGroup = (
+  tasks: SiteTask[],
+  turn: (ids: string[], task: number, group: number) => string[],
+) =>
+  tasks.map((task, at) => ({
+    ...task,
+    groups: task.groups.map((group, place) => ({ ...group, ids: turn(group.ids, at, place) })),
+  }));
+
+// Товар уходит с сайта вместе с отметками в хитах и подборках. Без товара галочки нет: отметка
+// оставалась, сайт не публиковался, и снять её было нечем.
+export function withoutProduct(draft: SiteContent, at: number): SiteContent {
+  const { id } = draft.products[at];
+  const drop = (ids: string[]) => ids.filter((one) => one !== id);
+  return {
+    ...draft,
+    products: cutAt(draft.products, at),
+    hits: drop(draft.hits),
+    tasks: eachGroup(draft.tasks, drop),
+  };
+}
+
+// Возврат товара: was — черновик до удаления, now — черновик со всеми правками после него.
+export function withProduct(now: SiteContent, was: SiteContent, at: number): SiteContent {
+  const product = was.products[at];
+  const mark = (ids: string[], before: string[]) => {
+    const place = before.indexOf(product.id);
+    return place < 0 || ids.includes(product.id) ? ids : putAt(ids, place, product.id);
+  };
+  return {
+    ...now,
+    products: putAt(now.products, at, product),
+    hits: mark(now.hits, was.hits),
+    tasks: eachGroup(now.tasks, (ids, task, group) =>
+      mark(ids, was.tasks[task]?.groups[group]?.ids ?? []),
+    ),
+  };
+}

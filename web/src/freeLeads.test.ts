@@ -25,7 +25,13 @@ vi.mock("./api", async (load) => ({
     if (path.endsWith("/today")) return Promise.resolve({ sales: true });
     if (path.endsWith("/my-day")) return Promise.resolve(net.day);
     if (path.endsWith("/deals/meta"))
-      return Promise.resolve({ people: [{ id: 22, name: "Алия" }], funnels: {} });
+      return Promise.resolve({
+        people: [
+          { id: 22, name: "Алия" },
+          { id: 24, name: "Тимур", away: true },
+        ],
+        funnels: {},
+      });
     const work = { deals: 7, tasks: 7, rhythm: 0, orders: 0, waiting: 0, samples: 0 };
     const people = [
       { id: 22, name: "Алия", deals: 1, away: false },
@@ -142,6 +148,17 @@ test("из блока открывается правило, которое ра
   );
   await press(t.shell.openPlace(t.chat.numbers));
   expect(went).toHaveBeenCalledWith("chat", "numbers");
+});
+
+// Круг 121: отпускник стоял в списке как все, и CRM отказывала уже после выбора.
+test("кто в отпуске, в списке отмечен и не выбирается", async () => {
+  await show(day(1));
+  const options = [...rows()[0].querySelectorAll<HTMLOptionElement>("select option")];
+  expect(options.map((one) => [one.textContent, one.disabled])).toEqual([
+    [t.day.freeTo, false],
+    ["Алия", false],
+    [`Тимур${DOT}в\u00a0отпуске`, true],
+  ]);
 });
 
 test("строка говорит, откуда лид и с какого времени, и открывает сделку", async () => {

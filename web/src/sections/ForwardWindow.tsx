@@ -20,6 +20,8 @@ export default function ForwardWindow(props: {
   const [text, setText] = useState("");
   const query = useDebounced(text);
   const [dialogs, setDialogs] = useState<ChatDialog[] | null>(null);
+  // Диалогов больше, чем строк в ответе: окно молчало, и нужного клиента «не было» (T62, круг 121).
+  const [cut, setCut] = useState(false);
   const [picked, setPicked] = useState<ChatDialog[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -28,10 +30,11 @@ export default function ForwardWindow(props: {
 
   useEffect(() => {
     let active = true;
-    getJson<{ items: ChatDialog[] }>(`${API}/dialogs`, { q: query })
+    getJson<{ items: ChatDialog[]; total?: number }>(`${API}/dialogs`, { q: query })
       .then((data) => {
         if (!active) return;
         setDialogs(data.items.filter((row) => !row.is_personal));
+        setCut((data.total ?? 0) > data.items.length);
         setError("");
       })
       .catch((problem) => active && setError(problemText(problem)));
@@ -131,6 +134,7 @@ export default function ForwardWindow(props: {
               </label>
             ))}
           </fieldset>
+          {cut && <p className="muted search-cut">{t.lookup.cut}</p>}
           {dialogs && error && <ErrorLine text={error} />}
           <div className="actions">
             <button className="ghost" type="button" onClick={() => props.onClose(false)}>

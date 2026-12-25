@@ -5,32 +5,40 @@ import { formatDate, today } from "./format";
 import { t } from "./strings";
 import type { Agreed, DealEvent, DealsMeta, TaskItem, WorkOf } from "./types";
 
-let cache: Promise<DealsMeta> | null = null;
+let cache: { at: number; ask: Promise<DealsMeta> } | null = null;
+let known: DealsMeta | null = null;
+// Старше минуты — читаем заново. CRM на телефоне открыта днями: новый сотрудник в списке не
+// появлялся, уволенный и ушедший в отпуск стояли до перезагрузки страницы (T62, круг 121).
+const META_FRESH = 60_000;
 // Справочник не пришёл: следующая попытка через 3 с.
 const META_AGAIN = 3000;
 
-// Воронки, причины, источники и сотрудники. Сервер отдаёт их 1 раз за открытие приложения.
-export function useDealsMeta(): DealsMeta | null {
-  const [meta, setMeta] = useState<DealsMeta | null>(null);
+// Воронки, причины, источники и сотрудники: 1 чтение в минуту на все экраны. round — экран
+// обновился: список, который стоит на нём весь день, тоже читается заново.
+export function useDealsMeta(round?: unknown): DealsMeta | null {
+  const [meta, setMeta] = useState(known);
   const [turn, setTurn] = useState(0);
   useEffect(() => {
     let active = true;
     let timer = 0;
-    cache ??= getJson<DealsMeta>("/api/v1/deals/meta");
-    cache
+    if (!cache || Date.now() - cache.at >= META_FRESH)
+      cache = { at: Date.now(), ask: getJson<DealsMeta>("/api/v1/deals/meta") };
+    const asked = cache;
+    asked.ask
       .then((data) => {
+        known = data;
         if (active) setMeta(data);
       })
       .catch(() => {
         // Связь пропала: этапы и причины отказа читаем снова сами, иначе окно сделки без них.
-        cache = null;
+        if (cache === asked) cache = null;
         if (active) timer = window.setTimeout(() => setTurn((value) => value + 1), META_AGAIN);
       });
     return () => {
       active = false;
       window.clearTimeout(timer);
     };
-  }, [turn]);
+  }, [turn, round]);
   return meta;
 }
 

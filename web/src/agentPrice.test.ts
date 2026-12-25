@@ -90,6 +90,12 @@ it("выбранный тип уходит номером, а сохранённ
   expect(posts.map(([, body]) => body.price_type_id)).toEqual([7, null]);
 });
 
+it("выбранный тип убрали из 1С: список так и говорит, а не «не выбран»", async () => {
+  await open({ prices_on: true, price_type_id: 9 });
+  const shown = list()!.selectedOptions[0];
+  expect([shown.text, shown.disabled]).toEqual([t.keptUnknown, true]);
+});
+
 it("прежний сервер списка не присылает: форма открывается", async () => {
   await open({ prices_on: true, price_type_id: undefined, price_types: undefined });
   expect([...list()!.options].map((item) => item.value)).toEqual([""]);

@@ -93,6 +93,45 @@ test("обрыв справочника: окно читает его снова
   expect(document.querySelector(".stage-steps + .muted")!.textContent).toMatch(/^Срок 23\.12/);
 });
 
+// Круг 121: список сотрудников читался 1 раз за открытие CRM. На телефоне она открыта днями.
+test("список сотрудников: 1 чтение в минуту, прежний стоит, пока идёт новое", async () => {
+  vi.resetModules();
+  const { useDealsMeta } = await import("./deals");
+  const Probe = ({ round }: { round: number }) =>
+    createElement(
+      "i",
+      null,
+      useDealsMeta(round)
+        ?.people.map((one) => one.name)
+        .join() ?? "нет",
+    );
+  const show = (round: number) =>
+    act(async () => root.render(createElement(Probe, { round, key: round > 9 ? "new" : "one" })));
+  const said = () => document.querySelector("i")!.textContent;
+  const people = (...names: string[]) => ({
+    ...meta,
+    people: names.map((name, id) => ({ id, name, role: "manager" })),
+  });
+  const before = waits(META).length;
+  const asked = () => waits(META).length - before;
+  await show(1);
+  expect([said(), asked()]).toEqual(["нет", 1]);
+  await act(async () => waits(META).at(-1)!.done(people("Алия")));
+  await act(async () => vi.advanceTimersByTime(59_000));
+  await show(2);
+  expect([said(), asked()]).toEqual(["Алия", 1]);
+  await act(async () => vi.advanceTimersByTime(1_000));
+  await show(3);
+  expect([said(), asked()]).toEqual(["Алия", 2]);
+  await act(async () => waits(META).at(-1)!.done(people("Алия", "Ержан")));
+  expect(said()).toBe("Алия,Ержан");
+  // Другое окно открывается сразу со списком.
+  await act(async () => vi.advanceTimersByTime(60_000));
+  await show(10);
+  expect([said(), asked()]).toEqual(["Алия,Ержан", 3]);
+  await act(async () => root.render(null));
+});
+
 test.each([
   ["до закрытия окна", true],
   ["после закрытия окна", false],

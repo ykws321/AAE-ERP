@@ -369,6 +369,10 @@ def test_sales_head_changes_a_stage_deadline_and_the_rhythm(client, staff, at_no
         {"rhythm": {"factor": "много"}},
         {"rhythm": {"min_days": 0}},
         {"rhythm": {"min_days": 50, "max_days": 40}},
+        # «Потерян» не раньше порога: иначе сигнала «под риском» не будет (T62, круг 121).
+        {"rhythm": {"lost_days": 90}},
+        {"rhythm": {"max_days": 180}},
+        {"rhythm": {"new_days": 100, "lost_days": 100}},
         {"rhythm": {"window": 2}},
         {"rhythm": {"color": 1}},
     ):
@@ -381,7 +385,7 @@ def test_sales_head_changes_a_stage_deadline_and_the_rhythm(client, staff, at_no
     assert not queued.exists()
     body = {"stages": [{"funnel": "new_client", "stage": "new", "minutes": 30},
                        {"funnel": "new_client", "stage": "terms", "minutes": None}],
-            "rhythm": {"factor": "2.0", "new_days": 45}}  # fmt: skip
+            "rhythm": {"factor": "2.0", "new_days": 45, "lost_days": 91}}  # fmt: skip
     view = post_json(client, f"{DEALS}/settings", body).json()
     first = next(
         row for row in view["stages"] if (row["funnel"], row["stage"]) == ("new_client", "new")
@@ -412,7 +416,7 @@ def test_sales_head_changes_a_stage_deadline_and_the_rhythm(client, staff, at_no
             "rhythm": {"factor": "1.5"}}  # fmt: skip
     post_json(client, f"{DEALS}/settings", body)
     assert set(Setting.objects.values_list("key", flat=True)) == {
-        "stage:new_client:terms", "rhythm:new_days"
+        "stage:new_client:terms", "rhythm:new_days", "rhythm:lost_days"
     }  # fmt: skip
 
 

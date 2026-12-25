@@ -160,6 +160,8 @@ def _owner_for(actor, owner_id: int | None):
     owner = User.objects.filter(pk=owner_id, is_active=True, role__in=OWNER_ROLES).first()
     if owner is None:
         raise ApiProblem(422, "bad_owner")
+    if owner.pk in away():
+        raise ApiProblem(422, "owner_away")  # новый лид ждал бы конца отпуска (T62, круг 121)
     return owner
 
 
@@ -1637,6 +1639,9 @@ def _clean_rhythm(data: dict) -> dict:
         else:
             raise ApiProblem(422, "bad_setting")
     if clean["min_days"] > clean["max_days"]:
+        raise ApiProblem(422, "bad_setting")
+    # «Потерян» раньше порога риска: сигнала «под риском» не будет, и вернуть клиента некому (T62).
+    if clean["lost_days"] <= max(clean["max_days"], clean["new_days"]):
         raise ApiProblem(422, "bad_setting")
     return clean
 
