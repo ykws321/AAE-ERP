@@ -21,6 +21,7 @@ from apps.catalog import service as catalog
 from apps.channels import service as channels
 from apps.jobs import service as jobs
 from config.clock import read_day
+from config.edits import merged
 from config.errors import ApiProblem
 from config.text import one_line
 
@@ -194,7 +195,11 @@ def update(file_id: int, changes: dict, *, actor, request=None) -> LibraryFile:
         changed = []
         for key, value in clean.items():
             if key == "product_ids":
-                if sorted(value) != sorted(item.products.values_list("pk", flat=True)):
+                have = list(item.products.values_list("pk", flat=True))
+                value = merged(have, value, changes.get("products_was"))
+                if len(value) > MAX_PRODUCTS:
+                    raise ApiProblem(422, "too_many_products")
+                if sorted(value) != sorted(have):
                     item.products.set(value)
                     changed.append("products")
             elif getattr(item, key) != value:

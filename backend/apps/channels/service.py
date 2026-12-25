@@ -27,6 +27,7 @@ from apps.deals import service as deals
 from apps.jobs import service as jobs
 from apps.vault import service as vault
 from config import files
+from config.edits import merged
 from config.errors import ApiProblem
 from config.text import all_words, one_line, phone_like, storable
 
@@ -409,7 +410,14 @@ def update_channel(channel_id: int, changes: dict, *, actor, request=None) -> Ch
                 channel.owner = owner
                 done["owner"] = owner.pk if owner else None
         before = [row.user for row in channel.members.select_related("user").order_by("id")]
-        members = _people(changes["member_ids"]) if "member_ids" in changes else before
+        members = before
+        if "member_ids" in changes:
+            sent = set(changes["member_ids"])
+            keep = merged([user.pk for user in before], changes["member_ids"],
+                          changes.get("members_was"))  # fmt: skip
+            # Кого форма не видела, не проверяем: он мог уволиться, и правка номера не о нём.
+            members = _people([pk for pk in keep if pk in sent])
+            members += [user for user in before if user.pk in keep and user.pk not in sent]
         if channel.owner is not None and channel.owner.pk not in {user.pk for user in members}:
             members = [*members, channel.owner]  # ответственный всегда сотрудник номера
         if {user.pk for user in members} != {user.pk for user in before}:

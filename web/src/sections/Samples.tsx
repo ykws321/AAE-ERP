@@ -448,7 +448,13 @@ export function SampleForm(props: { dealId: number; onClose: (changed: boolean) 
   const picked = new Set(lines.map((line) => line.product.id));
   const offer = search.rows.filter((row) => !picked.has(row.id));
   return (
-    <Modal title={s.newTitle} onClose={() => props.onClose(false)} wide sticky>
+    <Modal
+      title={s.newTitle}
+      onClose={() => props.onClose(false)}
+      wide
+      sticky
+      unsaved={lines.length > 0}
+    >
       <form className="form" onSubmit={send}>
         <b>{s.goods}</b>
         {lines.length > 0 && (

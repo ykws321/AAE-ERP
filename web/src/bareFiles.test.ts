@@ -197,7 +197,7 @@ test("подбор товара начинается со слов из назв
   expect(asked.map(([, query]) => query.q)).toEqual(["глазурь белая"]);
   await press("Глазурь белая");
   await press(t.library.saveNext);
-  expect(net.posts).toEqual([["/api/v1/library/1", { product_ids: [5] }]]);
+  expect(net.posts).toEqual([["/api/v1/library/1", { product_ids: [5], products_was: [] }]]);
 });
 
 test("у прайса и у файла с товаром подбор пуст, а название не меняется", async () => {
@@ -226,7 +226,9 @@ test("фото с именем от камеры получает имя тов�
   await show("active");
   expect(await pick("IMG_1007")).toBe("Глазурь белая");
   await press(t.library.save);
-  expect(net.posts).toEqual([["/api/v1/library/2", { title: "Глазурь белая", product_ids: [5] }]]);
+  expect(net.posts).toEqual([
+    ["/api/v1/library/2", { title: "Глазурь белая", product_ids: [5], products_was: [] }],
+  ]);
   expect(await pick("Декларация пектин")).toBe("Декларация пектин");
 });
 

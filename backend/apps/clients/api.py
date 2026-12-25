@@ -500,6 +500,8 @@ class ClientIn(Schema):
     next_contact_on: str | None = None
     next_step: str | None = None
     contacts: list[ContactIn] | None = None
+    # Телефоны, которые видела форма: сервер меняет только разницу с ними (D-351).
+    contacts_was: list[ContactIn] | None = None
 
 
 class MergeOut(Schema):

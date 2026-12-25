@@ -20,7 +20,7 @@ import { problemText } from "../hooks";
 import { labelClass, labelTitle } from "../labels";
 import { noNumbersText } from "../messages";
 import { t } from "../strings";
-import { onlyChanged } from "../typed";
+import { onlyChanged, same } from "../typed";
 import type { ChatChannel, ChatChannels, ChatPerson } from "../types";
 import { ActionMenu, Empty, ErrorLine, FaultLine, HeadAction, Modal, TextField } from "../ui";
 import type { Fault } from "../ui";
@@ -116,6 +116,8 @@ function NumberForm(props: {
   const [members, setMembers] = useState<number[]>(
     (channel?.members ?? []).map((person) => person.id).filter((id) => !isGone(id)),
   );
+  // Отключённого форма убрала сама: это не правка человека, вопроса о нём нет.
+  const [queue] = useState(members);
   const [rule, setRule] = useState(channel?.lead_rule ?? "");
   const [mode, setMode] = useState(channel?.mode ?? "mirror");
   const [gap, setGap] = useState(String(channel?.gap_seconds ?? 15));
@@ -196,7 +198,10 @@ function NumberForm(props: {
     setBusy(true);
     const body = form();
     try {
-      if (channel) await postJson(`${API}/${channel.id}`, onlyChanged(body, opened));
+      const changed = onlyChanged(body, opened);
+      // Кого видела форма: сотрудника, которого за это время добавил коллега, запись не уберёт.
+      if (changed.member_ids) changed.members_was = opened.member_ids;
+      if (channel) await postJson(`${API}/${channel.id}`, changed);
       else await postJson(API, body);
       props.onClose(true);
     } catch (problem) {
@@ -234,6 +239,7 @@ function NumberForm(props: {
       }
       sticky
       onClose={() => props.onClose(false)}
+      unsaved={!same(members, queue)}
     >
       <form className="form card-form" onSubmit={save}>
         <TextField

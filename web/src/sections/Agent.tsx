@@ -11,7 +11,7 @@ import { problemText, useAgain, useDayTurn, useDebounced, useList, useTypedText 
 import { OpenDialog } from "../nav";
 import { useKept } from "../place";
 import { errorText, lastLine, t } from "../strings";
-import { onlyChanged } from "../typed";
+import { onlyChanged, same } from "../typed";
 import type {
   AgentCost,
   AgentLaunch,
@@ -521,7 +521,13 @@ function LaunchForm(props: {
   }
 
   return (
-    <Modal title={launch ? p.formEdit : p.formNew} onClose={props.onClose} wide sticky>
+    <Modal
+      title={launch ? p.formEdit : p.formNew}
+      onClose={props.onClose}
+      wide
+      sticky
+      unsaved={!same(body, opened)}
+    >
       <form className="form" onSubmit={save}>
         <label className="field">
           {p.name}

@@ -60,6 +60,8 @@ class ProductOut(Schema):
 
 class SubstitutesIn(Schema):
     ids: list[int]
+    # Список, который видело окно: сервер меняет только разницу с ним (D-351).
+    was: list[int] | None = None
 
 
 def _ref(product) -> dict:
@@ -159,8 +161,9 @@ def list_products(
 @require_section("products")
 @require_action("catalog.substitutes")
 def set_substitutes(request, product_id: int, body: SubstitutesIn):
-    """Замены товара (S35, D-141): список заменяет прежний целиком."""
-    found = service.set_substitutes(product_id, body.ids, actor=request.user, request=request)
+    """Замены товара (S35, D-141)."""
+    found = service.set_substitutes(product_id, body.ids, was=body.was, actor=request.user,
+                                    request=request)  # fmt: skip
     return [_ref(item) for item in found]
 
 

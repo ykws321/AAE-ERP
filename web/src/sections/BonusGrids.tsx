@@ -534,11 +534,11 @@ export default function BonusGrids(props: { today: string; onClose: (changed: bo
     }
   }
 
+  const typed = () => open !== null && !same({ name, rules }, start(open));
   // «К списку сеток» и «Назад» телефона. Набранное раньше пропадало без вопроса (T62, круг 104).
   async function toList(): Promise<boolean> {
     if (busy) return false;
-    const typed = open !== null && !same({ name, rules }, start(open));
-    if (typed && !(await askFirst(b.leave))) return false;
+    if (typed() && !(await askFirst(b.leave))) return false;
     setOpen(null);
     setError("");
     setNote("");
@@ -589,7 +589,7 @@ export default function BonusGrids(props: { today: string; onClose: (changed: bo
     }, b.activated(month));
   };
   return (
-    <Modal title={b.title} onClose={() => props.onClose(changed)} wide sticky>
+    <Modal title={b.title} onClose={() => props.onClose(changed)} wide sticky unsaved={typed()}>
       {!data?.own && <p className="muted">{b.hint}</p>}
       {!data && <Reading error={error} onRetry={retry} />}
       {data && !data.can_edit && <p className="muted">{data.own ? b.readOwn : b.readOnly}</p>}

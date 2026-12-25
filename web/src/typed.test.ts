@@ -169,6 +169,37 @@ test("окно записало форму и осталось: вопрос в�
   expect(ask).toHaveBeenCalledTimes(1);
 });
 
+// Список собирают нажатиями: полей с текстом в окне нет, а потерять можно 10 товаров (D-351).
+test("собранный список держит окно и вкладку, записанный — нет", async () => {
+  const stop = watchLeaving();
+  const leaves = () => window.dispatchEvent(new Event("beforeunload", { cancelable: true }));
+  const list = (unsaved: boolean) =>
+    act(async () =>
+      root.render(createElement(Modal, { title: "Проба", onClose: closed, unsaved } as never)),
+    );
+  await list(false);
+  expect(leaves()).toBe(true);
+  await list(true);
+  expect(leaves()).toBe(false);
+  await cross();
+  expect(ask).toHaveBeenCalledWith(t.leaveTyped);
+  expect(closed).not.toHaveBeenCalled();
+  // Список вернули к прежнему: терять нечего.
+  await list(false);
+  expect(leaves()).toBe(true);
+  await list(true);
+  await act(async () => root.render(null));
+  expect(leaves()).toBe(true); // окна нет
+  await list(true);
+  forgetTyped();
+  expect(leaves()).toBe(true); // вышел: следующий человек чужого не держит
+  await list(false);
+  await cross();
+  expect(ask).toHaveBeenCalledTimes(1);
+  expect(closed).toHaveBeenCalledTimes(1);
+  stop();
+});
+
 test("«Назад»: человек остался в окне, и следующий «Назад» снова приходит к окну", async () => {
   const go = vi.fn(() => true);
   const stop = watchBack(go);

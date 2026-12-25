@@ -29,7 +29,7 @@ import { cardLink, useLayer } from "./place";
 import type { Card } from "./place";
 import { t } from "./strings";
 import { tileColumns } from "./tiles";
-import { forgetWindow, hasTyped, noteField } from "./typed";
+import { forgetWindow, hasTyped, holdWindow, noteField } from "./typed";
 import { showInWindow, startFocus } from "./windowFocus";
 
 // Заголовок страницы: каркас знает представление и раздел, раздел только ставит место.
@@ -405,6 +405,8 @@ export function Modal(props: {
   card?: Card;
   // Окно, которое сохраняет само: закрытие ждёт ответ. false — не сохранилось, окно остаётся.
   beforeClose?: () => Promise<boolean>;
+  // Список, который человек собрал нажатиями, отличается от записанного: окно спросит (D-351).
+  unsaved?: boolean;
   children: ReactNode;
 }) {
   const box = useRef<HTMLDialogElement>(null);
@@ -425,6 +427,8 @@ export function Modal(props: {
     const dialog = box.current;
     return () => forgetWindow(dialog);
   }, []);
+  const unsaved = props.unsaved ?? false;
+  useEffect(() => holdWindow(box.current, unsaved), [unsaved]);
 
   // Окно с автосохранением ждёт запись, окно с набранным текстом спрашивает (D-210).
   async function leave() {
