@@ -5,7 +5,16 @@ from decimal import Decimal
 import pytest
 
 from config.errors import ApiProblem
-from config.text import ascii_digits, cents, money_text, note_text, number_text, phone_like
+from config.text import (
+    ascii_digits,
+    cents,
+    money_text,
+    note_text,
+    number_text,
+    phone_like,
+    record_code,
+    record_number,
+)
 
 
 def test_ascii_digits_keeps_only_decimal_digits():
@@ -31,6 +40,33 @@ def test_ascii_digits_keeps_only_decimal_digits():
 )
 def test_number_text(text, longest, wanted):
     assert number_text(text, longest) == wanted
+
+
+@pytest.mark.parametrize(
+    ("text", "code", "number"),
+    [
+        ("327", "", "327"),
+        ("№327", "327", "327"),
+        ("Заказ №\u00a0327", "327", "327"),
+        ("заказа 327", "327", "327"),
+        ("Заказ №\u00a0327 · ТОО «Нан»", "327", "327"),
+        ("Накладная 1С №\u00a04773", "4773", "4773"),
+        ("Накладная 1C № ААЕ-85", "ААЕ-85", None),  # «C» здесь латинская
+        ("Счёт 1С №\u00a02", "2", "2"),
+        ("накладная 1С 4773", "4773", "4773"),
+        ("накладная 1c 4773", "4773", "4773"),  # и здесь латинская
+        (" Заказ  №\u00a0 327 ", "327", "327"),
+        ("Оплата по счету №15 от 25.12.2026г.", "15", "15"),
+        ("Претензия № 1", "1", "1"),
+        ("Детсад № 5 Алматы", "", None),  # имя клиента, а не номер
+        ("Счётчик 5", "", None),
+        ("подзаказ 5", "", None),
+        ("заказ", "", None),
+        ("№", "", None),
+    ],
+)
+def test_a_copied_record_name_gives_its_number(text, code, number):
+    assert (record_code(text), record_number(text)) == (code, number)
 
 
 def test_phone_like_needs_enough_digits():

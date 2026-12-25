@@ -292,6 +292,20 @@ test("группа без своего списка говорит, что по�
   expect(claims.textContent).toContain(t.lookup.cut);
 });
 
+test("«Претензия № 1» с экрана: первой стоит претензия, а не заказ № 1", async () => {
+  const claim = { id: 1, status: "accepted", client: { name: "Кафе" }, product: null };
+  net.answers["/api/v1/claims"] = page(claim);
+  await start("my_day", "clients", "orders", "claims");
+  await open();
+  const heads = async (text: string) => {
+    await type(text);
+    return all(".find h3").map(plain);
+  };
+  expect((await heads("Претензия №\u00a01"))[0]).toBe("Претензии");
+  expect((await heads("Претензионный отдел"))[0]).toBe("Клиенты");
+  expect((await heads("№ 1"))[0]).toBe("Заказы");
+});
+
 test("Ctrl+Shift+K и Ctrl+Alt+K — чужие сочетания", async () => {
   await start("my_day", "clients");
   for (const more of [{ shiftKey: true }, { altKey: true }, { ctrlKey: false }]) {
