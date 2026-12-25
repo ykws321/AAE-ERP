@@ -141,21 +141,54 @@ def test_every_cause_of_a_step_has_a_label():
     assert found - keys_of("auditBy") == set()
 
 
+def _constants(keys) -> set[str]:
+    return {key.value for key in keys if isinstance(key, ast.Constant)}
+
+
+def _recorded(nodes) -> tuple[set[str], set[str]]:
+    """Коды полей из словаря в самом вызове record(data=…) и имена переменных в data."""
+    fields, names = set(), set()
+    for node in nodes:
+        if not isinstance(node, ast.Call):
+            continue
+        if getattr(node.func, "id", getattr(node.func, "attr", "")) != "record":
+            continue
+        for value in [item.value for item in node.keywords if item.arg == "data"]:
+            parts = [value]
+            if isinstance(value, ast.Dict):
+                fields |= _constants(value.keys)
+                parts = [v for k, v in zip(value.keys, value.values, strict=True) if k is None]
+            names |= {part.id for part in parts if isinstance(part, ast.Name)}
+    return fields, names
+
+
+def _audit_fields(source: str) -> set[str]:
+    """Поля журнала 1 файла: и те, что функция собрала в переменную раньше, — data=done, где выше
+    done["hours"] = …. Правки (done) собирают и помощники функции: их смотрим во всём файле."""
+    tree = ast.parse(source)
+    fields, spread = _recorded(ast.walk(tree))
+    for function in [node for node in ast.walk(tree) if isinstance(node, ast.FunctionDef)]:
+        nodes = list(ast.walk(function))
+        names = _recorded(nodes)[1] | (spread & {"done"})
+        for node in [node for node in nodes if isinstance(node, ast.Assign)]:
+            for target in node.targets:
+                if isinstance(target, ast.Name) and target.id in names:
+                    fields |= _constants(getattr(node.value, "keys", []))
+                if isinstance(target, ast.Subscript) and getattr(target.value, "id", "") in names:
+                    fields |= _constants([target.slice])
+    return fields
+
+
 def test_every_audit_field_has_a_label():
-    """Подробности записи журнала (T62): код поля из record(data={…}) имеет подпись."""
-    fields = set()
-    for path in BACKEND.glob("apps/**/*.py"):
-        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
-            if not isinstance(node, ast.Call):
-                continue
-            if getattr(node.func, "id", getattr(node.func, "attr", "")) != "record":
-                continue
-            for item in node.keywords:
-                if item.arg == "data" and isinstance(item.value, ast.Dict):
-                    fields |= {
-                        key.value for key in item.value.keys if isinstance(key, ast.Constant)
-                    }
-    assert {"reason", "phones_added", "client"} <= fields
+    """Подробности записи журнала (T62): код поля из record(data=…) имеет подпись."""
+    from apps.channels import service as channels
+
+    paths = BACKEND.glob("apps/**/*.py")
+    fields = set().union(*(_audit_fields(path.read_text(encoding="utf-8")) for path in paths))
+    # Ключ приходит из перечня: done[name] = value.
+    fields |= {*channels.MAIL_FIELDS, *channels.TEMPO, "work_from", "work_to"}
+    assert {"reason", "phones_added", "client"} <= fields  # словарь в самом вызове
+    assert {"mailing_pause", "unchanged", "wait_minutes"} <= fields  # собран до вызова
     assert fields - keys_of("auditFields") == set()
 
 

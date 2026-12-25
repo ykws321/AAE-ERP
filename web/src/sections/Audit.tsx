@@ -7,10 +7,12 @@ import {
   AUDIT_GROUPS,
   auditViews,
   detailLabel,
+  detailRows,
   detailText,
   emptyHint,
   objectTarget,
   objectText,
+  targetText,
   personText,
 } from "../audit";
 import { DOT, formatStamp } from "../format";
@@ -38,14 +40,14 @@ function ObjectLink({ row, chat }: { row: AuditRow; chat: boolean }) {
   if (!open) return null;
   return (
     <button className="link" type="button" onClick={() => open(id)}>
-      {a.open(objectText(row))}
+      {a.open(targetText(row))}
     </button>
   );
 }
 
 function Row({ row, chat }: { row: AuditRow; chat: boolean }) {
   const [open, setOpen] = useState(false);
-  const details = Object.entries(row.data ?? {});
+  const details = detailRows(row.data);
   const Icon = open ? ChevronDown : ChevronRight;
   const box = useReveal<HTMLLIElement>(open);
   return (
@@ -67,7 +69,7 @@ function Row({ row, chat }: { row: AuditRow; chat: boolean }) {
             <dl className="props">
               {details.map(([key, item]) => (
                 <div key={key}>
-                  <dt>{detailLabel(key, item)}</dt>
+                  <dt>{detailLabel(key, item, row.action)}</dt>
                   <dd>{detailText(row.action, key, item, row.names)}</dd>
                 </div>
               ))}

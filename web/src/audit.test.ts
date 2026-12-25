@@ -4,20 +4,28 @@ import {
   actionCodes,
   auditViews,
   detailLabel,
+  detailRows,
   detailText,
   emptyHint,
   fieldValue,
   objectTarget,
   objectText,
+  targetText,
   personText,
 } from "./audit";
 import dockerfile from "../../backend/Dockerfile?raw";
+import { stageWords } from "./deals";
+import css from "./sections.css?raw";
 import { t } from "./strings";
 
 describe("журнал действий", () => {
   it("называет объект записи по-русски", () => {
-    expect(objectText({ object_type: "orders.order", object_id: "12" })).toBe("Заказ №\u00a012");
-    expect(objectText({ object_type: "new.thing", object_id: "3" })).toBe("new.thing №\u00a03");
+    expect(objectText({ object_type: "orders.order", object_id: "12" })).toBe(
+      "Заказ\u00a0№\u00a012",
+    );
+    expect(objectText({ object_type: "new.thing", object_id: "3" })).toBe(
+      "new.thing\u00a0№\u00a03",
+    );
     expect(objectText({ object_type: "", object_id: "" })).toBe("");
     // Заказ, клиент и диалог открываются из записи. Остальное и кривой номер — нет.
     expect(objectTarget({ object_type: "orders.order", object_id: "12" })).toEqual(["order", 12]);
@@ -84,14 +92,56 @@ describe("журнал действий", () => {
     const named = (object_type: string, object_id: string, object_name: string) =>
       objectText({ object_type, object_id, object_name });
     expect(named("clients.client", "114", "Кафе «Арай»")).toBe("Клиент\u00a0· Кафе «Арай»");
-    expect(named("orders.order", "327", "Кафе «Арай»")).toBe("Заказ №\u00a0327\u00a0· Кафе «Арай»");
-    expect(named("claims.claim", "2", "Самал")).toBe("Претензия №\u00a02\u00a0· Самал");
+    expect(named("orders.order", "327", "Кафе «Арай»")).toBe(
+      "Заказ\u00a0№\u00a0327\u00a0· Кафе «Арай»",
+    );
+    expect(named("claims.claim", "2", "Самал")).toBe("Претензия\u00a0№\u00a02\u00a0· Самал");
     // Диалог без имени назван номером: он написан, как в «Сообщениях».
     expect(named("channels.dialog", "7", "+77010000009")).toBe(
       "Диалог\u00a0· +7\u00a0701\u00a0000\u00a000\u00a009",
     );
     // Записи уже нет: остаётся номер.
-    expect(named("clients.client", "114", "")).toBe("Клиент №\u00a0114");
+    expect(named("clients.client", "114", "")).toBe("Клиент\u00a0№\u00a0114");
+  });
+
+  it("документ 1С назван заказом или клиентом: номер задания похож на номер накладной", () => {
+    const row = { object_type: "onec.writetask", object_id: "10", object_name: "" };
+    const sale = { ...row, data: { order: 343, base: "main" } };
+    expect(objectText(sale)).toBe("Документ в\u00a01С\u00a0· Заказ\u00a0№\u00a0343");
+    expect([objectTarget(sale), targetText(sale)]).toEqual([
+      ["order", 343],
+      "Заказ\u00a0№\u00a0343",
+    ]);
+    const act = { ...row, object_type: "onec.acttask", data: { client: 114 } };
+    const known = { ...act, names: { client: "Кафе «Арай»" } };
+    expect(objectText(known)).toBe("Акт сверки из\u00a01С\u00a0· Кафе «Арай»");
+    expect([objectTarget(known), targetText(known)]).toEqual([["client", 114], "Кафе «Арай»"]);
+    // Клиента уже нет: номера задания всё равно нет.
+    expect([objectText(act), targetText(act)]).toEqual(Array(2).fill("Акт сверки из\u00a01С"));
+    expect(objectTarget({ ...row, data: {} })).toBeNull();
+  });
+
+  it("настройки читаются словами: срок этапа, ритм, часы и дни", () => {
+    const say = (key: string, item: unknown) =>
+      `${detailLabel(key, item)}: ${detailText("x.y", key, item)}`.replaceAll("\u00a0", " ");
+    expect(say("stage:growth:offer", { before: null, after: 7200 })).toBe(
+      "Срок: Развитие клиента, Предложение: Было: без срока; Стало: 5 дн.",
+    );
+    expect(say("stage:new_client:new", { before: 15, after: 120 })).toBe(
+      "Срок: Новый клиент, Новый лид: Было: 15 мин; Стало: 2 ч",
+    );
+    expect(say("rhythm:factor", { before: "1.5", after: "2.0" })).toBe(
+      "Порог = ритм × множитель: Было: 1,5; Стало: 2",
+    );
+    expect(say("rhythm:min_days", { before: 7, after: 14 })).toBe(
+      "Порог не меньше, дней: Было: 7; Стало: 14",
+    );
+    expect(say("hours", ["09:00", "18:00"])).toBe("Часы рассылки: 09:00–18:00");
+    expect(say("mailing_pause", [5, 10])).toBe("Рассылка: пауза, минут: 5–10");
+    expect(say("send_days", "135")).toBe("Дни рассылки: Пн, Ср, Пт");
+    expect(say("effort", "medium")).toBe("Уровень усилия: средний — для переписки");
+    // Незнакомый этап остаётся кодом: журнал ничего не прячет.
+    expect(detailLabel("stage:new:thing", null)).toBe("Срок: new, thing");
   });
 
   it("имена от сервера стоят вместо номеров, и во вложенных данных тоже", () => {
@@ -139,11 +189,66 @@ describe("журнал действий", () => {
       ["agent.answered", "status", "handoff", "Передал человеку"],
       ["chat.voice_transcribed", "provider", "elevenlabs", "ElevenLabs"],
       ["onec.sync_finished", "mode", "changes", "только изменения"],
+      // Этап сделки лежит без воронки: «offer», а не «growth_offer».
+      ["deals.stage_changed", "from", "qualify", t.dealStages.new_client_qualify],
+      ["deals.stage_changed", "to", "offer", "Предложение"],
+      ["deals.reopened", "stage", "trial", "Тест"],
+      ["orders.moved", "to", "reserve", t.orderStages.reserve],
+      ["orders.cancelled", "reason", "client_refused", "Клиент отказался"],
+      ["orders.paid", "source", "person", "отметил сотрудник"],
+      ["claims.decided", "source", "warehouse", "Склад"],
+      ["claims.decided", "source", "none", "Претензия не подтвердилась"],
+      ["auth.login_failed", "reason", "unlock", "пароль на экране блокировки"],
+      ["auth.login_failed", "reason", "code", "код второго фактора"],
+      ["auth.login", "factor", "code", "код второго фактора"],
+      ["agent.draft_made", "status", "ready", "готов"],
+      ["onec.sale_queued", "base", "second", "Вторая"],
+      ["chat.channel_changed", "mode", "send", "чтение и отправка"],
+      ["site.published", "layout", "palette", "Палитра"],
+      ["prices.downloaded", "format", "xlsx", "Excel"],
+      ["library.updated", "fields", ["valid_until", "products"], "Действует до, Товары"],
+      ["orders.line_reduced", "was", "50.000", "50"],
+      ["orders.line_reduced", "now", "0.125", "0,125"],
+      ["demand.waiting_added", "quantity", "2.5", "2,5"],
+      // «Размер» кампании — число людей, у файла — байты.
+      ["campaigns.launched", "size", 1, "1"],
+      ["orders.document_added", "size", 1024, "1\u00a0КБ"],
+      ["payments.auto_paid", "payments", ["second:probe-pay0", "probe-pay1"], "2"],
       ["user.changed", "role", ["manager", "cashier"], `${t.roles.manager}, ${t.roles.cashier}`],
     ];
     for (const [action, key, item, text] of said) {
       expect(detailText(action, key, item), `${action} ${key}`).toBe(text);
     }
+  });
+
+  it("«Было» стоит раньше «Стало»: база хранит поля по длине имени", () => {
+    const keys = (data: object | null) => detailRows(data).map(([key]) => key);
+    expect(keys({ to: "offer", from: "qualify", note: "" })).toEqual(["from", "to", "note"]);
+    expect(keys({ order: 1, after: 2, before: 1 })).toEqual(["before", "order", "after"]);
+    expect(keys({ end: "2026-12-31", start: "2026-12-01" })).toEqual(["start", "end"]);
+    expect(keys(null)).toEqual([]);
+    expect(detailText("a.b", "city", { after: "Астана", before: "Алматы" })).toBe(
+      "Было:\u00a0Алматы; Стало:\u00a0Астана",
+    );
+  });
+
+  it("подпись поля зависит от модуля: у кампании «Размер» — это получатели", () => {
+    expect(detailLabel("size", 5, "campaigns.launched")).toBe("Получателей");
+    expect(detailLabel("size", 5, "library.uploaded")).toBe(t.auditFields.size);
+    expect(detailLabel("count", 2, "demand.supply")).toBe("Ждут клиентов");
+    // Номер задания коннектору не похож на задачу сделки.
+    expect(detailLabel("task", 10, "orders.onec_file_added")).toBe("Номер задания");
+    expect(detailLabel("task", 10, "deals.task_done")).toBe(t.auditFields.task);
+  });
+
+  it("этап без воронки назван, только если такой этап есть", () => {
+    const real = Object.keys(t.dealStages);
+    for (const stage of Object.keys(stageWords))
+      expect(
+        real.some((code) => code.endsWith(`_${stage}`)),
+        stage,
+      ).toBe(true);
+    expect(Object.keys(stageWords)).toHaveLength(22);
   });
 
   it("подпись поля «on»: день у ритма клиента, иначе «Включено»", () => {
@@ -205,6 +310,18 @@ describe("сотрудник в фильтре", () => {
       "Дана\u00a0· c@example.kz",
       "d@example.kz",
     ]);
+  });
+});
+
+describe("столбцы журнала", () => {
+  // «Заказ № 344 · Проба: Пекарня «Первый день»» занимал 3 строки в самом узком столбце.
+  it("самый широкий — «Объект»", () => {
+    const rule = /\.rows\.audit \.row \{\s*grid-template-columns: 132px ([^;]+) 18px;/.exec(css)!;
+    const parts = [...rule[1].matchAll(/([\d.]+)fr/g)].map((part) => Number(part[1]));
+    expect(parts).toHaveLength(3);
+    const [who, action, object] = parts;
+    expect(object).toBeGreaterThan(action);
+    expect(action).toBeGreaterThan(who);
   });
 });
 

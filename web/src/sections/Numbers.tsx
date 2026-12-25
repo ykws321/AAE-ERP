@@ -266,6 +266,7 @@ function NumberForm(props: {
                   type="number"
                   min={1}
                   max={65535}
+                  required
                   value={imapPort}
                   onChange={(event) => setImapPort(event.target.value)}
                 />
@@ -279,6 +280,7 @@ function NumberForm(props: {
                   type="number"
                   min={1}
                   max={65535}
+                  required
                   value={smtpPort}
                   onChange={(event) => setSmtpPort(event.target.value)}
                 />
@@ -384,6 +386,7 @@ function NumberForm(props: {
                 type="number"
                 min={5}
                 max={600}
+                required
                 value={gap}
                 onChange={(event) => setGap(event.target.value)}
               />
@@ -404,6 +407,7 @@ function NumberForm(props: {
                     type="number"
                     min={2}
                     max={20}
+                    required
                     value={speed}
                     onChange={(event) => setSpeed(event.target.value)}
                   />
@@ -414,6 +418,7 @@ function NumberForm(props: {
                     type="number"
                     min={0}
                     max={25}
+                    required
                     value={typingMax}
                     onChange={(event) => setTypingMax(event.target.value)}
                   />
@@ -433,6 +438,7 @@ function NumberForm(props: {
                   type="number"
                   min={1}
                   max={limitTop}
+                  required
                   value={limit}
                   onChange={(event) => setLimit(event.target.value)}
                 />
@@ -444,6 +450,7 @@ function NumberForm(props: {
                   type="number"
                   min={1}
                   max={500}
+                  required
                   value={known}
                   onChange={(event) => setKnown(event.target.value)}
                 />
@@ -457,6 +464,7 @@ function NumberForm(props: {
                   type="number"
                   min={1}
                   max={60}
+                  required
                   value={pauseFrom}
                   onChange={(event) => setPauseFrom(event.target.value)}
                 />
@@ -467,6 +475,7 @@ function NumberForm(props: {
                   type="number"
                   min={1}
                   max={60}
+                  required
                   value={pauseTo}
                   onChange={(event) => setPauseTo(event.target.value)}
                 />

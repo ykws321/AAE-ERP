@@ -246,7 +246,9 @@ test("ссылка в сообщении открывается в новой в
   await press(t.chat.actions);
   await press(t.chat.select);
   // Нажатие отмечает сообщение: чужая вкладка поверх выбора мешала бы.
-  expect(document.querySelector("#msg-5 input")).not.toBeNull();
+  const box = document.querySelector("#msg-5 input")!;
+  // Имя флажка называет сообщение: 40 одинаковых «Выбрать» на слух не различить.
+  expect(box.getAttribute("aria-label")).toMatch(/^Выбрать сообщение, .*\d{2}:\d{2}$/);
   expect(document.querySelector("#msg-5 p a")).toBeNull();
 });
 

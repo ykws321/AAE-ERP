@@ -38,6 +38,30 @@ export function stageName(funnel: string, stage: string): string {
   return t.dealStages[`${funnel}_${stage}`] ?? stage;
 }
 
+// Этап без воронки: журнал хранит код «offer», а не «growth_offer». «Тест» и «Тест у клиента» —
+// 1 этап разных воронок: берём короткое имя, оно верно для обеих.
+export const stageWords: Record<string, string> = {};
+for (const funnel of Object.keys(t.dealFunnels))
+  for (const [code, name] of Object.entries(t.dealStages)) {
+    if (!code.startsWith(`${funnel}_`)) continue;
+    const stage = code.slice(funnel.length + 1);
+    if (!stageWords[stage] || name.length < stageWords[stage].length) stageWords[stage] = name;
+  }
+
+// Срок этапа в минутах → число и единица: 1440 → 1 дн., 90 → 90 мин.
+export function splitTerm(minutes: number | null): { value: string; unit: string } {
+  if (minutes === null) return { value: "", unit: "days" };
+  if (minutes % 1440 === 0) return { value: String(minutes / 1440), unit: "days" };
+  if (minutes % 60 === 0) return { value: String(minutes / 60), unit: "hours" };
+  return { value: String(minutes), unit: "minutes" };
+}
+
+export function termText(minutes: number | null): string {
+  if (minutes === null) return t.funnelSettings.noDeadline;
+  const { value, unit } = splitTerm(minutes);
+  return `${value}\u00a0${t.funnelSettings.units[unit]}`;
+}
+
 // Открытая воронка пуста, а сделки лежат в других: коды этих воронок и число сделок.
 export function filledFunnels(
   current: string,

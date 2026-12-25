@@ -24,6 +24,8 @@ class Dialogs(Schema):
     count: int
     late: int
     norm_minutes: int
+    # Сотрудник не стоит ни на 1 номере: переписку с клиентами он не видит.
+    no_number: bool
     items: list[DialogRow]
 
 

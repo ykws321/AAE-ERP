@@ -117,6 +117,13 @@ test.each([0, undefined])("все сообщения ушли (%s): лишней
   expect(text()).not.toContain(t.roleDay.openStuck);
 });
 
+// Новичка ещё не добавили на номер (круг 103): «Все клиенты получили ответ» успокаивало зря.
+test("человека нет на номере: день говорит об этом, а не «всем ответили»", async () => {
+  await day({ dialogs: { ...quiet, no_number: true } });
+  expect(block(t.roleDay.dialogs)!.textContent).toContain(t.roleDay.noNumber);
+  expect(text()).not.toContain(t.roleDay.dialogsNone);
+});
+
 const dialog = (id: number, more: object = {}) => ({
   ...{ id, channel_id: 1, channel: "Отдел", channel_kind: "whatsapp", address: "", phone: "" },
   ...{ title: `Клиент ${id}`, client_id: null, client: "", is_personal: false, is_staff: false },

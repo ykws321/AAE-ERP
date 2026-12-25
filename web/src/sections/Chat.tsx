@@ -378,7 +378,7 @@ function Bubble(props: {
           className="msg-pick"
           type="checkbox"
           checked={props.picked}
-          aria-label={t.chat.select}
+          aria-label={t.chat.selectOne(formatMoment(message.sent_at))}
           onClick={(event) => event.stopPropagation()}
           onChange={() => props.onPick(message)}
         />

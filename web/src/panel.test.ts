@@ -129,4 +129,18 @@ describe("карточка в окне", () => {
     const rule = sectionsCss.slice(sectionsCss.lastIndexOf("@media", over), over).split("{")[0];
     expect(rule.trim()).toBe("@media (min-width: 861px) and (max-width: 1279px)");
   });
+
+  // Телефон боком (круг 103): поиск, отборы и плашки занимали всю колонку, строк диалогов видно
+  // не было. Прокручивается вся колонка, и её части не сжимаются друг под друга.
+  test("телефон боком: прокручивается вся колонка диалогов", () => {
+    const wide = "@media (max-height: 480px) and (orientation: landscape) {\n  .chat-list {";
+    const at = sectionsCss.indexOf(wide);
+    expect(at).toBeGreaterThan(0);
+    const block = sectionsCss.slice(at, sectionsCss.indexOf("\n}\n", at));
+    expect(block).toMatch(/\.chat-list \{\s*overflow-y: auto;/);
+    expect(block).toMatch(/\.chat-list > \* \{\s*flex: none;/);
+    expect(block).toMatch(/\.chat-list \.chat-rows \{\s*overflow: visible;/);
+    // Общее правило списка стоит раньше: иначе оно вернуло бы свою прокрутку.
+    expect(sectionsCss.indexOf("\n.chat-rows {")).toBeLessThan(at);
+  });
 });

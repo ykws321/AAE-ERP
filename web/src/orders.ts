@@ -379,6 +379,13 @@ export function stepState(steps: string[], current: string, step: string): "done
   return index === at ? "now" : "next";
 }
 
+// Почему заказ не ушёл: запреты словами, а не «есть запрет». Блок «Проверка заказа» на телефоне
+// лежит ниже экрана, и человек читал общий отказ.
+export function blockText(checks: OrderCheck[]): string {
+  const why = checks.filter((item) => item.level === "block").map(checkText);
+  return why.length > 0 ? t.orders.blocked(why.join(" ")) : t.errors.order_blocked;
+}
+
 // Текст строки проверки. Долг, лимит и сумма просрочки идут как деньги: «500 000 ₸».
 export function checkText(item: OrderCheck): string {
   const shown = {

@@ -534,6 +534,23 @@ describe("окно заказа", () => {
     expect(checks().className).toBe("order-checks approval");
   });
 
+  // Первый заказ новичка (круг 103): отказ говорил «в проверке есть запрет», а причина лежала
+  // ниже экрана телефона. Запрет мог появиться, пока заказ собирали, — читаем свежую проверку.
+  test("заказ не ушёл: отказ называет причины из свежей проверки", async () => {
+    net.reads["/orders/7"] = order({ stage: "draft", actions: ["edit", "submit"], checks: [] });
+    await open();
+    const found = [check("no_price_type", "block", { lines: 1 }), check("no_terms", "approval")];
+    net.reads["/orders/7"] = order({ stage: "draft", actions: ["edit", "submit"], checks: found });
+    net.answer = () => Promise.reject(new ApiError(422, "order_blocked"));
+    await press(t.orders.actions.submit);
+    const why = t.orders.blocked(t.orderChecks.no_price_type({ lines: 1 }));
+    const said = document.querySelector("dialog [role=alert]")!.textContent!.trim();
+    expect(said).toBe(why);
+    // Решение РОП заказ не держит: в отказе его нет.
+    expect(said).not.toContain(t.orderChecks.no_terms({}));
+    expect(checks().className).toBe("order-checks block");
+  });
+
   // Отсрочка (круг 74): деньги придут после отгрузки, документ заказа — накладная.
   test("отсрочка: до отгрузки «Оплата получена» не главная, документ — накладная", async () => {
     const late = { deferral_days: 14, actions: ["pay", "upload"], stage: "documents" };

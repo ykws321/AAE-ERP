@@ -1930,6 +1930,19 @@ p.note {
   list-style: none;
   border-top: 1px solid var(--line);
 }
+/* Телефон боком: поиск, отборы и плашки занимали всю высоту, и диалогов не было видно вовсе.
+   Прокручивается вся колонка (T62, круг 103). */
+@media (max-height: 480px) and (orientation: landscape) {
+  .chat-list {
+    overflow-y: auto;
+  }
+  .chat-list > * {
+    flex: none;
+  }
+  .chat-list .chat-rows {
+    overflow: visible;
+  }
+}
 /* Конец списка диалогов. Отступ даёт строка, а не кнопка. */
 .chat-rest {
   display: grid;
@@ -6257,9 +6270,11 @@ p.order-debt .muted {
   flex: 0 1 240px;
   min-width: 0;
 }
+/* Самый длинный столбец — «Объект»: номер заказа и имя клиента рвались на 3 строки, а
+   «Действие» рядом стояло наполовину пустым (T62, круг 103). */
 .rows.audit .rows-head,
 .rows.audit .row {
-  grid-template-columns: 132px minmax(0, 1.4fr) minmax(0, 1.5fr) minmax(0, 1fr) 18px;
+  grid-template-columns: 132px minmax(0, 1fr) minmax(0, 1.3fr) minmax(0, 1.8fr) 18px;
 }
 .rows.audit .row svg {
   width: 16px;

@@ -344,6 +344,7 @@ export type RoleDay = {
     count: number;
     late: number;
     norm_minutes: number;
+    no_number?: boolean;
     items: { dialog_id: number; name: string; since: string; late: boolean }[];
   } | null;
   drafts: number | null;
