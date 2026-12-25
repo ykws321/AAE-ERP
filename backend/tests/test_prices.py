@@ -528,6 +528,15 @@ def test_manager_sends_a_price_to_a_client_and_sees_the_history(client, people, 
                                  phone=buyer.phone, client=cafe)  # fmt: skip
     chosen = post_json(client, f"{API}/send", {**body, "contact_id": buyer.pk}).json()
     assert chosen["dialog_id"] == talk.pk
+    # С третьим ещё не писали, а номеров у менеджера 2: прайс уходит с выбранного.
+    extra = Channel.objects.create(code="wa9", title="Второй", state="working", mode="send",
+                                   owner=people["manager"])  # fmt: skip
+    Member.objects.create(channel=extra, user=people["manager"])
+    fresh = Contact.objects.create(client=cafe, phone="+77011112255", kind="mobile")
+    body = {**body, "contact_id": fresh.pk}
+    assert post_json(client, f"{API}/send", body).json() == {"error": "choose_number"}
+    chosen = post_json(client, f"{API}/send", {**body, "channel_id": extra.pk}).json()
+    assert Dialog.objects.get(pk=chosen["dialog_id"]).channel == extra
 
 
 def test_failed_send_keeps_no_file_and_no_history(client, people, kinds, shop, trade, gw,

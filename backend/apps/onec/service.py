@@ -8,7 +8,7 @@ import hashlib
 import json
 import re
 import secrets
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from datetime import date, timedelta
 from statistics import median
 
@@ -465,6 +465,12 @@ def bill_task(order_id: int, base: str) -> WriteTask | None:
     return WriteTask.bills.filter(order_id=order_id, base=base).first()
 
 
+def bill_client(file_id: int) -> str:
+    """Покупатель 1С, на которого CRM выписала счёт из файла. Файл положил человек — пусто."""
+    task = WriteTask.bills.filter(file_id=file_id).first()
+    return task.payload.get("client", "") if task else ""
+
+
 def sale_view(task: WriteTask | None) -> dict | None:
     if task is None:
         return None
@@ -525,9 +531,24 @@ def queue_bill(*, order_id: int, payload: dict, user, request=None, base: str) -
 SALE_ENTITY = "Document_РеализацияТоваровУслуг"
 
 
-def waiting(order_id: int, base: str):
-    """Документы заказа, которые коннектор ещё не взял: накладная и счёт."""
-    return WriteTask.objects.filter(order_id=order_id, base=base, status=WriteTask.Status.QUEUED)
+def change_lines(order_id: int, base: str, lines: Callable[[], list[dict]]) -> None:
+    """Новый состав в документах заказа, которые коннектор ещё не взял: накладная и счёт. Покупатель
+    и остальное задание прежние."""
+    with transaction.atomic():
+        queued = WriteTask.objects.select_for_update().filter(
+            order_id=order_id, base=base, status=WriteTask.Status.QUEUED
+        )
+        tasks = list(queued)
+        fresh = lines() if tasks else []
+        for task in tasks:
+            task.payload = {**task.payload, "lines": fresh}
+            task.save(update_fields=["payload"])
+
+
+def papers_in_work(order_id: int) -> bool:
+    """Накладная или счёт заказа ждут коннектора или уже у него."""
+    busy = [WriteTask.Status.QUEUED, WriteTask.Status.TAKEN]
+    return WriteTask.objects.filter(order_id=order_id, status__in=busy).exists()
 
 
 def stop_print(order_id: int) -> None:

@@ -117,6 +117,9 @@ class Order(models.Model):
         settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL, related_name="+"
     )
     ship_note = models.CharField(max_length=500, blank=True)
+    # На кого 1С выписывает документы заказа, когда у клиента 2 покупателя 1С и больше (D-331):
+    # номер покупателя. Пусто — покупатель 1 или человек ещё не выбрал.
+    onec_buyer = models.PositiveBigIntegerField(null=True, blank=True)
     # Склад собрал заказ. «Не собран» очищает отметку.
     packed_at = models.DateTimeField(null=True, blank=True)
     packed_by = models.ForeignKey(

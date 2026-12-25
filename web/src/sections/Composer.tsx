@@ -37,6 +37,7 @@ import {
 } from "../compose";
 import { useDropPlace } from "../drop";
 import { useGrowing, useMedia } from "../hooks";
+import { useMenuKeys } from "../menuKeys";
 import { useLeave } from "../motion";
 import { errorText, t } from "../strings";
 import { canRecord, clockText, fixDuration, LIVE_BARS, useRecorder, voiceFileName } from "../voice";
@@ -119,13 +120,20 @@ export default function Composer(props: {
   // Ответ на первое сообщение отправки: поле формы для файла и голосового.
   const replyField = (): Record<string, string> => (reply ? { reply_to: String(reply.id) } : {});
 
-  // Меню закрывается клавишей Escape.
-  useEffect(() => {
-    if (!menu) return;
-    const close = (event: globalThis.KeyboardEvent) => event.key === "Escape" && setMenu("");
-    window.addEventListener("keydown", close);
-    return () => window.removeEventListener("keydown", close);
-  }, [menu]);
+  const plusButton = useRef<HTMLButtonElement>(null);
+  const smileButton = useRef<HTMLButtonElement>(null);
+  useMenuKeys(
+    plusBox,
+    () => plusButton.current,
+    () => setMenu(""),
+    menu === "plus",
+  );
+  useMenuKeys(
+    emojiBox,
+    () => smileButton.current,
+    () => setMenu(""),
+    menu === "emoji",
+  );
 
   function putFiles(rows: File[]) {
     setFiles(rows);
@@ -616,6 +624,7 @@ export default function Composer(props: {
           <div className="composer-row">
             {(filesOk || props.canPrice) && (
               <button
+                ref={plusButton}
                 className="icon-button"
                 type="button"
                 aria-label={t.chat.attach}
@@ -628,6 +637,7 @@ export default function Composer(props: {
             )}
             <div className="composer-pill">
               <button
+                ref={smileButton}
                 className="composer-smile"
                 type="button"
                 aria-label={t.chat.emoji}

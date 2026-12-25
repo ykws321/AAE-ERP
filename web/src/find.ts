@@ -31,7 +31,7 @@ export const FEW = 5;
 const facts = (parts: (string | null | undefined | false)[]) => parts.filter(Boolean).join(DOT);
 
 // В value есть каждое слово поиска: строка показывает то, по чему её нашли.
-function says(value: string, text: string): boolean {
+export function says(value: string, text: string): boolean {
   const words = text.toLowerCase().split(/\s+/).filter(Boolean);
   return words.every((word) => value.toLowerCase().includes(word));
 }

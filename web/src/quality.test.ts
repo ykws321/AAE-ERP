@@ -109,6 +109,19 @@ const type = (css: string, value: string) =>
     );
     field.dispatchEvent(new Event("input", { bubbles: true }));
   });
+const AINA = { id: 1, name: "Айна", phone: "+77000007373", is_primary: true };
+// С Айной ещё не писали: окно спрашивает, с какого номера.
+const NUMBERS = [
+  { id: 71, title: "Отдел продаж" },
+  { id: 72, title: "Склад" },
+];
+const pickNumber = (value: string) =>
+  act(async () => {
+    const all = [...document.querySelectorAll<HTMLSelectElement>("select")];
+    const field = all.find((one) => [...one.options].some((row) => row.value === value))!;
+    field.value = value;
+    field.dispatchEvent(new Event("change", { bubbles: true }));
+  });
 const choose = (name: string) =>
   act(async () => {
     const field = document.querySelector<HTMLInputElement>("input[type=file]")!;
@@ -119,7 +132,7 @@ const choose = (name: string) =>
 async function openOrder(quality: OrderPapers | null, more: object = {}) {
   net.answers = {
     "/orders/7": { ...base, quality, ...more } as unknown as Order,
-    "/chat/recipients": [{ id: 1, name: "Айна", phone: "+77000007373", is_primary: true }],
+    "/chat/recipients": [{ ...AINA, numbers: NUMBERS }],
   };
   const { default: OrderWindow } = await import("./sections/OrderWindow");
   const me = { id: 5, actions: ["orders.work"], menu: ["orders"] } as unknown as Me;
@@ -215,10 +228,11 @@ test("окно отправки: отмечено то, чего клиент н
   const boxes = [...document.querySelectorAll<HTMLInputElement>("fieldset input[type=checkbox]")];
   expect(boxes.map((one) => one.checked)).toEqual([false, true]);
   await type("dialog:last-of-type textarea", "Декларация на соль");
+  await pickNumber("72");
   const last = buttons().filter((one) => one.textContent!.trim() === q.send);
   await act(async () => last.at(-1)!.click());
   expect(sent("/quality/send")[0][1]).toEqual({
-    ...{ file_ids: [2], caption: "Декларация на соль", contact_id: null },
+    ...{ file_ids: [2], caption: "Декларация на соль", contact_id: null, channel_id: 72 },
   });
 });
 

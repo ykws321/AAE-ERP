@@ -1146,5 +1146,26 @@ def decide_price_row(*, row_id: int, product_id: int | None, user, request=None)
         _refresh_packs()
     record("catalog.price_row_decided", actor=user, request=request, obj=row,
            data={"product": product.pk if product else None})  # fmt: skip
-    row.refresh_from_db()
-    return next(item for item in price_check()["rows"] if item["id"] == row.pk)
+    return _price_row_out(row_id)
+
+
+def reopen_price_row(*, row_id: int, user, request=None) -> dict:
+    """Решение по строке прайса снято: строка снова такая, какой её связала CRM, — вопрос с
+    похожими товарами или своя пара."""
+    with transaction.atomic():
+        row = PriceRow.objects.select_for_update().filter(pk=row_id).first()
+        if row is None:
+            raise ApiProblem(404, "not_found")
+        PriceLink.objects.filter(name_key=row.name_key).delete()
+        by_key, keys = _candidates()
+        same = list(PriceRow.objects.filter(name_key=row.name_key))
+        for item in same:
+            _match(item, by_key, keys, {})
+        PriceRow.objects.bulk_update(same, ["product", "status", "candidates"])
+        _refresh_packs()
+    record("catalog.price_row_reopened", actor=user, request=request, obj=row)
+    return _price_row_out(row_id)
+
+
+def _price_row_out(row_id: int) -> dict:
+    return next(item for item in price_check()["rows"] if item["id"] == row_id)

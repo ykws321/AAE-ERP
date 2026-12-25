@@ -338,6 +338,17 @@ class NewClient(unittest.TestCase):
         )
         self.assertEqual(result["client"], NEW_CLIENT)
 
+    def test_sole_trader_is_a_person_in_1c(self):
+        """ИИН, а не БИН: контрагент — физлицо, а «ИП» в имени ставит ему отметку ИП."""
+        for name, mark in (("ИП Ахметов", {writer.SOLE_TRADER: True}), ("Ипполитов А.", {})):
+            onec = FakeOneC(samples=[sample(client=OTHER)], contracts=())
+            with self.subTest(name=name):
+                self.write(onec, client_new={"bin": "901332300125", "name": name})
+                self.assertEqual(onec.parties, [{
+                    "Description": name, "НаименованиеПолное": name,
+                    "ИдентификационныйКодЛичности": "901332300125", "ЮрФизЛицо": "ФизЛицо",
+                    "Комментарий": "Создан CRM [crm-task-7]", **mark}])  # fmt: skip
+
     def test_two_tasks_of_one_bin_make_one_party(self):
         onec = FakeOneC(samples=[sample(client=OTHER)], contracts=())
         self.write(onec, task_id=7)

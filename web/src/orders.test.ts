@@ -410,6 +410,9 @@ test("нет права на шаг этапа: склад видит «Собр
 test("имя документа не повторяет его вид", () => {
   expect(fileTitle({ kind: "invoice", name: "Счёт 17.pdf" })).toBe("Счёт 17.pdf");
   expect(fileTitle({ kind: "invoice", name: "scan-17.pdf" })).toBe("Счёт: scan-17.pdf");
+  // «Накладная: Расходная накладная 4774.pdf» называла вид дважды.
+  const form = "Расходная накладная 4774.pdf";
+  expect(fileTitle({ kind: "waybill", name: form })).toBe(form);
 });
 
 describe("пустой список заказов (T62)", () => {

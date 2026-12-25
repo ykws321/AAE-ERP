@@ -141,6 +141,40 @@ def test_window_names_the_people_and_the_file_goes_to_the_chosen_one(client, man
     assert {row["title"]: row["contact"] for row in rows} == {"": "Директор", "Aika": "Бухгалтер"}
 
 
+def test_window_asks_for_the_number_when_nobody_wrote_yet(client, manager, line):
+    """Номеров у сотрудника 2, а с человеком не писали: отправка отвечала «Выберите номер», а
+    выбрать его в окне было негде."""
+    cafe = firm("Проба кафе", (BOSS, "Директор"), (BOOK, "Бухгалтер"))
+    boss = talk(line, cafe, BOSS)
+    do_login(client, manager.email)
+
+    def numbers():
+        rows = client.get(f"{CHAT}/recipients?client_id={cafe.pk}").json()
+        return {row["name"]: [number["id"] for number in row["numbers"]] for row in rows}
+
+    assert numbers() == {"Директор": [], "Бухгалтер": []}  # номер 1: выбирать не из чего
+    more = [Channel.objects.create(code=code, title=code, state="working", mode=mode, kind=kind,
+                                   owner=manager)
+            for code, mode, kind in (("wa2", "send", "whatsapp"), ("wa3", "mirror", "whatsapp"),
+                                     ("ig1", "send", "instagram"))]  # fmt: skip
+    Member.objects.bulk_create(Member(channel=row, user=manager) for row in more)
+    foreign = Channel.objects.create(code="wa4", title="Чужой", state="working", mode="send",
+                                     owner=manager)  # fmt: skip
+    # С директором уже пишут: номер известен. Для бухгалтера — только номера, что умеют отправлять.
+    assert numbers() == {"Директор": [], "Бухгалтер": [line.pk, more[0].pk]}
+    order = post_json(client, "/api/v1/orders", {"client_id": cafe.pk}).json()["id"]
+    url = f"/api/v1/orders/{order}/send"
+    book = {"contact_id": cafe.contacts.get(phone=BOOK).pk}
+    assert post_json(client, url, book).json() == {"error": "choose_number"}
+    assert post_json(client, url, {**book, "channel_id": foreign.pk}).status_code == 404
+    assert not Message.objects.filter(direction="out").exists()
+    assert post_json(client, url, {**book, "channel_id": more[0].pk}).status_code == 200
+    fresh = Dialog.objects.exclude(pk=boss.pk).get()
+    assert (fresh.channel, fresh.phone) == (more[0], BOOK)
+    assert Message.objects.get(direction="out").dialog == fresh
+    assert numbers() == {"Директор": [], "Бухгалтер": []}  # теперь пишут и с ним
+
+
 def test_only_people_who_write_to_clients_see_the_recipients(client, make_user, line):
     cafe = firm("Проба кафе", (BOSS, ""))
     allowed = set()

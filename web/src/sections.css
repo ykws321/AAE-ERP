@@ -649,7 +649,7 @@ p.muted.hint {
   display: block;
   font-size: var(--t-s);
 }
-/* «На прежний состав заказа» — предупреждение: серым его принимали за справку. */
+/* «Прежний: заказ с тех пор изменили» — предупреждение: серым его принимали за справку. */
 .merges small:not(.late-line) {
   color: var(--ink-2);
 }
@@ -6411,6 +6411,11 @@ p.order-debt .muted {
   .day-field input[type="date"] {
     padding: 0 4px;
   }
+  /* iPhone с крупным видом экрана — 320 px: «Отгрузить 25.12.2026» теряло год (круг 107). */
+  .deal-marks .badge {
+    white-space: normal;
+    border-radius: var(--r-m);
+  }
 }
 
 /* Раздел «Склад» (S38): строка «товара нет» в окне заказа. */
@@ -8327,6 +8332,10 @@ select:not([multiple]):not([size]) {
   align-items: center;
 }
 /* «С» и «По» разной ширины: поля дат одно под другим начинаются на 1 линии. */
+.act-form .act-buyer {
+  flex: 1 1 100%;
+  min-width: 0;
+}
 .act-form .day-field > span {
   min-width: 18px;
 }

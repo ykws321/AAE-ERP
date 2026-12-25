@@ -15,6 +15,7 @@ import {
   Trash2,
 } from "lucide-react";
 import { EMOJI, REACTIONS } from "../compose";
+import { useMenuKeys } from "../menuKeys";
 import { canDeleteForAll, canEdit, canForward, canReply, plainText } from "../messages";
 import { useLeave } from "../motion";
 import { t } from "../strings";
@@ -49,20 +50,18 @@ export default function MessageMenu(props: {
     close.current = props.onClose;
   });
 
-  // Меню закрывает Escape и нажатие вне меню. Фокус идёт в меню: клавиатура работает сразу.
-  // Лента обновляется каждые 5 секунд: обработчики ставятся 1 раз, фокус не прыгает.
+  useMenuKeys(
+    box,
+    () => box.current?.closest(".msg")?.querySelector<HTMLElement>(".msg-more"),
+    props.onClose,
+  );
+  // Нажатие вне меню закрывает его. Лента обновляется каждые 5 секунд: обработчик ставится 1 раз.
   useEffect(() => {
-    box.current?.querySelector<HTMLButtonElement>("button")?.focus();
-    const onKey = (event: KeyboardEvent) => event.key === "Escape" && close.current();
     const onDown = (event: PointerEvent) => {
       if (box.current && !box.current.contains(event.target as Node)) close.current();
     };
-    window.addEventListener("keydown", onKey);
     window.addEventListener("pointerdown", onDown);
-    return () => {
-      window.removeEventListener("keydown", onKey);
-      window.removeEventListener("pointerdown", onDown);
-    };
+    return () => window.removeEventListener("pointerdown", onDown);
   }, []);
 
   const sendable = canSend && canReply(message);

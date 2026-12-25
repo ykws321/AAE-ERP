@@ -10,6 +10,7 @@ import { MenuCodes, OpenSection, StartView, ViewsSlot } from "./nav";
 import type { SectionViews } from "./nav";
 import { t } from "./strings";
 import type { TaskItem } from "./types";
+import { dropUndo, readUndo } from "./undo";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -72,6 +73,7 @@ beforeEach(() => {
 afterEach(async () => {
   await act(async () => root.unmount());
   document.body.innerHTML = "";
+  dropUndo();
   vi.unstubAllGlobals();
 });
 
@@ -375,6 +377,73 @@ describe("справочник", () => {
     await act(async () => void (await new Promise((done) => setTimeout(done, 10))));
     expect(sent).toEqual([["/products/price-check/4", { product_id: null }]]);
     expect(tabs()).toEqual([null, 172]);
+  });
+
+  // Строка уходила из вопросов без имени и без пути назад: промах искали среди 176 строк.
+  it.each([
+    ["вопрос", "question", null, ["/products/price-check/4/reopen", {}]],
+    ["пара CRM", "auto", 7, ["/products/price-check/4/reopen", {}]],
+    ["пара человека", "linked", 7, ["/products/price-check/4", { product_id: 7 }]],
+    ["ответ «Нет в 1С»", "absent", null, ["/products/price-check/4", { product_id: null }]],
+  ])("промах в сверке с прайсом возвращают: был %s", async (_, status, id, back) => {
+    const near = { ...{ id: 8, name: "Сахар 50 кг", code: "008" }, pack: "", prices: [] };
+    const product = id && { ...near, id };
+    reads["/products/price-check"] = {
+      ...check,
+      rows: [{ ...check.rows[0], status, product, candidates: [near] }],
+    };
+    await queue("price");
+    if (status !== "question") await press(t.priceCheck.change);
+    await press(t.priceCheck.match);
+    const offer = readUndo()!;
+    expect(clean(offer.text)).toBe("Связано с товаром 1С: Сахар");
+    asked = [];
+    await act(async () => {
+      await offer.back();
+      offer.after();
+      await new Promise((done) => setTimeout(done, 10));
+    });
+    expect(sent).toEqual([["/products/price-check/4", { product_id: 8 }], back]);
+    expect(asked).toContain("/products/price-check"); // строка снова на экране
+    expect(asked).toContain("/products/queue");
+  });
+
+  it("«Нет в 1С» называет строку", async () => {
+    reads["/products/price-check"] = check;
+    await queue("price");
+    await press(t.priceCheck.absent);
+    expect(clean(readUndo()!.text)).toBe("Нет в 1С: Сахар");
+  });
+
+  it("строку прайса ищут по названию и рубрике", async () => {
+    const row = (id: number, group: string, name: string) => ({
+      ...check.rows[0],
+      id,
+      group,
+      name,
+    });
+    const rows = [
+      row(1, "Специи", "Каркаде Нигерия"),
+      row(2, "", "Сахар"),
+      row(3, "Специи", "Мак"),
+    ];
+    reads["/products/price-check"] = { ...check, rows };
+    await queue("price");
+    const input = document.querySelector<HTMLInputElement>(`[aria-label="${t.priceCheck.find}"]`)!;
+    const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
+    const names = async (text: string) => {
+      await act(async () => {
+        set.call(input, text);
+        input.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+      return [...document.querySelectorAll(".check-head b")].map((item) => item.textContent);
+    };
+    expect(await names("нигерия карк")).toEqual(["Каркаде Нигерия"]);
+    expect(await names("СПЕЦИИ")).toEqual(["Каркаде Нигерия", "Мак"]);
+    expect(await names("соль")).toEqual([]);
+    expect(page()).toContain(clean(t.priceCheck.notFound));
+    expect(page()).not.toContain(t.priceCheck.empty);
+    expect(await names("")).toHaveLength(3);
   });
 
   it("новый файл прайса меняет число вкладки", async () => {

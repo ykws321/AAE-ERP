@@ -21,6 +21,7 @@ from collections import Counter
 from collections.abc import Iterable
 from datetime import date, datetime, time, timedelta
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
+from functools import partial
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -160,6 +161,7 @@ ACTIONS = (
     "upload",
     "onec_bill",
     "onec_sale",
+    "onec_buyer",
     "send",
     "handed",
     "pay",
@@ -1433,9 +1435,7 @@ def reduce_line(user, order_id: int, line_id: int, quantity, *, wait: bool = Fal
         library.drop_asks(order.pk, keep=[row.product_id for row in lines])
         # Задание коннектор ещё не взял: накладная и счёт создадутся сразу на новый состав.
         for base, _ in _sale_bases(order):
-            waiting = onec.waiting(order.pk, base)
-            if waiting.exists():
-                waiting.update(payload=_sale_payload(order, lines, base))
+            onec.change_lines(order.pk, base, partial(_doc_lines, lines, base))
         onec.stop_print(order.pk)
     record("orders.line_reduced", actor=user, request=request, obj=order,
            data={"code": line.code, "product": line.name, "was": str(was), "now": str(left),
@@ -1465,7 +1465,10 @@ def _less(line: Line, left: Decimal) -> None:
 
 
 def _outdated(order: Order, item: File) -> bool:
-    """Документ 1С на прежний состав: по такому счёту клиент заплатит не ту сумму (D-304)."""
+    """Документ 1С на прежний состав: по такому счёту клиент заплатит не ту сумму (D-304). Счёт на
+    другого покупателя клиента (D-331) — тоже прежний."""
+    if item.kind == File.Kind.INVOICE and _other_buyer(order, onec.bill_client(item.pk)):
+        return True
     return (order.changed_at is not None and item.kind in (File.Kind.INVOICE, File.Kind.WAYBILL)
             and item.added_at < order.changed_at)  # fmt: skip
 
@@ -1481,7 +1484,7 @@ def _old_waybill(order: Order, task) -> bool:
         return False
     lines = list(order.lines.select_related("product").order_by("position"))
     try:
-        now = _sale_payload(order, lines, task.base)["lines"]
+        now = _doc_lines(lines, task.base)
     except ApiProblem:  # связь с 1С пропала: сверить не с чем
         return True
     return _composition(now) != _composition(task.payload.get("lines", []))
@@ -1507,9 +1510,16 @@ def _sale_out(order: Order, base: str) -> dict | None:
     return {**row, "old": not gone and _old_waybill(order, task), "left": left, "gone": gone}
 
 
+def _other_buyer(order: Order, client_ref: str) -> bool:
+    """Документ выписан не на того покупателя, которого в заказе выбрал человек (D-331)."""
+    now = _buyer_now(order) if order.onec_buyer and client_ref else None
+    return now is not None and now.onec_ref != client_ref
+
+
 def _old_bill(order: Order, task) -> bool:
-    """Счёт создан на прежний состав (T88): клиенту нужен новый, а этот остаётся в 1С."""
-    if task.file_id is None:  # состав сменили, пока 1С печатала: форму прежнего счёта не ждём
+    """Счёт создан на прежний состав (T88) или на другого покупателя (D-331): клиенту нужен новый,
+    а этот остаётся в 1С."""
+    if task.file_id is None:  # заказ сменили, пока 1С печатала: форму прежнего счёта не ждём
         return not task.print_form
     item = order.files.filter(pk=task.file_id).first()
     return item is None or _outdated(order, item)
@@ -1695,7 +1705,7 @@ def onec_looked(token, task_id: int, *, gone: bool, lines: list[dict]) -> bool:
         if order is None or not _old_waybill(order, task):
             return False
         try:
-            now = _sale_payload(order, list(order.lines.order_by("position")), task.base)["lines"]
+            now = _doc_lines(list(order.lines.order_by("position")), task.base)
         except ApiProblem:  # связь с 1С пропала: сверить не с чем
             return False
         if _composition(now) != _composition(lines):
@@ -1774,17 +1784,18 @@ def _sale_payload(order: Order, lines: list[Line], base: str) -> dict:
     client = order.client
     main_ref = ledger.buyer_ref(client)
     ref = main_ref if base == Base.MAIN else ledger.client_onec_ref(client.pk, base, main_ref)
-    if not ref and not client.bin:
+    new = {"id": client.pk, "bin": client.bin, "name": client.name}
+    if picked := _picked_buyer(order):
+        there = ledger.picked_buyer(client.pk, base, picked.pk)
+        ref = there.onec_ref if there else ""
+        # Во второй базе его ещё нет: коннектор найдёт или создаст его по БИН, как карточку.
+        new = {"bin": picked.bin, "name": picked.name}
+        if not there and not clients.bin_checked(picked.bin):
+            raise ApiProblem(422, "buyer_not_in_second_base")
+    if not ref and not new["bin"]:
         raise ApiProblem(422, "client_not_in_onec")
-    if not ref and not clients.bin_checked(client.bin):
+    if not ref and not clients.bin_checked(new["bin"]):
         raise ApiProblem(422, "bad_bin")
-    refs = catalog.base_refs([line.product_id for line in lines], base)
-    if any(line.product_id not in refs for line in lines):
-        # Товара нет в базе: в официальной — товар только второй базы (D-169); во второй —
-        # обмен ещё не принёс его копию.
-        if base == Base.MAIN:
-            raise ApiProblem(422, "product_not_in_onec")
-        raise ApiProblem(422, "product_not_in_second_base")
     payload = {
         "order": order.pk,
         "client": ref,
@@ -1793,18 +1804,101 @@ def _sale_payload(order: Order, lines: list[Line], base: str) -> dict:
         "manager": order.owner.get_full_name() if order.owner else "",
         # Режим на момент нажатия (A-022): True — коннектор проводит документ.
         "post": onec_post(),
-        "lines": [
-            {
-                "product": refs[line.product_id],
-                "quantity": str(line.quantity),
-                "price": str(line.price),
-            }
-            for line in lines
-        ],  # fmt: skip
+        "lines": _doc_lines(lines, base),
     }
     if not ref:
-        payload["client_new"] = {"id": client.pk, "bin": client.bin, "name": client.name}
+        payload["client_new"] = new
     return payload
+
+
+def _doc_lines(lines: list[Line], base: str) -> list[dict]:
+    """Строки документа 1С: товар — ссылкой базы base."""
+    refs = catalog.base_refs([line.product_id for line in lines], base)
+    if any(line.product_id not in refs for line in lines):
+        # Товара нет в базе: в официальной — товар только второй базы (D-169); во второй —
+        # обмен ещё не принёс его копию.
+        if base == Base.MAIN:
+            raise ApiProblem(422, "product_not_in_onec")
+        raise ApiProblem(422, "product_not_in_second_base")
+    return [{"product": refs[line.product_id], "quantity": str(line.quantity),
+             "price": str(line.price)} for line in lines]  # fmt: skip
+
+
+def _buyers(order: Order) -> list:
+    """Из кого выбирать покупателя документов: пусто, когда он 1 (D-331)."""
+    found = ledger.buyers_of(order.client_id, _own_base(order))
+    return found if len(found) > 1 else []
+
+
+def _picked_buyer(order: Order):
+    """Покупатель документов заказа. У клиента их 2, а человек не выбрал — отказ: счёт на чужое ИП
+    клиент не оплатит."""
+    now = _buyer_now(order)
+    if now is None and _buyers(order):
+        raise ApiProblem(422, "choose_buyer")
+    return now
+
+
+def _buyer_now(order: Order):
+    """Выбранный покупатель в своей базе заказа."""
+    return ledger.picked_buyer(order.client_id, _own_base(order), order.onec_buyer)
+
+
+def _may_onec_buyer(user, order: Order, work: bool) -> bool:
+    """Сменить покупателя можно, пока накладной нет и 1С не готовит счёт."""
+    if order.shipped_at or not _may_onec(user, order, work) or not _sale_bases(order):
+        return False
+    if onec.alive_sales([order.pk]) or onec.papers_in_work(order.pk):
+        return False
+    return bool(_buyers(order))
+
+
+def onec_buyer(user, order_id: int, buyer_id: int, request=None) -> Order:
+    """На кого 1С выписывает документы заказа (D-331): ТОО или ИП клиента."""
+    with transaction.atomic():
+        order = get_order(user, order_id, lock=True)
+        _set_buyer(user, order, buyer_id, request)
+    return order
+
+
+def _set_buyer(user, order: Order, buyer_id: int | None, request) -> None:
+    """Ответ «на кого» приходит и вместе с самим документом: 1 нажатие — 1 запрос."""
+    now = _buyer_now(order)
+    if buyer_id is None or (now and now.pk == buyer_id):
+        return
+    if not _may_onec_buyer(user, order, _may_work(user, order)):
+        raise ApiProblem(409, "onec_buyer_not_allowed")
+    buyer = next((row for row in _buyers(order) if row.pk == buyer_id), None)
+    if buyer is None:
+        raise ApiProblem(422, "bad_buyer")
+    order.onec_buyer = buyer.pk
+    onec.stop_print(order.pk)
+    papers = order.files.filter(kind__in=(File.Kind.INVOICE, File.Kind.WAYBILL))
+    # Документы были на прежнего покупателя: заказ снова ждёт новые, как после уменьшения (D-304).
+    gone = [_outdated(order, item) for item in papers]
+    if order.stage in AFTER_DOCUMENTS and gone and all(gone):
+        _enter(order, Stage.RESERVE)
+        order.docs_ready_at, order.docs_handed_at = None, None
+    order.save()
+    record("orders.onec_buyer_set", actor=user, request=request, obj=order,
+           data={"buyer": buyer.name})  # fmt: skip
+
+
+def _buyers_out(order: Order) -> list[dict]:
+    """Покупатели на выбор. last — на него выписали прошлый заказ клиента."""
+    rows = _buyers(order)
+    if not rows:
+        return []
+    now = _buyer_now(order)
+    before = (
+        Order.objects.filter(client_id=order.client_id, onec_buyer__isnull=False)
+        .exclude(pk=order.pk)
+        .order_by("-pk")
+        .first()
+    )
+    last = before and ledger.picked_buyer(order.client_id, _own_base(order), before.onec_buyer)
+    return [{"id": row.pk, "name": row.name, "bin": row.bin, "picked": row == now,
+             "last": row == last} for row in rows]  # fmt: skip
 
 
 def _paper_lines(order: Order) -> list[Line]:
@@ -1820,20 +1914,21 @@ def _paper_lines(order: Order) -> list[Line]:
     return lines
 
 
-def onec_bill(user, order_id: int, request=None) -> Order:
+def onec_bill(user, order_id: int, buyer_id: int | None = None, request=None) -> Order:
     """Задание коннектору: счёт на оплату в своей базе заказа (T88). 1С создаёт документ и
     печатает его, готовый файл ложится в заказ. Проводок у счёта нет."""
     with transaction.atomic():
         order = get_order(user, order_id, lock=True)
         if not _may_onec_bill(user, order, _may_work(user, order)):
             raise ApiProblem(409, "onec_bill_not_allowed")
+        _set_buyer(user, order, buyer_id, request)
         base = _own_base(order)
         payload = {**_sale_payload(order, _paper_lines(order), base), "post": False}
         onec.queue_bill(order_id=order.pk, payload=payload, user=user, request=request, base=base)
     return order
 
 
-def onec_sale(user, order_id: int, request=None) -> Order:
+def onec_sale(user, order_id: int, buyer_id: int | None = None, request=None) -> Order:
     """Задания коннекторам: непроведённая реализация в 1С по строкам заказа (S10, D-121) — в
     каждой базе заказа, где документа ещё нет (T43). Все задания или ни одного."""
     with transaction.atomic():
@@ -1841,6 +1936,7 @@ def onec_sale(user, order_id: int, request=None) -> Order:
         order = get_order(user, order_id, lock=True)
         if not _may_onec_sale(user, order, _may_work(user, order)):
             raise ApiProblem(409, "onec_sale_not_allowed")
+        _set_buyer(user, order, buyer_id, request)
         lines = _paper_lines(order)
         wanted = [(base, print_form, _sale_payload(order, lines, base))
                   for base, print_form in _sales_to_queue(order)]  # fmt: skip
@@ -1851,10 +1947,12 @@ def onec_sale(user, order_id: int, request=None) -> Order:
 
 
 def send(user, order_id: int, *, file_id: int | None = None, caption: str = "",
-         contact_id: int | None = None, request=None) -> File:  # fmt: skip
+         contact_id: int | None = None, channel_id: int | None = None,
+         request=None) -> File:  # fmt: skip
     """Файл заказа клиенту в его диалог: копия заказа или документ 1С.
 
-    contact_id — кому из людей клиента. Пусто — на основной телефон карточки.
+    contact_id — кому из людей клиента. Пусто — на основной телефон карточки. channel_id — с
+    какого номера, если с человеком ещё не писали.
 
     Документ 1С на этапе «Документы» переводит заказ дальше: документы у клиента.
     """
@@ -1879,7 +1977,7 @@ def send(user, order_id: int, *, file_id: int | None = None, caption: str = "",
             data = _read(item)
         try:
             dialog, _ = channels.reach(user, order.client_id, contact_id=contact_id,
-                                       request=request)  # fmt: skip
+                                       channel_id=channel_id, request=request)  # fmt: skip
             message = channels.send_file(user, dialog.pk, name=item.name, data=data,
                                          caption=caption, request=request)  # fmt: skip
         except Exception:
@@ -2005,7 +2103,8 @@ def quality_file(user, order_id: int, file_id: int):
 
 
 def send_quality(user, order_id: int, *, file_ids: list[int], caption: str = "",
-                 contact_id: int | None = None, request=None) -> Order:  # fmt: skip
+                 contact_id: int | None = None, channel_id: int | None = None,
+                 request=None) -> Order:  # fmt: skip
     """Документы о качестве клиенту в его диалог. Заказ стоит на том же этапе."""
     with transaction.atomic():
         order = _quality_order(user, order_id)
@@ -2018,7 +2117,8 @@ def send_quality(user, order_id: int, *, file_ids: list[int], caption: str = "",
             raise ApiProblem(409, "file_expired")
         # Все файлы читаем до первой отправки: потерянный файл не оставит клиента с половиной.
         ready = [library.for_send(pk) for pk in wanted]
-        dialog, _ = channels.reach(user, order.client_id, contact_id=contact_id, request=request)
+        dialog, _ = channels.reach(user, order.client_id, contact_id=contact_id,
+                                   channel_id=channel_id, request=request)  # fmt: skip
         for item, data in ready:
             channels.send_file(user, dialog.pk, name=item.name, data=data, caption=caption,
                                library_id=item.pk, request=request)  # fmt: skip
@@ -2968,6 +3068,8 @@ def allowed(user, order: Order) -> list[str]:
         can.add("onec_sale")
     if _may_onec_bill(user, order, work):
         can.add("onec_bill")
+    if _may_onec_buyer(user, order, work):
+        can.add("onec_buyer")
     if work and stage != Stage.CANCELLED:
         can.add("send")
     if work and stage == Stage.DOCUMENTS:
@@ -3188,6 +3290,7 @@ def view(user, order: Order) -> dict:
         ),
         # Счёт на оплату (T88). Складу он не виден, как и файл счёта.
         "onec_bill": _bill_out(order) if prices else None,
+        "onec_buyers": _buyers_out(order) if prices else [],
         "places": _places(user, order) if "shipping" in actions else [],
         "quality": _quality(user, order, lines),
         # Чего клиент ждёт по этому заказу: об этом спрашивает окно отмены (D-327).

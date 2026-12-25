@@ -76,7 +76,8 @@ def test_manager_asks_for_the_act_and_downloads_the_pdf_from_1c(client, key, peo
 def test_act_needs_a_1c_client_and_a_real_period(client, people, cafe):  # noqa: F811
     chat.login(client, people["manager"])
     # Экран знает это до нажатия: форма акта у карточки без покупателя 1С не показывается.
-    assert client.get(act_state(cafe)).json() == {"in_onec": False, "items": []}
+    assert client.get(act_state(cafe)).json() == {
+        "in_onec": False, "items": [], "buyers": []}  # fmt: skip
     assert post_json(client, acts(cafe), period()).json() == {"error": "client_not_in_onec"}
     # Покупателя нашёл обмен по БИН: ссылка в самой карточке ещё пустая.
     party = Counterparty.objects.create(onec_ref="p1", name="Проба", client=cafe)

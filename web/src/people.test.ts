@@ -12,7 +12,7 @@ import OrderWindow from "./sections/OrderWindow";
 import PriceSendWindow from "./sections/PriceSendWindow";
 import RecipientField from "./sections/RecipientField";
 import { t } from "./strings";
-import type { Client } from "./types";
+import type { Addressee, Client } from "./types";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -87,9 +87,20 @@ const who = () =>
   );
 
 function Field() {
-  const [value, setValue] = useState<number | null>(null);
+  const [value, setValue] = useState<Addressee>({ contact_id: null });
   return createElement(RecipientField, { clientId: 3, value, onChange: setValue });
 }
+
+// С человеком ещё не писали, а номеров у сотрудника 2: сервер отвечал «Выберите номер», а выбрать
+// его в окне отправки было негде.
+const two = [
+  { id: 71, title: "Отдел продаж" },
+  { id: 72, title: "Склад" },
+];
+const from = () =>
+  [...document.querySelectorAll<HTMLSelectElement>("select")].find((one) =>
+    [...one.options].some((row) => row.value === "71"),
+  );
 
 test("1 человек: окно называет его, выбирать не из кого", async () => {
   net.people = [boss];
@@ -110,7 +121,9 @@ test("несколько людей: выбор, основной назван �
 test("клиент сменился: люди прежнего клиента не стоят в выборе", async () => {
   const show = (clientId: number) =>
     root.render(
-      createElement(RecipientField, { clientId, value: null, onChange: () => undefined }),
+      createElement(RecipientField, {
+        ...{ clientId, value: { contact_id: null }, onChange: () => undefined },
+      }),
     );
   await act(async () => show(3));
   expect(who()).toBeDefined();
@@ -144,6 +157,7 @@ test("список людей не пришёл: видна ошибка и по
 
 test("прайс уходит выбранному человеку; у другого клиента выбор начинается заново", async () => {
   vi.useFakeTimers();
+  net.people = [boss, { ...book, numbers: two }];
   const setup = { industries: [], price_types: [], groups: [] };
   const props = { setup, title: "Прайс", spec: { industries: [] }, listId: null, priceDate: null };
   const more = { onIndustries: () => undefined, onClose: () => undefined };
@@ -161,12 +175,37 @@ test("прайс уходит выбранному человеку; у друг
   await choose();
   expect(who()!.value).toBe("31");
   await set(who()!, "32");
+  await set(from()!, "71");
   await press(t.prices.sendNow);
   expect(net.posts).toHaveLength(1);
-  expect(net.posts[0][1]).toMatchObject({ client_id: 3, contact_id: 32 });
+  expect(net.posts[0][1]).toMatchObject({ client_id: 3, contact_id: 32, channel_id: 71 });
 });
 
-test("копия заказа уходит выбранному человеку", async () => {
+test("номер выбирает человек: CRM его не подставляет, со сменой получателя выбор снят", async () => {
+  net.people = [boss, { ...book, numbers: two }, { ...book, id: 33, numbers: two }];
+  await act(async () => root.render(createElement(Field)));
+  expect(from()).toBeUndefined(); // с директором уже пишут: номер известен
+  await set(who()!, "32");
+  expect(text()).toContain(
+    `${t.recipient.number}${t.recipient.pickNumber}`.replaceAll("\u00a0", " "),
+  );
+  expect([from()!.value, from()!.required, who()!.value]).toEqual(["", true, "32"]);
+  await set(from()!, "72");
+  expect([from()!.value, who()!.value]).toEqual(["72", "32"]);
+  await set(who()!, "33");
+  expect([from()!.value, who()!.value]).toEqual(["", "33"]);
+});
+
+test("1 человек: номер выбирают и для него", async () => {
+  net.people = [{ ...boss, numbers: two }];
+  await act(async () => root.render(createElement(Field)));
+  expect(text()).toContain("Получит: Директор");
+  await set(from()!, "71");
+  expect(from()!.value).toBe("71");
+});
+
+test("копия заказа уходит выбранному человеку с выбранного номера", async () => {
+  net.people = [boss, { ...book, numbers: two }];
   net.order = {
     ...{ id: 7, client_id: 3, client_name: "Кафе", stage: "reserve", docs: "with", note: "" },
     ...{ price_type_id: 1, deferral_days: 0, files: [], history: [], total: "100.00", checks: [] },
@@ -178,13 +217,14 @@ test("копия заказа уходит выбранному человеку
   );
   await press(t.orders.actions.send);
   await set(who()!, "32");
+  await set(from()!, "72");
   const last = [...document.querySelectorAll<HTMLElement>("button")].filter(
     (one) => one.textContent === t.orders.actions.send,
   );
   await act(async () => last.at(-1)!.click());
   expect(net.posts.at(-1)).toEqual([
     "/api/v1/orders/7/send",
-    { file_id: null, caption: "", contact_id: 32 },
+    { file_id: null, caption: "", contact_id: 32, channel_id: 72 },
   ]);
 });
 

@@ -72,6 +72,7 @@ import {
   mainAction,
   money,
   movedLines,
+  needsBuyer,
   nextFileKind,
   onecBillText,
   onecSaleText,
@@ -99,6 +100,7 @@ import { OpenClient } from "../nav";
 import { canWrite } from "../rights";
 import { t } from "../strings";
 import type {
+  Addressee,
   Claim,
   ClaimPage,
   ClientOrders,
@@ -138,6 +140,8 @@ import { ShipForm, ShipLine } from "./ShipPart";
 import RecipientField from "./RecipientField";
 import OrderQuality, { QualityForm } from "./OrderQuality";
 import ReduceForm from "./ReduceForm";
+import BuyerForm, { BuyerLine } from "./BuyerForm";
+import type { BuyerStep } from "./BuyerForm";
 import WriteButton from "./WriteButton";
 
 const API = "/api/v1/orders";
@@ -1052,6 +1056,9 @@ type Dialog =
   | "pay"
   | "missing"
   | "reduce"
+  | "bill_buyer"
+  | "sale_buyer"
+  | "buyer"
   | null;
 
 // Строка действий заказа (T62).
@@ -1091,14 +1098,16 @@ function OrderActions(props: {
       icon: ReceiptText,
       hint: o.actionHints.onec_bill,
       // Проводок у счёта нет, клиенту он сам не уходит: спрашивать не о чем (T88).
-      onPick: () => void props.onRun("/onec-bill"),
+      onPick: () =>
+        needsBuyer(order) ? props.onDialog("bill_buyer") : void props.onRun("/onec-bill"),
     },
     {
       key: "onec_sale",
       label: o.actions.onec_sale,
       icon: FileOutput,
       hint: o.actionHints.onec_sale,
-      onPick: () => ask("onec_sale", "/onec-sale"),
+      onPick: () =>
+        needsBuyer(order) ? props.onDialog("sale_buyer") : void ask("onec_sale", "/onec-sale"),
     },
     {
       key: "deliver",
@@ -1545,7 +1554,12 @@ export default function OrderWindow(props: {
                 )}
               </dl>
               <Facts order={order} />
-              <Files order={order} canSend={can("send")} onSend={() => ask("send")} />
+              <Files
+                order={order}
+                canSend={can("send")}
+                onSend={() => ask("send")}
+                onBuyer={() => ask("buyer")}
+              />
               <OrderQuality
                 order={order}
                 busy={busy}
@@ -1755,7 +1769,7 @@ function Changed({ order }: { order: Order }) {
       <b>{o.changed.title}</b>
       {cuts.map((row) => (
         <p key={row.at}>
-          {row.cut && cutText(row.cut)}
+          {row.cut ? cutText(row.cut) : o.changed.buyer}
           <small className="muted">
             {row.actor}
             {DOT}
@@ -1842,7 +1856,7 @@ function OrderClaims(props: { order: Order; turn: number; onOpen: (id: number) =
   );
 }
 
-function Files(props: { order: Order; canSend: boolean; onSend: () => void }) {
+function Files(props: { order: Order; canSend: boolean; onSend: () => void; onBuyer: () => void }) {
   const { order } = props;
   // В черновик файлы ещё рано класть, в отменённый заказ — уже незачем.
   const idle = order.stage === "draft" || order.stage === "cancelled";
@@ -1852,6 +1866,7 @@ function Files(props: { order: Order; canSend: boolean; onSend: () => void }) {
   return (
     <section className="card-part">
       <h3>{o.files}</h3>
+      <BuyerLine order={order} onPick={props.onBuyer} />
       {bill && order.onec_bill && (
         <OnecLine paper={order.onec_bill} text={bill} what="bill" note={order.onec_bill.old} />
       )}
@@ -1919,6 +1934,13 @@ function OnecLine(props: {
   return waits ? <OnecLate what={props.what} otherwise={line} /> : line;
 }
 
+// Окно «На кого документы» стоит перед самим документом или меняет прежний выбор (D-331).
+const BUYER_STEPS: Partial<Record<Exclude<Dialog, null>, BuyerStep>> = {
+  bill_buyer: "/onec-bill",
+  sale_buyer: "/onec-sale",
+  buyer: "/onec-buyer",
+};
+
 // Окно действия: решение РОП, отмена, документ 1С, отправка, оплата, отгрузка.
 function ActionWindow(props: {
   kind: Exclude<Dialog, null>;
@@ -1944,7 +1966,7 @@ function ActionWindow(props: {
   const documents = papersOf(order.files);
   const [pick, setPick] = useState(documents.length ? String(documents[0].id) : "");
   // Кому из людей клиента. Пусто — на основной телефон.
-  const [person, setPerson] = useState<number | null>(null);
+  const [person, setPerson] = useState<Addressee>({ contact_id: null });
 
   const titles = {
     decide: o.decideTitle,
@@ -1958,8 +1980,12 @@ function ActionWindow(props: {
     pay: o.actions.pay,
     missing: o.missingTitle,
     reduce: o.reduce.title,
+    bill_buyer: o.onecBuyer.title,
+    sale_buyer: o.onecBuyer.title,
+    buyer: o.onecBuyer.title,
   };
   const failed = props.error && <ErrorLine text={props.error} />;
+  const buyerStep = BUYER_STEPS[kind];
   return (
     <Modal title={titles[kind]} onClose={props.onClose}>
       <div className="form">
@@ -2128,7 +2154,7 @@ function ActionWindow(props: {
                   void props.onRun("/send", {
                     file_id: pick ? Number(pick) : null,
                     caption: note,
-                    contact_id: person,
+                    ...person,
                   })
                 }
               >
@@ -2184,6 +2210,15 @@ function ActionWindow(props: {
             busy={props.busy}
             failed={failed}
             onSave={(body) => props.onRun("/reduce", body)}
+          />
+        )}
+        {buyerStep && (
+          <BuyerForm
+            order={order}
+            step={buyerStep}
+            busy={props.busy}
+            failed={failed}
+            onSave={(body) => void props.onRun(buyerStep, body)}
           />
         )}
         {kind === "shipping" && (

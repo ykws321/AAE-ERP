@@ -944,8 +944,13 @@ MUTATIONS = [
     ),
     (  # накладная идёт контрагенту с БИН карточки (D-249)
         "apps/ledger/service.py",
-        "    found = (same_bin.first() or own.first() or Counterparty()).onec_ref",
-        "    found = (own.first() or Counterparty()).onec_ref",
+        "    found = (twin.first() or same_bin.first() or own.first() or Counterparty()).onec_ref",
+        "    found = (twin.first() or own.first() or Counterparty()).onec_ref",
+    ),
+    (  # у клиента ТОО и ИП: на кого документ, говорит человек, а не порядок записей (D-331)
+        "apps/orders/service.py",
+        "    if now is None and _buyers(order):",
+        "    if False:",
     ),
     (  # занятый или неверный БИН в карточку не пишем (D-249)
         "apps/clients/service.py",

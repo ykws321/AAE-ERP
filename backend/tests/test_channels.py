@@ -3034,6 +3034,16 @@ def test_employee_writes_to_a_client_from_the_card(client, staff, gw, clock):
         last_at=clock.now + timedelta(days=1),
     )
     assert reach(client_id=card.pk)[1]["dialog_id"] == late.pk
+    # Там писали позже, но ответить нельзя: диалог личный или номер только читает.
+    Dialog.objects.filter(pk=late.pk).update(is_personal=True)
+    assert reach(client_id=card.pk)[1]["dialog_id"] == dialog.pk
+    Dialog.objects.filter(pk=late.pk).update(is_personal=False)
+    Channel.objects.filter(pk=other.pk).update(mode="mirror")
+    assert reach(client_id=card.pk)[1]["dialog_id"] == dialog.pk
+    # Номер без связи вернётся: диалог прежний, причину назовёт сама отправка.
+    Channel.objects.filter(pk=other.pk).update(mode="send", state="failed")
+    assert reach(client_id=card.pk)[1]["dialog_id"] == late.pk
+    Channel.objects.filter(pk=other.pk).update(state="working")
     Dialog.objects.filter(pk=late.pk).update(last_at=None)
     assert reach(client_id=card.pk)[1]["dialog_id"] == dialog.pk
     late.delete()

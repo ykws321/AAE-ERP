@@ -605,7 +605,8 @@ def join_products(moves: dict[int, int]) -> None:
 
 def send(user, *, raw_spec, title, fmt, client_id: int | None = None,
          dialog_id: int | None = None, caption: str = "", list_id: int | None = None,
-         contact_id: int | None = None, request=None) -> Sending:  # fmt: skip
+         contact_id: int | None = None, channel_id: int | None = None,
+         request=None) -> Sending:  # fmt: skip
     """Прайс клиенту: файл уходит в диалог через очередь номера, история хранит копию файла.
 
     Получатель — диалог или клиент. Для клиента система берёт его диалог
@@ -622,7 +623,8 @@ def send(user, *, raw_spec, title, fmt, client_id: int | None = None,
         raise ApiProblem(422, "recipient_required")
     doc, data, name = make_file(user, spec=spec, title=title, fmt=fmt)
     if dialog_id is None:
-        dialog, _ = channels.reach(user, client_id, contact_id=contact_id, request=request)
+        dialog, _ = channels.reach(user, client_id, contact_id=contact_id, channel_id=channel_id,
+                                   request=request)  # fmt: skip
     else:
         dialog = channels.get_dialog(user, dialog_id)
     # Путь в базе — с «/» на любой системе (config.files).
