@@ -16,6 +16,7 @@ from apps.catalog.models import Price, PriceType, Product
 from apps.channels.models import Channel, Dialog, Member, Message
 from apps.clients.models import Client, Contact
 from apps.jobs import service as jobs
+from apps.orders.models import Terms
 from apps.pricelists import render, service
 from apps.pricelists.models import Industry, PriceList, Sending
 from apps.printing import service as printing
@@ -189,6 +190,55 @@ def test_build_with_related_groups_added_removed_and_empty(people, kinds, shop, 
         spec(price_types=[o, r], industries=[trade["spice"].pk]), user=user))  # fmt: skip
     assert both["items"][0]["prices"] == [Decimal("50"), None]
     assert [kind["name"] for kind in both["price_types"]] == ["Опт", "Розница"]
+
+
+def test_product_added_by_hand_stays_without_a_price(people, kinds, shop, trade):
+    """Человек нажал «Добавить», а товара в прайсе не было: у него нет цены (D-345)."""
+    body = spec(price_types=[kinds["retail"].pk], industries=[trade["sweet"].pk],
+                with_related=False, added=[shop["empty"].pk])  # fmt: skip
+    doc = service.build(service.clean_spec(body, user=people["manager"]))
+    assert ids(doc) == [shop["empty"].pk, shop["glaze"].pk] and doc["hidden"] == 0
+    assert (doc["items"][0]["why"], doc["items"][0]["prices"]) == ("added", [None])
+    # Без ручного добавления он скрыт, как и раньше: галочка «Скрыть товары без цены».
+    doc = service.build(service.clean_spec({**body, "added": []}, user=people["manager"]))
+    assert ids(doc) == [shop["glaze"].pk] and doc["hidden"] == 1
+
+
+def test_price_type_of_the_client_comes_from_his_terms(client, people, kinds, trade):
+    """Заказ клиента CRM считает по типу цен из условий: прайс и диалог знают этот тип (D-345)."""
+    cafe = Client.objects.create(name="Проба условия", name_key="проба условия")
+    other = Client.objects.create(name="Проба без условий", name_key="проба без условий")
+    line = Channel.objects.create(code="wa7", title="Проба", state="working", mode="send",
+                                  owner=people["manager"])  # fmt: skip
+    Member.objects.create(channel=line, user=people["manager"])
+    talks = {
+        who: Dialog.objects.create(
+            channel=line, chat_id=f"7701111{at}@s.whatsapp.net", client=who
+        )  # fmt: skip
+        for at, who in enumerate([cafe, other, None])
+    }
+    terms = Terms.objects.create(client=cafe, price_type=kinds["opt"])
+    chat.login(client, people["manager"])
+
+    def found():
+        rows = client.get(f"{API}/clients?q=Проба").json()
+        return {row["name"]: row["price_type"] for row in rows}
+
+    def of(who):
+        return client.get(f"{API}/dialogs/{talks[who].pk}/type").json()["price_type"]
+
+    opt = {"id": kinds["opt"].pk, "name": "Опт"}
+    assert found() == {"Проба условия": opt, "Проба без условий": None}
+    assert service.orders.price_types_of([other.pk]) == {}  # только те, о ком спросили
+    assert (of(cafe), of(other), of(None)) == (opt, None, None)
+    # Тип цен убрали из 1С: заказ его не возьмёт, и прайсу он не советчик.
+    Terms.objects.filter(pk=terms.pk).update(price_type=kinds["old"])
+    assert found()["Проба условия"] is None and of(cafe) is None
+    # Чужой диалог закрыт, как и в разделе «Сообщения».
+    chat.login(client, people["other"])
+    assert client.get(f"{API}/dialogs/{talks[cafe].pk}/type").json() == {"error": "not_found"}
+    chat.login(client, people["marketer"])
+    assert client.get(f"{API}/dialogs/{talks[cafe].pk}/type").status_code == 403
 
 
 def test_discount_only_from_the_head(people, kinds, shop, trade):

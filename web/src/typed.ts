@@ -75,15 +75,25 @@ export function keepDraft(dialog: number, part: Partial<Draft>): void {
   else drafts.delete(dialog);
 }
 
+// Собранное на странице, а не в окне (прайс, D-345): человек открыл другой раздел и вернулся к нему.
+// unsaved — есть что терять: обновление страницы сначала спросит.
+const works = new Map<string, { value: unknown; unsaved: boolean }>();
+export const keptWork = <T>(name: string): T | undefined => works.get(name)?.value as T | undefined;
+export function keepWork(name: string, value: unknown, unsaved: boolean): void {
+  works.set(name, { value, unsaved });
+}
+
 // Выход и чужой экран («Смотреть как»): следующий человек не видит чужой ответ,
 // и браузер не держит страницу вопросом.
 export function forgetTyped(): void {
   drafts.clear();
+  works.clear();
   windows.clear();
 }
 
-// Набранное в окне или недописанный ответ в диалоге: обновление страницы их сотрёт.
-export const typedAnywhere = (): boolean => drafts.size > 0 || typedNow();
+// Набранное в окне, недописанный ответ в диалоге, собранный прайс: обновление страницы их сотрёт.
+export const typedAnywhere = (): boolean =>
+  drafts.size > 0 || typedNow() || [...works.values()].some((work) => work.unsaved);
 
 // Вкладку закрывают или обновляют: браузер спросит сам, если есть что терять.
 export function watchLeaving(): () => void {

@@ -10,7 +10,9 @@ import { problemText, SLOW_PULSE_MS, useAgain, useDebounced, usePulse } from "..
 import {
   addProduct,
   discountValue,
-  emptySpec,
+  freshDraft,
+  isTouched,
+  previewFacts,
   priceText,
   pricesHint,
   reasonText,
@@ -19,9 +21,13 @@ import {
   specFrom,
   toggleColumn,
   toggleType,
+  typeLocked,
   PRICE_COLUMNS,
   droppedText,
 } from "../prices";
+import type { PriceDraft } from "../prices";
+import { keepWork, keptWork } from "../typed";
+import { UndoRow } from "../UndoBar";
 import { saveFile } from "../papers";
 import { t } from "../strings";
 import { toggleId } from "../messages";
@@ -94,6 +100,11 @@ function Builder(props: {
   setup: PriceSetup;
   templates: PriceTemplate[];
   listId: number | null;
+  // Под этим именем вкладка держит несохранённую сборку (D-345).
+  hold: string;
+  // Прошлая сборка, которую закрыл выбор другого шаблона: её можно вернуть.
+  last: PriceDraft | null;
+  onLast: () => void;
   onList: (id: number | null) => void;
   onSaved: (row: PriceTemplate) => void;
   // Шаблон изменил кто-то другой: список шаблонов перечитать.
@@ -101,13 +112,24 @@ function Builder(props: {
 }) {
   const { setup } = props;
   const template = props.templates.find((row) => row.id === props.listId) ?? null;
-  const [spec, setSpec] = useState<PriceSpec>(() =>
-    template ? specFrom(template.spec, setup, template.gone_products) : emptySpec(setup),
-  );
-  const [title, setTitle] = useState(template?.title ?? p.defaultTitle);
+  const { hold } = props;
+  const [first] = useState<PriceDraft>(() => {
+    const kept = keptWork<PriceDraft>(hold);
+    // Пока человека не было, индустрию или тип цен могли убрать: у них нет кнопки.
+    return kept ? { ...kept, spec: specFrom(kept.spec, setup) } : freshDraft(setup, template);
+  });
+  const [spec, setSpec] = useState<PriceSpec>(first.spec);
+  const [title, setTitle] = useState(first.title);
   // Версия шаблона, с которой человек начал сборку (D-236): свежий список её не подменяет.
-  const [seen, setSeen] = useState(template?.updated_at);
-  const [discount, setDiscount] = useState(spec.discount === "0" ? "" : spec.discount);
+  const [seen, setSeen] = useState(first.seen);
+  const [discount, setDiscount] = useState(first.discount);
+  // Прайс, который уже ушёл клиенту: пока его не меняли, терять нечего.
+  const [sent, setSent] = useState(first.sent);
+  const draft: PriceDraft = { listId: props.listId, title, spec, discount, seen, sent };
+  const touched = isTouched(draft, freshDraft(setup, template));
+  useEffect(() => {
+    keepWork(hold, draft, touched && !(sent && !isTouched(draft, sent)));
+  });
   const [doc, setDoc] = useState<PricePreview | null>(null);
   // Просмотр и кнопки ошибаются отдельно: «Повторить» собирает просмотр, а не сохраняет прайс.
   const [lost, setLost] = useState("");
@@ -119,6 +141,8 @@ function Builder(props: {
   const [busy, setBusy] = useState(false);
   const [sending, setSending] = useState(false);
   const [short, setShort] = useState(true);
+  // Товар, который только что добавили: в длинном прайсе его строку не видно.
+  const [added, setAdded] = useState("");
   const wanted = useDebounced(JSON.stringify({ ...spec, discount: discountValue(discount) }), 250);
 
   useEffect(() => {
@@ -210,6 +234,14 @@ function Builder(props: {
           {p.title}
           <input value={title} maxLength={160} onChange={(event) => setTitle(event.target.value)} />
         </label>
+        {touched && (
+          <button className="link" type="button" onClick={() => props.onList(props.listId)}>
+            {p.startOver}
+          </button>
+        )}
+        {props.last && (
+          <UndoRow text={p.lastDraft(props.last.title)} busy={busy} onBack={props.onLast} />
+        )}
         {dropped && <p className="notice-warn">{dropped}</p>}
         <fieldset className="price-part">
           <legend>{p.industries}</legend>
@@ -263,6 +295,7 @@ function Builder(props: {
                 <input
                   type="checkbox"
                   checked={spec.price_types.includes(kind.id)}
+                  disabled={typeLocked(spec.price_types, kind.id)}
                   onChange={() => change({ price_types: toggleType(spec.price_types, kind.id) })}
                 />
                 <span>{kind.name}</span>
@@ -331,8 +364,12 @@ function Builder(props: {
             <legend>{p.addProduct}</legend>
             <PriceProductPicker
               label={p.addProduct}
-              onPick={(product) => setSpec((current) => addProduct(current, product.id))}
+              onPick={(product) => {
+                setSpec((current) => addProduct(current, product.id));
+                setAdded(product.name);
+              }}
             />
+            <NoteLine note={added ? { ok: true, text: p.addedNote(added) } : null} />
           </fieldset>
         </div>
       </form>
@@ -400,12 +437,9 @@ function Builder(props: {
           <>
             <p className="muted num price-summary">
               {[
-                p.summary(doc.total, doc.hidden),
-                doc.price_date ? p.priceDate(formatDate(doc.price_date)) : "",
-                doc.industries.length ? p.forIndustries(doc.industries) : "",
-              ]
-                .filter(Boolean)
-                .join(DOT)}
+                ...previewFacts(doc),
+                ...(doc.industries.length ? [p.forIndustries(doc.industries)] : []),
+              ].join(DOT)}
             </p>
             {doc.total === 0 &&
               (doc.hidden > 0 ? (
@@ -490,11 +524,14 @@ function Builder(props: {
           title={title}
           spec={body()}
           listId={props.listId}
-          priceDate={doc.price_date}
+          doc={doc}
           onIndustries={(industries) => change({ industries })}
-          onClose={(sent) => {
+          onType={(kind) => change({ price_types: [kind] })}
+          onClose={(note) => {
             setSending(false);
-            if (sent) setNotice(sent);
+            if (!note) return;
+            setNotice(note);
+            setSent({ title, spec, discount });
           }}
         />
       )}
@@ -573,13 +610,24 @@ export default function Prices({ me }: { me: Me }) {
   const goView = useContext(GoView);
   const [setup, setSetup] = useState<PriceSetup | null>(null);
   const [templates, setTemplates] = useState<PriceTemplate[]>([]);
-  const [listId, setListId] = useState<number | null>(null);
+  // Несохранённая сборка: человек ушёл в другой раздел и вернулся к ней, а не к пустому прайсу.
+  const hold = `prices.build:${me.id}`;
+  const [listId, setListId] = useState<number | null>(
+    () => keptWork<PriceDraft>(hold)?.listId ?? null,
+  );
+  const [last, setLast] = useState<PriceDraft | null>(null);
   // Сборка начинается заново, когда человек выбирает шаблон. Сохранение её не сбрасывает.
   const [loadKey, setLoadKey] = useState(0);
   const [error, setError] = useState("");
   const [round, setRound] = useState(0);
 
-  function openList(id: number | null) {
+  // Сборка с начала или прошлая сборка (draft). Та, что на экране, если её правили, ждёт под шаблоном.
+  function start(id: number | null, draft?: PriceDraft) {
+    const kept = keptWork<PriceDraft>(hold);
+    const from = templates.find((row) => row.id === kept?.listId) ?? null;
+    const lost = kept && setup && isTouched(kept, freshDraft(setup, from)) ? kept : null;
+    setLast(lost ?? (draft ? null : last));
+    keepWork(hold, draft, Boolean(draft));
     setListId(id);
     setLoadKey((value) => value + 1);
   }
@@ -625,8 +673,11 @@ export default function Prices({ me }: { me: Me }) {
           key={loadKey}
           setup={setup}
           templates={templates}
-          listId={listId}
-          onList={openList}
+          listId={templates.some((row) => row.id === listId) ? listId : null}
+          hold={hold}
+          last={last}
+          onLast={() => last && start(last.listId, last)}
+          onList={start}
           onStale={() => setRound((value) => value + 1)}
           onSaved={(row) => {
             setTemplates((rows) =>
@@ -643,11 +694,11 @@ export default function Prices({ me }: { me: Me }) {
           setup={setup}
           templates={templates}
           onOpen={(id) => {
-            openList(id);
+            start(id);
             goView("build");
           }}
           onArchived={() => {
-            openList(null);
+            start(null);
             setRound((value) => value + 1);
           }}
         />

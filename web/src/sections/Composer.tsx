@@ -341,7 +341,9 @@ export default function Composer(props: {
           }}
         />
       )}
-      {win === "price" && <PriceWindow onInsert={addBlock} onClose={() => setWin("")} />}
+      {win === "price" && (
+        <PriceWindow dialogId={dialogId} onInsert={addBlock} onClose={() => setWin("")} />
+      )}
       {win === "library" && <LibraryWindow onSend={sendLibrary} onClose={() => setWin("")} />}
       {win === "pricelist" && (
         <PriceListWindow

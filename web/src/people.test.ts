@@ -159,7 +159,8 @@ test("прайс уходит выбранному человеку; у друг
   vi.useFakeTimers();
   net.people = [boss, { ...book, numbers: two }];
   const setup = { industries: [], price_types: [], groups: [] };
-  const props = { setup, title: "Прайс", spec: { industries: [] }, listId: null, priceDate: null };
+  const doc = { total: 7, hidden: 0, price_date: null };
+  const props = { setup, title: "Прайс", spec: { industries: [] }, listId: null, doc };
   const more = { onIndustries: () => undefined, onClose: () => undefined };
   await act(async () =>
     root.render(createElement(PriceSendWindow, { ...props, ...more } as never)),

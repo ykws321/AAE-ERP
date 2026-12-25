@@ -140,12 +140,23 @@ class ProductOut(Schema):
     measure: str
 
 
+class PriceKindOut(Schema):
+    id: int
+    name: str
+
+
 class ClientOut(Schema):
     id: int
     name: str
     city: str
     activity: str
     industries: list[int]
+    # Тип цен из условий клиента: по нему CRM считает его заказ.
+    price_type: PriceKindOut | None = None
+
+
+class DialogTypeOut(Schema):
+    price_type: PriceKindOut | None
 
 
 class SendingOut(Schema):
@@ -260,6 +271,14 @@ def products(request, q: str = ""):
 @require_action("prices.send")
 def find_clients(request, q: str = ""):
     return service.find_clients(q)
+
+
+@router.get("/dialogs/{dialog_id}/type", response=DialogTypeOut)
+@require_section("prices")
+@require_action("prices.send")
+def dialog_type(request, dialog_id: int):
+    """Тип цен клиента этого диалога: прайс и цены в чате сверяются с его условиями."""
+    return {"price_type": service.dialog_price_type(request.user, dialog_id)}
 
 
 @router.get("/lists", response=list[ListOut])

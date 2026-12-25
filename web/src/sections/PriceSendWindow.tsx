@@ -4,10 +4,19 @@ import { Search } from "lucide-react";
 import { getJson, postJson } from "../api";
 import { DOT, formatDate, today } from "../format";
 import { problemText, useSearch, PICK } from "../hooks";
+import { previewFacts } from "../prices";
 import { t } from "../strings";
-import type { Addressee, PriceClient, PriceSending, PriceSetup, PriceSpec } from "../types";
+import type {
+  Addressee,
+  PriceClient,
+  PricePreview,
+  PriceSending,
+  PriceSetup,
+  PriceSpec,
+} from "../types";
 import { nameText } from "../dialogName";
 import { ErrorLine, Modal, OnecLate, SearchCut, SearchNote } from "../ui";
+import PriceTypeFit from "./PriceTypeFit";
 import RecipientField from "./RecipientField";
 
 const API = "/api/v1/prices";
@@ -19,8 +28,10 @@ export default function PriceSendWindow(props: {
   title: string;
   spec: PriceSpec;
   listId: number | null;
-  priceDate: string | null;
+  // Просмотр этого прайса: он меняется, когда человек берёт цены или индустрии клиента.
+  doc: PricePreview;
   onIndustries: (ids: number[]) => void;
+  onType: (id: number) => void;
   onClose: (sent: string | null) => void;
 }) {
   const [text, setText] = useState("");
@@ -28,9 +39,10 @@ export default function PriceSendWindow(props: {
   const [client, setClient] = useState<PriceClient | null>(null);
   const [person, setPerson] = useState<Addressee>({ contact_id: null });
   const [format, setFormat] = useState<"pdf" | "xlsx">("pdf");
-  const [caption, setCaption] = useState(() =>
-    p.defaultCaption(props.title, formatDate(props.priceDate ?? today())),
-  );
+  // Пока человек текст не правил, дата в нём — дата цен того прайса, который уйдёт.
+  const [typed, setTyped] = useState<string | null>(null);
+  const caption =
+    typed ?? p.defaultCaption(props.title, formatDate(props.doc.price_date ?? today()));
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
 
@@ -117,6 +129,12 @@ export default function PriceSendWindow(props: {
           </div>
         )}
         {client && <RecipientField clientId={client.id} value={person} onChange={setPerson} />}
+        <PriceTypeFit
+          setup={props.setup}
+          own={client?.price_type}
+          chosen={props.spec.price_types}
+          onTake={props.onType}
+        />
         {fits.length > 0 && (
           <div className="price-fits">
             <p className="form-hint">{p.clientFits(fits.map((industry) => industry.name))}</p>
@@ -131,6 +149,7 @@ export default function PriceSendWindow(props: {
             )}
           </div>
         )}
+        <p className="muted num">{previewFacts(props.doc).join(DOT)}</p>
         <fieldset className="price-part">
           <legend>{p.format}</legend>
           <span className="switch" role="group" aria-label={p.format}>
@@ -152,12 +171,12 @@ export default function PriceSendWindow(props: {
             rows={3}
             maxLength={1000}
             value={caption}
-            onChange={(event) => setCaption(event.target.value)}
+            onChange={(event) => setTyped(event.target.value)}
           />
         </label>
         {error && <ErrorLine text={error} />}
         <div className="actions">
-          <button className="primary" type="submit" disabled={busy || !client}>
+          <button className="primary" type="submit" disabled={busy || !client || !props.doc.total}>
             {busy ? t.loading : p.sendNow}
           </button>
         </div>
