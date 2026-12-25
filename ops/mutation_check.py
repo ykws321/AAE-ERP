@@ -1771,7 +1771,7 @@ MUTATIONS = [
     ),
     (
         "apps/onec/service.py",
-        "WriteTask.objects.filter(same, status=WriteTask.Status.DONE)",
+        "WriteTask.objects.filter(same, doc=doc, status=WriteTask.Status.DONE)",
         "WriteTask.objects.filter(same)",
     ),
     # Долг по 1С (D-316): «не знаем» — не ноль, пропавший покупатель без долга, заказ не держит.

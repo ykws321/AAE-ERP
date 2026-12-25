@@ -1228,6 +1228,7 @@ export interface OrderRow {
   ship_to: string;
   // Накладная 1С, по номеру которой нашли этот заказ (T62, круг 100).
   waybill?: string;
+  bill?: string; // и счёт 1С (T88)
   reasons: string[];
 }
 
@@ -1478,6 +1479,8 @@ export interface Order extends OrderRow {
   // документами при 2 базах — и документ второй базы (T43).
   onec_sale?: OnecSale | null;
   onec_sale_second?: OnecSale | null;
+  // Счёт на оплату в 1С (T88). Складу он не виден.
+  onec_bill?: OnecSale | null;
   // Прежние адреса клиента — подсказка тому, кто меняет отгрузку.
   places: string[];
   // Документы о качестве товаров (D-310). null — у заказа их нет или роли они не нужны.

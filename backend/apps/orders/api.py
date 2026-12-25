@@ -73,6 +73,7 @@ class RowOut(Schema):
     ship_to: str = ""
     # Накладная 1С, по номеру которой нашли этот заказ. В других списках пусто.
     waybill: str = ""
+    bill: str = ""  # счёт 1С с набранным номером (T88)
     reasons: list[str]
 
 
@@ -341,6 +342,7 @@ class OrderOut(RowOut):
     terms: TermsOut | None
     onec_sale: OnecSaleOut | None = None
     onec_sale_second: OnecSaleOut | None = None
+    onec_bill: OnecSaleOut | None = None  # счёт на оплату (T88)
     # Прежние адреса клиента — подсказка тому, кто меняет отгрузку.
     places: list[str] = []
     quality: QualityOut | None = None
@@ -766,6 +768,14 @@ def send_quality(request, order_id: int, body: QualitySendIn):
                                  caption=body.caption, contact_id=body.contact_id,
                                  request=request)  # fmt: skip
     return _out(request, order)
+
+
+@router.post("/{order_id}/onec-bill", response=OrderOut)
+@require_section("orders")
+@require_action("orders.onec_sale")
+def onec_bill(request, order_id: int):
+    """Счёт на оплату в 1С (T88): задание коннектору; 1С создаёт документ и печатает форму."""
+    return _out(request, service.onec_bill(request.user, order_id, request=request))
 
 
 @router.post("/{order_id}/onec-sale", response=OrderOut)

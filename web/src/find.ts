@@ -65,6 +65,7 @@ export function orderFound(row: OrderRow, text: string): Found {
     title: facts([t.orders.title(row.id), nameText(row.client_name)]),
     note: facts([
       row.waybill && t.payments.waybill(row.waybill),
+      row.bill && t.payments.bill(row.bill),
       t.orderStages[row.stage] ?? row.stage,
       row.total !== null && money(row.total),
       leftMark(row),

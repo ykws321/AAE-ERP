@@ -262,7 +262,7 @@ def test_fixed_waybill_brings_its_new_form(client, key, people, placed, shop):  
     assert (order["stage"], order["onec_sale"]["old"]) == ("reserve", False)
     assert order["files"][0]["outdated"] is True  # новой формы ещё нет: прежнюю не отправить
     wanted = connector(client, key, TASKS).json()["tasks"]
-    assert wanted == [{"id": task, "kind": "print", "ref": REF, "number": "7"}]
+    assert wanted == [{"id": task, "kind": "print", "doc": "sale", "ref": REF, "number": "7"}]
     second = send_file(client, key, task, name="Накладная 7.pdf").json()["file"]
     assert second != first
     assert send_file(client, key, task).json()["file"] == second  # повтор второй раз не кладёт
@@ -445,7 +445,7 @@ def test_draft_takes_the_waybill_task_back(client, key, people, placed):  # noqa
     assert connector(client, key, TASKS).json()["tasks"] == []
     step(client, placed, "submit")
     # Задание сняла CRM, а не 1С: «1С не создала накладную» здесь неправда.
-    assert placed["id"] not in reasons(client)
+    assert reasons(client)[placed["id"]] == ["make_documents"]
     chat.login(client, people["accountant"])
     assert reasons(client)[placed["id"]] == ["make_documents"]
 

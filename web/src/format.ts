@@ -123,6 +123,11 @@ export function plainNumber(value: string, group = true): string {
   return part ? `${shown},${part}` : shown;
 }
 
+// Номер документа 1С — как на бумаге: «4772», а не «00000004772». Клиент называет короткий.
+export function onecNumber(number: string): string {
+  return number.replace(/^0+(?=\d)/, "");
+}
+
 // Число и единица стоят на 1 строке: между ними неразрывный пробел. Без единицы — только число.
 export function withUnit(quantity: string, unit: string): string {
   return unit ? `${quantity}\u00a0${unit}` : quantity;

@@ -156,6 +156,16 @@ class LinkTest(unittest.TestCase):
         text = self.stop_text(lambda url: agent.Crm(url, "t").post("x", {}))
         self.assertTrue(text.startswith("Нет связи с CRM (127.0.0.1)"), text)
 
+    def test_the_answer_code_of_1c_reaches_the_caller(self):
+        """Объекта нет в публикации (400, 404) — отказ счёта; занятая 1С (500) — повтор позже."""
+        for code in (400, 404, 500):
+            onec = agent.OneC("http://127.0.0.1", "u", "p")
+            with mock.patch.object(onec.http, "request", return_value=(code, {}, b"")):
+                with self.assertRaises(agent.Stop) as caught:
+                    onec.get_json("Document")
+            self.assertEqual(caught.exception.status, code)
+        self.assertEqual(agent.Stop("x").status, 0)
+
     def refusal(self, status, raw):
         crm = agent.Crm("http://127.0.0.1", "t")
         with mock.patch.object(crm.http, "request", return_value=(status, {}, raw)):

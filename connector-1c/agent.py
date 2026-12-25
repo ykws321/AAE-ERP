@@ -121,7 +121,11 @@ GUID = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12
 
 
 class Stop(Exception):
-    """Коннектор остановил работу. Текст — причина для человека."""
+    """Коннектор остановил работу. Текст — причина для человека, status — код ответа HTTP."""
+
+    def __init__(self, text: str = "", *, status: int = 0):
+        super().__init__(text)
+        self.status = status
 
 
 def in_work_hours(now: datetime) -> bool:
@@ -352,7 +356,8 @@ class OneC:
         if status == 401:
             raise Stop("1С не приняла имя или пароль (ONEC_USER, ONEC_PASSWORD).")
         if status != 200:
-            raise Stop(f"1С ответила кодом {status} на {urllib.parse.unquote(path)[:80]}")
+            text = f"1С ответила кодом {status} на {urllib.parse.unquote(path)[:80]}"
+            raise Stop(text, status=status)
         return json.loads(body), seconds
 
     def post_json(self, path: str, body: dict) -> dict:

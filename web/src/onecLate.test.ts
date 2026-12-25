@@ -5,11 +5,12 @@ import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
 import type { ReactElement } from "react";
 import type { Root } from "react-dom/client";
-import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import App from "./App";
 import type { Me } from "./api";
 import { formatMoment } from "./format";
 import { MenuCodes, OnecSince } from "./nav";
+import { awaitsWork } from "./orders";
 import ActPart from "./sections/ActPart";
 import { t } from "./strings";
 import { OnecLate } from "./ui";
@@ -187,6 +188,100 @@ test.each([
   expect(document.body.textContent!.includes(t.orders.onecSale.label.main)).toBe(!expected);
 });
 
+test("накладная создана, а вторая база ждёт: строка называет вторую базу", async () => {
+  const sale = { status: "done", base: "main", number: "00000004772", posted: false, error: "" };
+  const second = { ...sale, status: "queued", base: "second", number: "" };
+  await openOrder({ stage: "documents", onec_sale: sale, onec_sale_second: second });
+  // «Накладную 1С создаст» рядом с «Накладная № 4772 создана» спорило бы само с собой.
+  expect([shown("waybill"), shown("waybill_second")]).toEqual([false, true]);
+  expect(document.body.textContent).toContain(
+    t.orders.onecSale.done("Накладная в\u00a01С", "4772"),
+  );
+});
+
+// Нажали «Создать накладную в 1С» и ждут её с открытым заказом (T62, круг 102).
+describe("открытый заказ показывает готовую накладную сам", () => {
+  const sale = { status: "queued", base: "main", number: "", posted: false, error: "" };
+  const made = { ...sale, status: "done", number: "4771" };
+  const paper = { id: 5, name: "Накладная 4771.pdf", kind: "waybill", added_by: "", added_at: AT };
+  const link = () => document.querySelector('a[href*="/orders/7/files/5"]');
+  const later = (ms: number) => act(async () => vi.advanceTimersByTimeAsync(ms));
+  beforeEach(() => {
+    vi.useFakeTimers();
+    HTMLDialogElement.prototype.close = function () {
+      this.open = false;
+      setTimeout(() => this.dispatchEvent(new Event("close")));
+    };
+  });
+  afterEach(() => void vi.useRealTimers());
+
+  test("форма ложится в файлы без повторного открытия", async () => {
+    await openOrder({ stage: "documents", onec_sale: sale });
+    net.answers["/orders/7"] = { ...order, stage: "documents", onec_sale: made, files: [paper] };
+    expect(link()).toBeNull();
+    await later(16_000);
+    expect(link()).not.toBeNull();
+    // Дождались — заказ больше не спрашивает.
+    net.answers["/orders/7"] = { ...order, stage: "documents", onec_sale: made, files: [] };
+    await later(60_000);
+    expect(link()).not.toBeNull();
+  });
+
+  test("начал действие — заказ под рукой не меняется", async () => {
+    await openOrder({ onec_sale: sale, actions: ["upload"] });
+    net.answers["/orders/7"] = { ...order, onec_sale: made, files: [paper] };
+    const press = (label: string) =>
+      act(async () =>
+        [...document.querySelectorAll("button")]
+          .filter((item) => (item.getAttribute("aria-label") ?? item.textContent) === label)
+          .at(-1)!
+          .click(),
+      );
+    await press(t.orders.actions.upload);
+    expect(document.querySelectorAll("dialog")).toHaveLength(2);
+    await later(60_000);
+    expect(link()).toBeNull();
+    await press(t.close);
+    await later(16_000);
+    expect(link()).not.toBeNull();
+  });
+
+  test("вкладка в фоне не спрашивает", async () => {
+    await openOrder({ stage: "documents", onec_sale: sale });
+    net.answers["/orders/7"] = { ...order, stage: "documents", onec_sale: made, files: [paper] };
+    const hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(true);
+    await later(60_000);
+    expect(link()).toBeNull();
+    hidden.mockRestore();
+    await later(16_000);
+    expect(link()).not.toBeNull();
+  });
+});
+
+test.each([
+  ["reserve", { status: "queued" }, [], true],
+  ["reserve", { status: "taken" }, [], true],
+  ["documents", { status: "done" }, [], true], // создана, а форма ещё печатается
+  ["documents", { status: "done" }, [{ kind: "waybill" }], false],
+  ["documents", { status: "done" }, [{ kind: "invoice" }], true],
+  ["documents", { status: "done" }, [{ kind: "waybill", outdated: true }], true], // исправляют
+  ["documents", { status: "done", gone: true }, [], false],
+  ["documents", { status: "failed" }, [], false],
+  ["documents", null, [], false],
+  ["draft", { status: "queued" }, [], false],
+  ["cancelled", { status: "queued" }, [], false],
+  ["closed", { status: "done" }, [], false],
+  // Файл клиенту: «в очереди» и «отправляется» сменятся, остальное — итог.
+  ["closed", null, [{ kind: "other", state: "queued" }], true],
+  ["payment", null, [{ kind: "other", state: "pending" }], true],
+  ["payment", null, [{ kind: "other", state: "sent" }], false],
+  ["payment", null, [{ kind: "other", state: "failed" }], false],
+])("заказ «%s», накладная %o, файлы %o: окно ждёт — %s", (stage, sale, files, expected) => {
+  const row = { stage, files, onec_sale: null, onec_sale_second: null };
+  expect(awaitsWork({ ...row, onec_sale: sale } as never)).toBe(expected);
+  expect(awaitsWork({ ...row, onec_sale_second: sale } as never)).toBe(expected);
+});
+
 test.each([
   ["new", true],
   ["paid", false],
@@ -222,6 +317,8 @@ const SCREENS: [string, string][] = [
   ["OrderPay", "payments"],
   ["OrderWindow", "stock"],
   ["OrderWindow", "waybill"],
+  ["OrderWindow", "waybill_second"],
+  ["OrderWindow", "bill"],
   ["Reports", "reports"],
   ["Campaigns", "auto"],
   ["ActPart", "act"],
@@ -235,8 +332,8 @@ const sources = import.meta.glob("./sections/*.tsx", {
 
 test("каждый текст строки стоит на своём экране", () => {
   for (const [file, what] of SCREENS)
-    expect(sources[`./sections/${file}.tsx`], `${file}: ${what}`).toContain(
-      `<OnecLate what="${what}"`,
+    expect(sources[`./sections/${file}.tsx`], `${file}: ${what}`).toMatch(
+      new RegExp(`<Onec(Late|Line|SaleLine)\\s[^>]*what="${what}"`),
     );
   expect(new Set(SCREENS.map(([, what]) => what))).toEqual(new Set(Object.keys(t.onecLate.now)));
 });

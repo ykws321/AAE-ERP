@@ -285,3 +285,20 @@ test.each([["chat.work"], ["chat.work", "chat.numbers"]])(
     expect(document.querySelector(".chat-closed")!.textContent).toBe(t.errors.mirror_mode);
   },
 );
+
+// Чек об оплате клиент шлёт PDF: файл только скачивался, и его искали в загрузках (круг 102).
+test("PDF от клиента открывает вкладка, другой файл браузер скачивает", async () => {
+  const file = (id: number, name: string, mime: string) => ({
+    ...message(id, "", "file"),
+    media: { url: `/api/v1/chat/media/${id}`, name, mime, size: 2048 },
+  });
+  await feed([
+    file(8, "Чек.pdf", "application/pdf"),
+    file(9, "Реквизиты.docx", "application/msword"),
+  ]);
+  const link = (id: number) => document.querySelector<HTMLAnchorElement>(`#msg-${id} .msg-file`)!;
+  expect(link(8).getAttribute("href")).toBe("/api/v1/chat/media/8?view=1");
+  expect([link(8).target, link(8).hasAttribute("download")]).toEqual(["_blank", false]);
+  expect(link(9).getAttribute("href")).toBe("/api/v1/chat/media/9");
+  expect([link(9).target, link(9).download]).toEqual(["", "Реквизиты.docx"]);
+});

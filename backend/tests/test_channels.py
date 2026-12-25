@@ -31,6 +31,7 @@ from config.errors import ApiProblem
 from .conftest import do_login, post_json
 
 CHAT = "/api/v1/chat"
+POLICY = "Content-Security-Policy"
 KEY = "hook-key-for-tests"
 JID = "77011112233@s.whatsapp.net"
 PNG = b"\x89PNG\r\n\x1a\n"
@@ -1128,6 +1129,23 @@ def test_voice_document_and_broken_attachments(client, staff, gw, settings):
     answer = client.get(f"{CHAT}/media/{third.pk}")
     assert answer["Content-Type"] == "application/octet-stream"
     assert "attachment" in answer["Content-Disposition"]
+    answer = client.get(f"{CHAT}/media/{third.pk}?view=1")
+    assert "attachment" in answer["Content-Disposition"] and "sandbox" in answer[POLICY]
+
+    # Чек от клиента: «Сохранить как» скачивает, нажатие на файл открывает его во вкладке (D-322).
+    gw.media = (b"%PDF-1.4", "application/pdf", "")
+    page = media_message("documentMessage", mimetype="application/pdf", fileName="Чек.pdf")
+    hook(client, upsert(channel.code, "IN-31", message=page))
+    paid = Message.objects.get(remote_id="IN-31")
+    answer = client.get(f"{CHAT}/media/{paid.pk}")
+    assert "attachment" in answer["Content-Disposition"] and "sandbox" in answer[POLICY]
+    answer = client.get(f"{CHAT}/media/{paid.pk}?view=1")
+    assert answer["Content-Type"] == "application/pdf" and POLICY not in answer
+    assert "inline" in answer["Content-Disposition"] and answer.getvalue() == b"%PDF-1.4"
+    assert answer["X-Content-Type-Options"] == "nosniff"
+    login(client, staff["m2"])
+    assert client.get(f"{CHAT}/media/{paid.pk}?view=1").status_code == 404
+    login(client, staff["m1"])
 
     # Файл больше лимита система не забирает. Сообщение остаётся в ленте.
     before = len(gw.downloads)

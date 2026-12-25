@@ -38,6 +38,7 @@ import {
 } from "../hooks";
 import { useLayer } from "../place";
 import { dialogLabel, labelClass, labelTitle } from "../labels";
+import { fileLook } from "../links";
 import {
   canForward,
   chooseHint,
@@ -128,8 +129,11 @@ function Attachment({ message, mail = false }: { message: ChatMessage; mail?: bo
   if (message.kind === "voice" || message.kind === "audio") {
     return <VoicePlayer src={media.url} />;
   }
+  // Чек и реквизиты читают сразу: PDF открывает вкладка. «Сохранить как» — в меню сообщения.
+  const paper = media.mime === "application/pdf";
+  const save = { href: media.url, download: media.name || true };
   return (
-    <a className="msg-file" href={media.url} download={media.name || true}>
+    <a className="msg-file" {...(paper ? fileLook(media.url, ".pdf") : save)}>
       <Paperclip aria-hidden="true" />
       <span>{media.name || media.mime}</span>
       <small className="num">{t.chat.size(media.size)}</small>

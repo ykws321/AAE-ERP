@@ -903,9 +903,13 @@ def transcribe_message(request, message_id: int):
 @router.get("/media/{message_id}")
 @require_section("chat")
 @require_action("chat.work")
-def media(request, message_id: int):
-    """Файл вложения. Чужой тип файла браузер не открывает, а скачивает."""
+def media(request, message_id: int, view: bool = False):
+    """Файл вложения. Чужой тип файла браузер не открывает, а скачивает. view — PDF от клиента во
+    вкладке: чек и реквизиты читают, а не ищут в загрузках (D-322). Его рисует просмотрщик браузера,
+    а с «sandbox» он не работает."""
     path, message = service.media_file(request.user, message_id)
+    if view and message.media_mime == "application/pdf":
+        return files.answer(path, message.media_name or path.name, message.media_mime, view=True)
     inline = message.media_mime in INLINE
     response = FileResponse(
         path.open("rb"),

@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { Ban, Upload } from "lucide-react";
 import { getJson, postJson, upload } from "../api";
 import { DOT, formatMoment } from "../format";
-import { filesMoved, problemText, useAgain } from "../hooks";
+import { filesMoved, problemText, useAgain, usePulse } from "../hooks";
 import { FILE_TYPES } from "../library";
 import { t } from "../strings";
 import type { LibraryFile, WantedPaper } from "../types";
@@ -40,6 +40,8 @@ export default function QualityAsks(props: {
       active = false;
     };
   }, [again]);
+  // Менеджер просит документ из заказа: просьба встаёт в очередь без повторного входа.
+  usePulse(retry);
   const moved = useCallback(() => {
     retry();
     filesMoved();
@@ -62,6 +64,7 @@ export default function QualityAsks(props: {
   if (rows.length === 0) return <Empty title={a.empty} hint={a.emptyHint} />;
   return (
     <>
+      {error && <ErrorLine text={error} onRetry={retry} />}
       <ul className="quality-asks">
         {rows.map((row) => (
           <li key={row.product.id}>

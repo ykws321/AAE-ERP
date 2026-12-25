@@ -20,6 +20,7 @@ import {
   Truck,
   Wallet,
   X,
+  ReceiptText,
 } from "lucide-react";
 import { askFirst } from "../ask";
 import { browserStore as storage } from "../browser";
@@ -55,6 +56,7 @@ import {
   checkLevel,
   checkText,
   decides,
+  billOnTheWay,
   cutsOf,
   draftBody,
   draftFrom,
@@ -70,6 +72,7 @@ import {
   money,
   movedLines,
   nextFileKind,
+  onecBillText,
   onecSaleText,
   orderSum,
   papersOf,
@@ -78,6 +81,7 @@ import {
   payParts,
   replaceLine,
   sameDraft,
+  awaitsWork,
   boxNote,
   holdNote,
   stageHint,
@@ -1064,6 +1068,14 @@ function OrderActions(props: {
       onPick: () => props.onDialog("upload"),
     },
     {
+      key: "onec_bill",
+      label: o.actions.onec_bill,
+      icon: ReceiptText,
+      hint: o.actionHints.onec_bill,
+      // Проводок у счёта нет, клиенту он сам не уходит: спрашивать не о чем (T88).
+      onPick: () => void props.onRun("/onec-bill"),
+    },
+    {
       key: "onec_sale",
       label: o.actions.onec_sale,
       icon: FileOutput,
@@ -1202,12 +1214,17 @@ function OrderActions(props: {
   if (order.shipped_at) actions.sort((a, b) => +(a.key === "picking") - +(b.key === "picking"));
   // Товара не хватает, и решает это сам читатель: сначала строка, потом документы и отправка (D-304).
   const stuck = allowed.includes("reduce") && supplyOf(order.lines_items, new Set()) === "wait";
-  const next = stuck ? null : mainAction(order.stage, allowed, order.deferral_days > 0);
+  // Счёт создаёт 1С: до оплаты по нему главного шага нет, накладная стоит в меню.
+  const waits = order.deferral_days === 0 && billOnTheWay(order);
+  const next = stuck || waits ? null : mainAction(order.stage, allowed, order.deferral_days > 0);
   const first = order.refund_asked ? "unpay" : next;
   const main = actions.find((item) => item.key === first);
   const rest = actions.filter((item) => item !== main);
   return <ActionBar main={main} items={rest} busy={props.busy} fault={props.fault} />;
 }
+
+// Как часто открытый заказ спрашивает о накладной из 1С и об отправке файла.
+const WORK_EVERY = 15_000;
 
 // Окно заказа: черновик для правки или карточка заказа с действиями роли.
 export default function OrderWindow(props: {
@@ -1312,6 +1329,27 @@ export default function OrderWindow(props: {
       )
       .catch(() => undefined);
   });
+
+  // Нажали «Создать накладную в 1С» и ждут её с открытым заказом: строка «до 5 минут» стояла, а
+  // готовая накладная не появлялась, пока заказ не откроют заново. Так же стояло «в очереди» у
+  // файла, который уже ушёл клиенту или не ушёл (T62, круг 102).
+  // Открыто окно действия или действие идёт — заказ под рукой не меняется, и начатый ответ не нужен.
+  const free = !busy && dialog === null && claimOpen === null;
+  const waiting = free && order !== null && awaitsWork(order);
+  useEffect(() => {
+    if (!waiting) return;
+    let active = true;
+    const timer = window.setInterval(() => {
+      if (document.hidden || !navigator.onLine) return;
+      getJson<Order>(`${API}/${props.orderId}`)
+        .then((fresh) => active && adopt(fresh))
+        .catch(() => undefined); // нет связи — стоит последнее, скажет кнопка
+    }, WORK_EVERY);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+    };
+  }, [waiting, props.orderId, adopt]);
 
   async function run(path: string, body: object = {}) {
     setBusy(true);
@@ -1779,12 +1817,18 @@ function Files(props: { order: Order; canSend: boolean; onSend: () => void }) {
   // В черновик файлы ещё рано класть, в отменённый заказ — уже незачем.
   const idle = order.stage === "draft" || order.stage === "cancelled";
   const sale = order.onec_sale ?? order.onec_sale_second;
+  const bill = onecBillText(order);
   if (idle && order.files.length === 0 && !sale) return null;
   return (
     <section className="card-part">
       <h3>{o.files}</h3>
-      {order.onec_sale && <OnecSaleLine sale={order.onec_sale} />}
-      {order.onec_sale_second && <OnecSaleLine sale={order.onec_sale_second} />}
+      {bill && order.onec_bill && (
+        <OnecLine paper={order.onec_bill} text={bill} what="bill" note={order.onec_bill.old} />
+      )}
+      {order.onec_sale && <OnecSaleLine sale={order.onec_sale} what="waybill" />}
+      {order.onec_sale_second && (
+        <OnecSaleLine sale={order.onec_sale_second} what="waybill_second" />
+      )}
       {order.files.length === 0 ? (
         <p className="muted">{order.total === null ? o.noWaybill : o.noFiles}</p>
       ) : (
@@ -1821,19 +1865,28 @@ function Files(props: { order: Order; canSend: boolean; onSend: () => void }) {
   );
 }
 
-function OnecSaleLine({ sale }: { sale: OnecSale }) {
+function OnecSaleLine({ sale, what }: { sale: OnecSale; what: "waybill" | "waybill_second" }) {
+  const note = sale.old || sale.left;
+  return <OnecLine paper={sale} text={onecSaleText(sale)} what={what} note={note} />;
+}
+
+// Документ, который создаёт 1С: накладная или счёт. note — человеку есть что сделать.
+function OnecLine(props: {
+  paper: OnecSale;
+  text: string;
+  what: "waybill" | "waybill_second" | "bill";
+  note?: boolean;
+}) {
+  const { status, error_text } = props.paper;
   const line = (
-    <p
-      className={sale.status === "failed" || sale.old || sale.left ? "order-note" : "muted"}
-      role="status"
-    >
-      {onecSaleText(sale)}
-      {sale.status === "failed" && sale.error_text && <small> {sale.error_text}</small>}
+    <p className={status === "failed" || props.note ? "order-note" : "muted"} role="status">
+      {props.text}
+      {status === "failed" && error_text && <small> {error_text}</small>}
     </p>
   );
   // «Ждёт обмена, до 5 минут» — неправда, пока обмен стоит (T62, круг 81).
-  const waits = sale.status === "queued" || sale.status === "taken";
-  return waits ? <OnecLate what="waybill" otherwise={line} /> : line;
+  const waits = status === "queued" || status === "taken";
+  return waits ? <OnecLate what={props.what} otherwise={line} /> : line;
 }
 
 // Окно действия: решение РОП, отмена, документ 1С, отправка, оплата, отгрузка.

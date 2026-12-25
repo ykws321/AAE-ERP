@@ -333,9 +333,9 @@ def test_box_and_money_hold_the_goods(client, people, shelf, packed, cafe):  # n
     row = expire(packed)
     assert row.reserve_released_at is None and free(salt) == 5
     # Коробка стоит, а срок прошёл: решает менеджер.
-    assert reasons(client) == {packed["id"]: ["box_waits"]}
+    assert reasons(client) == {packed["id"]: ["make_documents", "box_waits"]}
     step(client, packed, "reserve")
-    assert reasons(client) == {}
+    assert reasons(client) == {packed["id"]: ["make_documents"]}
     # Клиент заплатил часть: его товар другому не отдают.
     row = expire(packed, packed_at=None, paid_sum=100)
     assert row.reserve_released_at is None and free(salt) == 5
@@ -353,13 +353,13 @@ def test_box_and_money_hold_the_goods(client, people, shelf, packed, cafe):  # n
     assert loose["reserve_released"] is True and free(salt) == 15
     step(client, packed, "packed")
     chat.login(client, people["manager"])
-    assert reasons(client) == {}
+    assert reasons(client) == {packed["id"]: ["make_documents"]}
     # Срок коробки прошёл: менеджер решает о ней, а не о снятом резерве, и продлить может всегда.
     Order.objects.filter(pk=packed["id"]).update(reserved_until=timezone.now() - timedelta(1))
-    assert reasons(client) == {packed["id"]: ["box_waits"]}
+    assert reasons(client) == {packed["id"]: ["make_documents", "box_waits"]}
     rival(people, cafe, salt, 12)
     assert step(client, packed, "reserve").json()["reserved_until"]
-    assert reasons(client) == {}
+    assert reasons(client) == {packed["id"]: ["make_documents"]}
 
 
 def test_part_of_the_money_takes_the_goods_back(client, people, shelf, placed, cafe):  # noqa: F811

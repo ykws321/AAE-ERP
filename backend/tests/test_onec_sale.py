@@ -59,7 +59,7 @@ def test_manager_queues_the_waybill_and_the_connector_writes_it(client, key, ord
     assert task["post"] is False  # режим по умолчанию: черновик (A-022)
     assert task["client"] == "d6ebc096-ee57-11f1-9c1a-b047e9c3b29c"
     assert task["comment"] == f"CRM заказ №{ordered['id']}"
-    # З-2 печатает менеджера в графе «Ответственный за поставку» (T87).
+    # Счёт и З-2 печатают менеджера: исполнитель, ответственный за поставку (T87).
     assert task["manager"] == Order.objects.get(pk=ordered["id"]).owner.get_full_name() != ""
     assert task["lines"] == [{"product": shop["glaze"].onec_ref, "quantity": "26.000",
                               "price": "1000.00"}]  # fmt: skip
@@ -197,6 +197,10 @@ def test_who_sees_the_button(client, people, ordered):  # noqa: F811
         assert ("onec_sale" in view.json()["actions"]) is sees, role
         if not sees:
             assert press(client, oid).status_code in (403, 404, 409), role
+    chat.login(client, people["accountant"])
+    Order.objects.filter(pk=oid).update(shipped_at=timezone.now(), stage="payment")
+    shipped = client.get(f"{API}/{oid}").json()["actions"]  # товар уехал: накладная уже не нужна
+    assert "onec_sale" not in shipped and "onec_bill" in shipped
 
 
 def test_order_without_documents_or_without_client_in_1c_gets_no_document(
@@ -230,8 +234,8 @@ def test_two_presses_at_once_give_one_task(db, monkeypatch, make_user):
         def __getattr__(self, name):
             return lambda *a, **k: self if name != "first" else None
 
-    real = WriteTask.objects
-    monkeypatch.setattr(WriteTask, "objects", type("M", (), {
+    real = WriteTask.sales
+    monkeypatch.setattr(WriteTask, "sales", type("M", (), {
         "select_for_update": lambda self: Blind(), "create": real.create})())  # fmt: skip
     with pytest.raises(ApiProblem) as caught:
         onec.queue_sale(order_id=5, payload={"lines": []}, user=user)
@@ -407,7 +411,7 @@ def printed(client, key, ordered):
     return task["id"]
 
 
-def send_file(client, key, task_id, data=PDF, name="Накладная 00000004765.pdf"):
+def send_file(client, key, task_id, data=PDF, name="Расходная накладная 4765.pdf"):
     import base64
 
     body = {"name": name, "data": base64.b64encode(data).decode()}
@@ -420,7 +424,8 @@ def test_waybill_form_from_1c_lands_in_the_order_once(client, key, ordered):
 
     task_id = printed(client, key, ordered)
     wanted = [t for t in connector(client, key, TASKS).json()["tasks"] if t["kind"] == "print"]
-    assert wanted == [{"id": task_id, "kind": "print", "ref": REF, "number": "00000004765"}]
+    assert wanted == [{"id": task_id, "kind": "print", "doc": "sale", "ref": REF,
+                       "number": "00000004765"}]  # fmt: skip
     answer = send_file(client, key, task_id)
     assert answer.status_code == 200, answer.content
     item = File.objects.get(pk=answer.json()["file"])

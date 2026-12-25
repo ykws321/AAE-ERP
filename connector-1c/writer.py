@@ -1,4 +1,5 @@
-"""Запись в 1С по заданию CRM (S10, D-121): непроведённая «Реализация товаров и услуг».
+"""Запись в 1С по заданию CRM (S10, D-121): непроведённая «Реализация товаров и услуг» и «Счёт на
+оплату покупателю» (T88).
 
 Правила документа:
 - образец — последняя проведённая реализация вида «Товары» этого контрагента, иначе последняя
@@ -15,12 +16,15 @@
 - последняя реализация клиента — прошлого года: ставка и флаги НДС — из последней реализации
   базы (T87). Ставки меняет закон с 1 января: в 2026 году 12 % стали 16 %;
 - ответственный — пользователь 1С с именем менеджера заказа (T87): накладные готовят менеджеры,
-  форма З-2 печатает это имя в графе «Ответственный за поставку». Нет такого — как в образце;
+  З-2 из 1С печатает это имя в графе «Ответственный за поставку». Нет такого — как в образце;
 - доверенность, адрес, автор и ручная корректировка образца в документ не идут (T87);
 - документ не проводится: проводит бухгалтерия (D-121). Режим «CRM проводит» (A-022, задание
   с post) проводит документ сразу; отказ 1С в проведении — документ остаётся, причина идёт в CRM;
 - метка задания в комментарии: повтор задания находит готовый документ и не создаёт второй;
-- дата документа не позже даты запрета изменения 1С — отказ closed_period до любой записи (S91).
+- дата документа не позже даты запрета изменения 1С — отказ closed_period до любой записи (S91);
+- счёт на оплату (T88) собирается по тем же правилам и берёт из документа свои поля. Форма печатает
+  банк из поля счёта, а не из карточки компании: коннектор ставит основной банковский счёт
+  организации, иначе счёт последнего документа. Нет и его — отказ: платить по такому счёту некуда.
 
 Коннектор не ставит свой код внутрь 1С (D-022): запись идёт снаружи, через OData.
 """
@@ -33,6 +37,10 @@ from decimal import ROUND_HALF_UP, Decimal
 from printer import ActRefused
 
 SALE = "Document_РеализацияТоваровУслуг"
+BILL = "Document_СчетНаОплатуПокупателю"
+DOCS = {"sale": SALE, "bill": BILL}  # вид задания CRM → документ 1С
+PAPERS = {"sale": "Расходная накладная", "bill": "Счёт на оплату"}  # имя файла формы в заказе
+EMPTY = "00000000-0000-0000-0000-000000000000"  # пустая ссылка 1С
 GUID = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
 BIN = re.compile(r"^[0-9]{12}$")
 PARTY = "Catalog_Контрагенты"
@@ -56,6 +64,17 @@ SKIP_LINE = {"Ref_Key", "LineNumber"}
 # Поля НДС: их берут из последней реализации базы, если образец клиента — прошлого года.
 VAT_HEAD = ("УчитыватьНДС", "СуммаВключаетНДС")
 VAT_LINE = ("СтавкаНДС_Key", "НДСВидОперацииРеализации_Key", "СчетУчетаНДСПоРеализации_Key")
+# Поля счёта на оплату: все они есть и у реализации (проба 25.12). Прочие поля счёт не примет.
+BILL_HEAD = ("Организация_Key", "СтруктурноеПодразделение_Key", "Контрагент_Key", "Склад_Key",
+             "ДоговорКонтрагента_Key", "ТипЦен_Key", "ВалютаДокумента_Key", "КурсВзаиморасчетов",
+             "КратностьВзаиморасчетов", "Ответственный_Key", "УчитыватьНДС", "СуммаВключаетНДС",
+             "УчитыватьАкциз", "СуммаВключаетАкциз", "Date", "Posted", "Комментарий",
+             "СуммаДокумента")  # fmt: skip
+BILL_LINE = ("LineNumber", "Номенклатура_Key", "ЕдиницаИзмерения_Key", "Коэффициент",
+             "Количество", "Цена", "Сумма", "СтавкаНДС_Key", "СуммаНДС", "СтавкаАкциза_Key",
+             "СуммаАкциза")  # fmt: skip
+COMPANIES = "Catalog_Организации"
+BANK_TYPE = "StandardODATA.Catalog_БанковскиеСчета"
 USERS = "Catalog_Пользователи"
 CENT = Decimal("0.01")
 # Повтор задания ищет свой документ за столько дней: задание старше не выдаётся (RETAKE в CRM).
@@ -181,6 +200,45 @@ def build_sale(task: dict, *, sample: dict, contract: str, units: dict, rates: d
     return head
 
 
+def bill_of(sale: dict, bank: dict) -> dict:
+    """Счёт на оплату из тела реализации и реквизитов оплаты. Чистая функция."""
+    head = {key: sale[key] for key in BILL_HEAD if key in sale}
+    rows = [{key: row[key] for key in BILL_LINE if key in row} for row in sale["Товары"]]
+    return {**head, **bank, "Товары": rows}
+
+
+def _read_bills(onec, entity: str, query: dict) -> list[dict]:
+    """Чтение для счёта. Объекта нет в публикации OData — отказ этому счёту, а не остановка всего
+    обмена: накладные и остатки от счетов не зависят."""
+    from agent import odata_path
+
+    try:
+        data, _ = onec.get_json(odata_path(entity, {"$format": "json", **query}))
+    except Exception as problem:  # agent.Stop: agent запущен как __main__, его класс здесь другой
+        if getattr(problem, "status", 0) not in (400, 404):
+            raise
+        text = f"В публикации OData 1С нет объекта {entity}"
+        raise Refused("bill_not_published", text) from None
+    return data.get("value", [])
+
+
+def pay_details(onec, organization: str) -> dict:
+    """Куда платить по счёту: основной банковский счёт организации, иначе — счёт последнего
+    документа. Код назначения платежа — как в последнем счёте."""
+    mine = f"Организация_Key eq guid'{guid(organization, 'Организация')}' and DeletionMark eq false"
+    last = _read_bills(onec, BILL, {"$top": "1", "$orderby": "Date desc", "$filter": mine})
+    last = last[0] if last else {}
+    rows = _read_bills(onec, COMPANIES, {"$filter": f"Ref_Key eq guid'{organization}'"})
+    account = (rows[0].get("ОсновнойБанковскийСчет_Key") if rows else "") or EMPTY
+    if account == EMPTY and last.get("СтруктурнаяЕдиница_Type") == BANK_TYPE:
+        account = last.get("СтруктурнаяЕдиница") or EMPTY
+    if account == EMPTY:
+        text = "В карточке организации 1С нет основного банковского счёта"
+        raise Refused("no_bank_account", text)
+    return {"СтруктурнаяЕдиница": account, "СтруктурнаяЕдиница_Type": BANK_TYPE,
+            "КодНазначенияПлатежа": last.get("КодНазначенияПлатежа") or ""}  # fmt: skip
+
+
 def _last_sale(onec, where: str) -> dict | None:
     """Последняя проведённая реализация вида «Товары» с условием where."""
     from agent import odata_path
@@ -192,23 +250,28 @@ def _last_sale(onec, where: str) -> dict | None:
     return data["value"][0] if data.get("value") else None
 
 
-def write_sale(onec, task: dict, *, now=None, log=print, guard=None) -> dict:
-    """Создаёт документ задания в 1С. Отдаёт {"ref", "number"}; отказ — исключение Refused.
+def write_document(onec, task: dict, *, now=None, log=print, guard=None) -> dict:
+    """Создаёт документ задания в 1С: накладную или счёт на оплату. Отдаёт {"ref", "number"};
+    отказ — исключение Refused.
 
     onec.get_json(path) и onec.post_json(path, body) — как у agent.OneC. guard — COM-доступ
     printer.Printer: дата запрета изменения 1С (S91). Без него запрет проверяет сама 1С."""
     from agent import odata_path  # общий адрес OData; импорт здесь: agent импортирует writer
 
     moment = now or datetime.now()
+    entity = DOCS[task["kind"]]
     client, found = ensure_client(onec, task, log=log)
     # Повтор задания: документ с меткой у этого контрагента за SEEN_DAYS. 1С не применяет
     # substringof к комментарию и отдаёт все строки (проба 04.12), поэтому метку ищем здесь.
     tag = marker(task["id"])
     since = (moment - timedelta(days=SEEN_DAYS)).strftime("%Y-%m-%dT00:00:00")
-    found_docs, _ = onec.get_json(odata_path(SALE, {
-        "$format": "json", "$select": "Ref_Key,Number,Posted,DeletionMark,Комментарий",
-        "$filter": f"Контрагент_Key eq guid'{client}' and Date ge datetime'{since}'"}))  # fmt: skip
-    alive = [row for row in found_docs.get("value", [])
+    recent = f"Контрагент_Key eq guid'{client}' and Date ge datetime'{since}'"
+    query = {"$select": "Ref_Key,Number,Posted,DeletionMark,Комментарий", "$filter": recent}
+    if entity == BILL:
+        found_docs = _read_bills(onec, BILL, query)
+    else:
+        found_docs = onec.get_json(odata_path(SALE, {"$format": "json", **query}))[0]["value"]
+    alive = [row for row in found_docs
              if tag in (row.get("Комментарий") or "") and not row.get("DeletionMark")]  # fmt: skip
     extra = {"client": client} if found else {}
     if alive:
@@ -247,7 +310,9 @@ def write_sale(onec, task: dict, *, now=None, log=print, guard=None) -> dict:
     body = build_sale({**task, "client": client}, sample=sample, contract=contract, units=units,
                       rates=rates, now=moment,
                       responsible=find_user(onec, task.get("manager", ""), log=log))  # fmt: skip
-    created = onec.post_json(odata_path(SALE, {"$format": "json"}), body)
+    if entity == BILL:
+        body = bill_of(body, pay_details(onec, body.get("Организация_Key", "")))
+    created = onec.post_json(odata_path(entity, {"$format": "json"}), body)
     log(f"  Задание {task['id']}: создан документ № {created.get('Number', '')}")
     done = {"ref": created["Ref_Key"], "number": created.get("Number", ""), **extra}
     return _posted(onec, task, done, False, log)
@@ -337,7 +402,7 @@ def ensure_contract(onec, client: str, sample: dict, task: dict, *, log=print) -
 
 
 def _posted(onec, task: dict, done: dict, posted: bool, log) -> dict:
-    """Режим «CRM проводит» (A-022): проводит документ. Отказ — документ без проведения."""
+    """Режим «CRM проводит» (A-022): проводит накладную. Отказ — документ без проведения."""
     from agent import odata_path
 
     if not task.get("post") or posted:
@@ -356,8 +421,19 @@ def run_writes(onec, crm, *, log=print, printer=None) -> int:
     """Берёт задания CRM, пишет их в 1С и шлёт итог. Отдаёт число заданий.
 
     Задание print (S90): печатная форма созданного документа в заказ. printer — printer.Printer;
-    нет печати на этом ПК — задание ждёт другой запуск, CRM просит его сутки."""
+    нет печати на этом ПК — задание ждёт другой запуск, CRM просит его сутки. Создали документ —
+    берём задания ещё раз: его форму печатаем сразу, а не через 5 минут (T88)."""
     tasks = crm.get("tasks").get("tasks", [])
+    if _run(tasks, onec, crm, log=log, printer=printer) and printer is not None:
+        more = crm.get("tasks").get("tasks", [])
+        _run(more, onec, crm, log=log, printer=printer)
+        tasks = tasks + more
+    return len(tasks)
+
+
+def _run(tasks: list[dict], onec, crm, *, log, printer) -> int:
+    """Выполняет задания по порядку. Отдаёт число созданных документов."""
+    made = 0
     for task in tasks:
         if task.get("kind") == "print":
             _print(crm, task, printer, log)
@@ -371,16 +447,17 @@ def run_writes(onec, crm, *, log=print, printer=None) -> int:
             except Refused as problem:
                 log(f"  Задание {task['id']}: накладная не прочитана — {problem.text}")
             continue
-        if task.get("kind") != "sale":
+        if task.get("kind") not in DOCS:
             continue
         try:
-            result = write_sale(onec, task, log=log, guard=printer)
+            result = write_document(onec, task, log=log, guard=printer)
         except Refused as problem:
             log(f"  Задание {task['id']}: отказ — {problem.text}")
             crm.post(f"tasks/{int(task['id'])}", {"error": problem.code, "text": problem.text})
             continue
         crm.post(f"tasks/{int(task['id'])}", result)
-    return len(tasks)
+        made += 1
+    return made
 
 
 def look_sale(onec, task: dict, *, log=print) -> dict:
@@ -407,6 +484,13 @@ def look_sale(onec, task: dict, *, log=print) -> dict:
     return {"gone": False, "lines": lines}
 
 
+def paper_name(title: str, number: str) -> str:
+    """Имя файла формы. Номер — как на самой бумаге: «4772», а не «00000004772»."""
+    clean = re.sub(r"[^0-9A-Za-zА-Яа-я-]", "", number)
+    short = re.sub(r"^0+(?=[0-9])", "", clean)
+    return f"{title} {short}.pdf"
+
+
 def _act(crm, task: dict, printer, log) -> None:
     """Акт сверки (A-031): 1С заполняет и печатает акт, PDF уходит в карточку клиента.
 
@@ -427,7 +511,7 @@ def _act(crm, task: dict, printer, log) -> None:
     except Exception as problem:  # сбой 1С: следующий запуск повторит
         log(f"  Акт {act_id}: 1С не сформировала акт — {problem}")
         return
-    name = f"Акт сверки {re.sub(r'[^0-9A-Za-zА-Яа-я-]', '', number)}.pdf"
+    name = paper_name("Акт сверки", number)
     crm.post(f"acts/{act_id}", {"number": number, "name": name,
                                 "data": base64.b64encode(data).decode("ascii")})  # fmt: skip
     log(f"  Акт {act_id}: готов, № {number}")
@@ -435,15 +519,16 @@ def _act(crm, task: dict, printer, log) -> None:
 
 def _print(crm, task: dict, printer, log) -> None:
     """Печать 1 документа в заказ. Сбой печати не останавливает остальные задания."""
+    doc = task.get("doc", "sale")
     if printer is None:
         log(f"  Задание {task['id']}: печати на этом ПК нет (ONEC_COM), форма позже")
         return
     try:
-        data = printer.pdf(task["ref"])
+        data = printer.pdf(task["ref"], doc)
     except Exception as problem:  # сбой 1С при печати: следующий запуск повторит
         log(f"  Задание {task['id']}: 1С не напечатала форму — {problem}")
         return
-    name = f"Накладная {re.sub(r'[^0-9A-Za-zА-Яа-я-]', '', str(task.get('number', '')))}.pdf"
+    name = paper_name(PAPERS[doc], str(task.get("number", "")))
     crm.post(f"tasks/{int(task['id'])}/file",
              {"name": name, "data": base64.b64encode(data).decode("ascii")})  # fmt: skip
     log(f"  Задание {task['id']}: форма в заказе")
