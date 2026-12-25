@@ -101,6 +101,8 @@ MIDDLEWARE = [
     "apps.accounts.sessions.SessionGuard",
     # Большое тело без входа не читается: иначе оно держит место сервера (T62, D-241).
     "config.bodies.BigBodyGuard",
+    # Повтор записи после обрыва связи не делает её второй раз (T62, D-334).
+    "apps.accounts.once.OnceGuard",
     "django.contrib.messages.middleware.MessageMiddleware",
     "django.middleware.clickjacking.XFrameOptionsMiddleware",
 ]

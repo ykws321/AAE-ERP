@@ -6,6 +6,9 @@ const backend = "http://localhost:8000";
 
 export default defineConfig({
   plugins: [react()],
+  // С какой версии браузера работает CRM. Её называет index.html тем, у кого CRM не запустилась
+  // (T62, круг 109): поднимаешь здесь — поправь текст там.
+  build: { target: ["chrome111", "edge111", "firefox114", "safari16.4", "ios16.4"] },
   test: {
     environment: "jsdom",
     // Пробы в браузере (e2e/*.spec.ts) запускает Playwright, не vitest.

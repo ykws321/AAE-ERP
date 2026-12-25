@@ -7,6 +7,7 @@ import {
   getJson,
   login,
   logout,
+  postFile,
   postJson,
   SESSION_END,
   setup,
@@ -353,4 +354,199 @@ it("файл приходит со своим именем из заголовк
   const file = await getFile("/api/v1/orders/7/files/3?view=1");
   expect(file.name).toBe("Накладная 4771.pdf");
   expect(await file.blob.text()).toBe("%PDF");
+});
+
+describe("ответ на запись потерялся", () => {
+  const once = (call: number) =>
+    new Headers(fetchMock.mock.calls[call][1]?.headers).get("X-Once") ?? "";
+  const cut = () => fetchMock.mockRejectedValueOnce(new TypeError("Failed to fetch"));
+  const order = { client_id: 7, lines: [{ product_id: 1, qty: "5" }] };
+
+  beforeEach(() => {
+    document.cookie = "csrftoken=abc; path=/";
+  });
+
+  it("обрыв связи и перезапуск CRM не просят повторить вслепую", async () => {
+    cut();
+    await expect(postJson("/api/v1/orders", order)).rejects.toMatchObject({
+      status: 0,
+      code: "no_answer_write",
+    });
+    fetchMock.mockResolvedValueOnce(new Response("<html>Bad Gateway</html>", { status: 502 }));
+    await expect(postJson("/api/v1/orders", order)).rejects.toMatchObject({
+      status: 502,
+      code: "no_answer_write",
+    });
+    // Сбой самой CRM ничего не записал: это прежний ответ.
+    fetchMock.mockResolvedValueOnce(new Response("<html>Error</html>", { status: 500 }));
+    await expect(postJson("/api/v1/orders", order)).rejects.toMatchObject({
+      status: 500,
+      code: "server_error",
+    });
+  });
+
+  it("повтор той же записи уходит с прежним ключом, пока ответа нет", async () => {
+    cut();
+    await expect(postJson("/api/v1/deals", order)).rejects.toThrow();
+    fetchMock.mockResolvedValueOnce(new Response("", { status: 504 }));
+    await expect(postJson("/api/v1/deals", order)).rejects.toThrow();
+    // Сервер ещё пишет первую: ключ остаётся прежним.
+    fetchMock.mockResolvedValueOnce(json(409, { error: "still_running" }));
+    await expect(postJson("/api/v1/deals", order)).rejects.toMatchObject({
+      code: "still_running",
+    });
+    fetchMock.mockResolvedValueOnce(json(200, { id: 1 }));
+    await postJson("/api/v1/deals", order);
+    fetchMock.mockResolvedValueOnce(json(200, { id: 2 }));
+    await postJson("/api/v1/deals", order); // ответ был: это новая запись
+
+    expect(once(0)).toMatch(/^[0-9a-f-]{36}$/);
+    expect([once(1), once(2), once(3)]).toEqual([once(0), once(0), once(0)]);
+    expect(once(4)).toMatch(/^[0-9a-f-]{36}$/);
+    expect(once(4)).not.toBe(once(0));
+  });
+
+  it("другой адрес и старый обрыв получают новый ключ", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      cut();
+      await expect(postJson("/api/v1/claims", order)).rejects.toThrow();
+      fetchMock.mockImplementation(async () => json(200, {}));
+      await postJson("/api/v1/campaigns", order);
+      expect(once(1)).not.toBe(once(0));
+      vi.setSystemTime(Date.now() + 11 * 60_000);
+      await postJson("/api/v1/claims", order);
+      expect(once(2)).not.toBe(once(0));
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("другая запись по тому же адресу получает новый ключ", async () => {
+    cut();
+    await expect(postJson("/api/v1/samples", order)).rejects.toThrow();
+    fetchMock.mockImplementation(async () => json(200, {}));
+    await postJson("/api/v1/samples", { ...order, client_id: 8 });
+    expect(once(1)).not.toBe(once(0));
+  });
+
+  const page = () => new Response("<html>Вход в сеть</html>", { status: 200 });
+
+  it("«200» с оборванным телом — ответа нет: повтор идёт с тем же ключом", async () => {
+    fetchMock.mockResolvedValueOnce({
+      ...{ ok: true, status: 200, headers: new Headers() },
+      json: () => Promise.reject(new TypeError("network error")),
+    } as unknown as Response);
+    await expect(postJson("/api/v1/orders", order)).rejects.toMatchObject({
+      status: 0,
+      code: "no_answer_write",
+    });
+    fetchMock.mockResolvedValueOnce(json(200, { id: 345 }));
+    await expect(postJson("/api/v1/orders", order)).resolves.toEqual({ id: 345 });
+    expect(once(1)).toBe(once(0));
+  });
+
+  it("ответила страница роутера, а не CRM: это обрыв связи, а не успех", async () => {
+    fetchMock.mockResolvedValueOnce(page());
+    await expect(postJson("/api/v1/deals", order)).rejects.toMatchObject({
+      status: 0,
+      code: "no_answer_write",
+    });
+    fetchMock.mockResolvedValueOnce(json(200, {}));
+    await postJson("/api/v1/deals", order);
+    expect(once(1)).toBe(once(0));
+  });
+
+  it("отказ с оборванным телом тоже не ответ: ключ остаётся", async () => {
+    fetchMock.mockResolvedValueOnce({
+      ...{ ok: false, status: 409, headers: new Headers() },
+      json: () => Promise.reject(new TypeError("network error")),
+    } as unknown as Response);
+    await expect(postJson("/api/v1/claims", order)).rejects.toMatchObject({
+      code: "no_answer_write",
+    });
+    fetchMock.mockResolvedValueOnce(json(200, {}));
+    await postJson("/api/v1/claims", order);
+    expect(once(1)).toBe(once(0));
+  });
+
+  it("файл приходит файлом, а отказ вместо него — своим кодом", async () => {
+    const paper = () =>
+      new Response("%PDF", { headers: { "Content-Disposition": 'filename="p.pdf"' } });
+    fetchMock.mockImplementation(async () => paper());
+    for (const call of [
+      getFile("/api/v1/orders/5/files/1"),
+      postFile("/api/v1/prices/file", order),
+    ]) {
+      const { blob, name } = await call;
+      expect([name, await blob.text()]).toEqual(["p.pdf", "%PDF"]);
+    }
+    fetchMock.mockResolvedValueOnce(json(404, { error: "not_found" }));
+    await expect(getFile("/api/v1/orders/5/files/2")).rejects.toMatchObject({ code: "not_found" });
+  });
+
+  it("ответ без тела у шага записи — успех", async () => {
+    fetchMock.mockResolvedValueOnce(new Response(null, { status: 204 }));
+    await expect(postJson("/api/v1/alerts/seen")).resolves.toBeUndefined();
+  });
+
+  it("шаг записи идёт без ключа: после отмены он нужен заново", async () => {
+    cut();
+    await expect(postJson("/api/v1/orders/5/packed", { packed: true })).rejects.toMatchObject({
+      code: "no_answer_write",
+    });
+    fetchMock.mockImplementation(async () => json(200, {}));
+    await postJson("/api/v1/orders/5/packed", { packed: false });
+    await postJson("/api/v1/orders/5/packed", { packed: true });
+    await postJson("/api/v1/orders/5", order); // черновик заказа сохраняется сам
+    expect([0, 1, 2, 3].map(once)).toEqual(["", "", "", ""]);
+  });
+
+  it("человек пошёл дальше: прежний текст — уже новое сообщение", async () => {
+    const chat = "/api/v1/chat/dialogs/3/send";
+    cut();
+    await expect(postJson(chat, { text: "да" })).rejects.toThrow();
+    // Отказ другому тексту ничего не записал: «да» — всё ещё повтор.
+    fetchMock.mockResolvedValueOnce(json(422, { error: "too_long" }));
+    await expect(postJson(chat, { text: "Длинно" })).rejects.toThrow();
+    cut();
+    await expect(postJson(chat, { text: "да" })).rejects.toThrow();
+    expect(once(2)).toBe(once(0));
+    fetchMock.mockImplementation(async () => json(200, {}));
+    await postJson(chat, { text: "Отгрузим завтра" });
+    await postJson(chat, { text: "да" });
+    expect(once(4)).not.toBe(once(0));
+  });
+
+  it("файл узнаётся по имени и размеру", async () => {
+    let at = 0; // то же фото выбрали снова: время файла другое
+    const photo = (name: string) => new File(["фото"], name, { lastModified: ++at });
+    cut();
+    await expect(upload("/api/v1/claims/1/photos", photo("a.jpg"))).rejects.toThrow();
+    fetchMock.mockImplementation(async () => json(200, {}));
+    await upload("/api/v1/claims/1/photos", photo("b.jpg"));
+    await upload("/api/v1/claims/1/photos", photo("a.jpg"));
+    expect(once(1)).not.toBe(once(0));
+    expect(once(2)).toBe(once(0));
+  });
+
+  it("предпросмотр и готовый файл ничего не пишут: слова об этом не говорят", async () => {
+    cut();
+    await expect(postJson("/api/v1/prices/preview?limit=5", order)).rejects.toMatchObject({
+      code: "server_error",
+    });
+    cut();
+    await expect(postFile("/api/v1/prices/file", order)).rejects.toMatchObject({
+      code: "server_error",
+    });
+  });
+
+  it("чтение, предпросмотр, готовый файл и вход идут без ключа", async () => {
+    fetchMock.mockImplementation(async () => json(200, me));
+    await getJson("/api/v1/orders");
+    await postJson("/api/v1/prices/preview?limit=5", order);
+    await postFile("/api/v1/prices/file", order);
+    await login("a@b.kz", "x");
+    expect([0, 1, 2, 3].map(once)).toEqual(["", "", "", ""]);
+  });
 });

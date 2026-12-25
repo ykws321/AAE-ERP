@@ -8,6 +8,24 @@
   color: var(--ink-2);
 }
 
+/* CRM не запустилась: текст из index.html. Первые секунды страница ещё грузится, и он спрятан. */
+.start-late {
+  text-align: center;
+  animation: start-late 1ms var(--start-late) backwards;
+}
+.start-late > div {
+  max-width: 420px;
+}
+.start-late a {
+  display: inline-block;
+  padding: 12px;
+}
+@keyframes start-late {
+  from {
+    visibility: hidden;
+  }
+}
+
 /* Ошибка стоит и внутри жирных значений карточки: вес свой, не унаследованный. */
 .error {
   margin: 0;
