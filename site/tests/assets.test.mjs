@@ -1,13 +1,11 @@
-// The hero of the palette layout: each wet band is a still of the product with its drips and a lip still without them,
-// each dry band one photo.
-// These tests check that every file a band names is there and that its frame facts match the file, so a band never draws
-// stretched or from a gap.
+// The hero of the palette layout: each band is 1 photo of a product that ends in its own lower edge.
+// These tests check that every photo is there and that its facts match the file, so a band never draws from a gap.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync, existsSync } from "node:fs";
+import vm from "node:vm";
 
 const root = new URL("../public/", import.meta.url);
-const src = readFileSync(new URL("palette/palette.js", root), "utf8");
 const file = (p) => new URL(p.replace(/^\//, ""), root);
 
 /* width and height of a lossy, lossless or extended WebP */
@@ -19,29 +17,28 @@ function webpSize(buf) {
   throw new Error("not a webp: " + kind);
 }
 
-const flows = [...src.matchAll(/(\w+): \{ id: '(\w+)', base: '([^']+)', vw: (\d+), vh: (\d+), lip: ([\d.]+)/g)]
-  .map((m) => ({ id: m[2], base: m[3], vw: +m[4], vh: +m[5], lip: +m[6] }));
-const heaps = [...src.matchAll(/(\w+): \{ src: '([^']+)', e: ([\d.]+) \}/g)].map((m) => ({ id: m[1], src: m[2], e: +m[3] }));
+/* the photos of the bands with the facts the page draws them by (shared/wall.js, made by tools/wall_edges.py) */
+const sandbox = {};
+vm.runInNewContext(readFileSync(new URL("shared/wall.js", root), "utf8"), { window: sandbox });
+const PHOTOS = Object.entries(sandbox.AAEWall.PHOTOS);
 
-test("drip bands: a still and its lip still per band, of the frame size the page uses; no footage left on the site", () => {
-  assert.ok(flows.length >= 2, "the palette layout names its drip stills");
-  for (const f of flows) {
-    assert.deepEqual(webpSize(readFileSync(file(`${f.base}${f.id}.webp`))), [f.vw, f.vh], `${f.id}.webp`);
-    /* the lip still is the bottom of the frame, from 16 rows above the band edge (site/tools/drips.py) */
-    assert.deepEqual(webpSize(readFileSync(file(`${f.base}${f.id}-lip.webp`))), [f.vw, f.vh - Math.floor(f.lip * f.vh) + 16], `${f.id}-lip.webp`);
-    assert.ok(f.lip > .3 && f.lip < .9, `${f.id}: the band edge sits inside the frame`);
-    for (const gone of [`${f.id}.mp4`, `${f.id}-a.webp`, `${f.id}-b.webp`]) assert.equal(existsSync(file(`${f.base}${gone}`)), false, gone);
+test("bands: every photo is there, is of the size the page uses and is sharp on a 3x phone", () => {
+  assert.equal(PHOTOS.length, 5);
+  for (const [id, p] of PHOTOS) {
+    assert.deepEqual(webpSize(readFileSync(file(p.src))), [p.w, p.h], p.src);
+    assert.ok(p.w >= 900 && p.h > p.w, `${id}: a tall photo`);
+    assert.equal(p.edge.length, 128, `${id}: the edge has 128 columns`);
+    assert.ok(p.row > p.h * .4 && p.row < Math.min(...p.edge), `${id}: the lower side of the wall is inside the product`);
+    assert.ok(Math.max(...p.edge) < p.h, `${id}: the edge is inside the photo`);
+    assert.ok(p.tones.length === 5 && p.tones.every((t) => /^#[0-9a-f]{6}$/.test(t)), `${id}: colours of the grains`);
   }
 });
 
-test("dry bands: every heap photo is there and its edge row is inside the photo", () => {
-  assert.ok(heaps.length >= 3, "the palette layout names its heap photos");
-  for (const h of heaps) {
-    assert.ok(existsSync(file(h.src)), h.src);
-    const [w, ht] = webpSize(readFileSync(file(h.src)));
-    assert.ok(w >= 900 && ht > w, `${h.src}: a tall photo, sharp on a 3x phone`);
-    assert.ok(h.e > .4 && h.e < .9, `${h.id}: edge row`);
-  }
+test("bands: the old way is gone whole: no footage, no lip stills, no second photo of a band", () => {
+  for (const id of ["rasp", "apple"]) for (const end of [".mp4", "-a.webp", "-b.webp", "-lip.webp"]) assert.equal(existsSync(file(`/media/flow/${id}${end}`)), false, id + end);
+  assert.equal(existsSync(file("/shared/fx.js")), false);
+  assert.doesNotMatch(readFileSync(file("/_l/palette.html"), "utf8"), /fx\.js|flow\.js/);
+  assert.match(readFileSync(file("/_l/palette.html"), "utf8"), /<script src="\/shared\/wall\.js">[\s\S]*<script src="\/palette\/palette\.js"/, "wall.js is read before palette.js");
 });
 
 // The company logo (D-166, D-170): the whole mark (leaf, hand and «aae» with margins) is the tab icon, the preloader,
