@@ -187,7 +187,11 @@ def build_sale(task: dict, *, sample: dict, contract: str, units: dict, rates: d
     first = (sample.get("Товары") or [None])[0]
     if first is None:
         raise Refused("no_sample", "В образце реализации нет строк товаров")
-    with_vat = bool(sample.get("СуммаВключаетНДС"))
+    # Сумма заказа — то, на что согласился клиент: НДС внутри неё, как бы ни был введён образец.
+    # «НДС сверху» дал бы счёт дороже заказа (D-354).
+    taxed = bool(sample.get("УчитыватьНДС", True))
+    if "СуммаВключаетНДС" in head:
+        head["СуммаВключаетНДС"] = taxed
     rows, total = [], Decimal(0)
     for number, line in enumerate(task["lines"], start=1):
         product = line["product"]
@@ -199,14 +203,14 @@ def build_sale(task: dict, *, sample: dict, contract: str, units: dict, rates: d
                 row[k] = product
         quantity, price = Decimal(line["quantity"]), Decimal(line["price"])
         amount = (quantity * price).quantize(CENT, rounding=ROUND_HALF_UP)
-        rate = Decimal(str(rates.get(row.get("СтавкаНДС_Key"), 0)))
-        vat = amount * rate / (100 + rate) if with_vat else amount * rate / 100
+        rate = Decimal(str(rates.get(row.get("СтавкаНДС_Key"), 0))) if taxed else Decimal(0)
+        vat = amount * rate / (100 + rate)
         row.update({"LineNumber": str(number), "Номенклатура_Key": product,
                     "ЕдиницаИзмерения_Key": units[product], "Количество": float(quantity),
                     "Коэффициент": 1, "Цена": money(price), "Сумма": money(amount),
                     "СуммаНДС": money(vat), "КлючСвязи": str(number)})  # fmt: skip
         rows.append(row)
-        total += amount if with_vat else amount + vat.quantize(CENT, rounding=ROUND_HALF_UP)
+        total += amount
     head["Товары"] = rows
     head["СуммаДокумента"] = money(total)
     return head

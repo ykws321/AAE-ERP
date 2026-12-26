@@ -57,6 +57,7 @@ class PriceType(models.Model):
     onec_ref = models.CharField(max_length=36, unique=True)
     name = models.CharField(max_length=120)
     currency = models.CharField(max_length=10, blank=True)
+    with_vat = models.BooleanField(default=True)  # отметка 1С «Цена включает НДС» (D-354)
     is_active = models.BooleanField(default=True)
 
     class Meta:
@@ -66,6 +67,13 @@ class PriceType(models.Model):
 
     def __str__(self):
         return self.name
+
+    @property
+    def label(self) -> str:
+        """Имя для человека: цена без НДС не выдаёт себя за полную. Неразрывный пробел держит
+        «без НДС» вместе в узком столбце прайса."""
+        said = "без ндс" in self.name.casefold()
+        return self.name if self.with_vat or said else f"{self.name} (без\u00a0НДС)"
 
 
 class Price(models.Model):

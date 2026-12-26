@@ -205,7 +205,7 @@ function WorkHours(props: { policy: AgentPolicy; onSaved: (policy: AgentPolicy) 
                 </option>
               ))}
             </select>
-            <ForeignTypes rows={policy.foreign_types} />
+            <ForeignTypes rows={policy.foreign_types} bare={policy.bare_types} />
           </label>
           <p className="form-hint">{t.agent.priceTypeHint}</p>
         </>

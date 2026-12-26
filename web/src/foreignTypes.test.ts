@@ -1,5 +1,6 @@
 // Тип цен 1С не в тенге (D-353, T62, круг 126): где его нельзя выбрать, экран говорит почему.
 import { expect, test } from "vitest";
+import css from "./sections.css?raw";
 
 const files = import.meta.glob("./sections/*.tsx", {
   query: "?raw",
@@ -40,4 +41,21 @@ test("строка стоит внутри поля с типом цен, а н�
     const asHint = before.endsWith("hint={");
     expect(inField || asHint, path).toBe(true);
   }
+});
+
+// Агент и сайт о НДС не говорят: тип без НДС туда не идёт, и строка об этом есть (D-354).
+test("агент и сайт говорят о типах без НДС", () => {
+  const told = Object.entries(files)
+    .filter(([, text]) => /<ForeignTypes [^>]*bare=\{/.test(text))
+    .map(([path]) => path.split("/").pop());
+  expect(told.sort()).toEqual(["Console.tsx", "Site.tsx"]);
+});
+
+// В половине экрана телефона «Плановая (без НДС)» показывала «Плановая (без Н»: главное терялось.
+test("на телефоне поля заказа стоят по 1 в строке", () => {
+  const rule = /@media \(max-width: 599px\) \{\s*\.order-fields \{\s*([^}]*)\}/.exec(css);
+  expect(rule?.[1].trim()).toBe("grid-template-columns: minmax(0, 1fr);");
+  expect(css.lastIndexOf(".order-fields {")).toBe(
+    rule!.index + rule![0].indexOf(".order-fields {"),
+  );
 });

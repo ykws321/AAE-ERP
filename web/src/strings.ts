@@ -1073,6 +1073,9 @@ export const t = {
   back: "Назад",
   // Тип цен 1С не в тенге (D-353).
   foreignTypes: (names: string) => `Нет в списке: ${names}. CRM считает в тенге.`,
+  // Типы цен без НДС (D-354): агент и сайт показали бы такую цену как полную.
+  bareTypes: (names: string[]) =>
+    `Нет в списке: ${names.map(quoted).join(", ")}. Цену без НДС называет менеджер.`,
   // Длинный текст (D-352): лишнее видно в поле, а не срезано.
   textOver: (max: number, over: number) =>
     `Поле вмещает до ${formatCount(max)} знаков. Лишних:\u00a0${formatCount(over)}.`,
@@ -6375,6 +6378,7 @@ export const t = {
     priceEmpty: "Товары не найдены. Товары и цены приходят из\u00a01С.",
     priceLine: (name: string, price: string, unit: string) =>
       unit ? `${name} — ${price} за ${unit}` : `${name} — ${price}`,
+    priceBare: (line: string) => `${line}, без НДС`,
     noted: "Текст добавлен в заметку клиента.",
     starredMark: "в\u00a0избранном",
     pinnedMark: "закреплено",

@@ -321,7 +321,7 @@ def build(spec: dict) -> dict:
         "hidden": hidden,
         "price_date": newest,
         "price_types": [
-            {"id": kind.pk, "name": kind.name, "currency": kind.currency} for kind in price_types
+            {"id": kind.pk, "name": kind.label, "currency": kind.currency} for kind in price_types
         ],
         "industries": [industry.name for industry in industries],
         "discount": spec["discount"],
@@ -367,7 +367,7 @@ def setup(user) -> dict:
             for name, count in sorted(counts.items(), key=lambda row: alphabet(row[0]))
         ],
         "price_types": [
-            {"id": kind.pk, "name": kind.name, "currency": kind.currency}
+            {"id": kind.pk, "name": kind.label, "currency": kind.currency}
             for kind in catalog.price_types(foreign=True)
         ],
         "foreign_types": catalog.foreign_types(),
@@ -1115,7 +1115,7 @@ def card_economics(card: TechCard, products: dict, kind) -> dict:
     other = (card.sale_price * card.other_share / 100).quantize(CENT, ROUND_HALF_UP)
     margin = card.sale_price - cost - other
     return {
-        "price_type": None if kind is None else kind.name,
+        "price_type": None if kind is None else kind.label,
         "lines": lines,
         "missing": missing,
         "unit_cost": cost,

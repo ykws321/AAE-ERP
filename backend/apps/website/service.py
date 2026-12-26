@@ -119,8 +119,9 @@ def state(user) -> dict:
         "url": site.url,
         "key_set": bool(vault.get("site_key")),
         "price_type_id": site.price_type_id,
-        "price_types": [{"id": row.pk, "name": row.name} for row in catalog.price_types()],
+        "price_types": [{"id": row.pk, "name": row.label} for row in catalog.price_types(vat=True)],
         "foreign_types": catalog.foreign_types(),
+        "bare_types": catalog.bare_types(),
         "draft": draft,
         "problems": problems,
         "unpublished": content.changed_parts(published.content, draft) if published else [],
@@ -198,7 +199,7 @@ def _price_per_kg(product, site: Site) -> tuple[Decimal | None, Decimal | None]:
     Сайт показывает цену за кг и сам умножает её на вес тары. У 1С цена стоит за свою единицу:
     «23 000 за шт» ушло бы на сайт как «23 000 за кг». Вес единицы неясен — цены за кг нет.
     """
-    price, _ = catalog.price_of(product, site.price_type_id)
+    price, _ = catalog.price_of(product, site.price_type_id, vat=True)
     divisor, unit = catalog.measure(product)
     in_kg = IN_KG.get(unit.strip().lower().rstrip("."))
     if price is None or in_kg is None:
@@ -305,7 +306,7 @@ def set_settings(user, data: dict, *, request=None) -> dict:
     if url and not SITE_URL.match(url):
         raise ApiProblem(422, "site_url_bad")
     price_type_id = data.get("price_type_id")
-    if price_type_id is not None and catalog.get_price_type(price_type_id) is None:
+    if price_type_id is not None and catalog.get_price_type(price_type_id, vat=True) is None:
         raise ApiProblem(404, "price_type_not_found")
     with transaction.atomic():
         site = get_site(lock=True)

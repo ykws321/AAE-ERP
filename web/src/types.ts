@@ -94,7 +94,14 @@ export type ImportData = {
   rows: ImportRow[];
 };
 
-export type Price = { type: string; value: string; currency: string; period: string };
+export type Price = {
+  type: string;
+  value: string;
+  currency: string;
+  period: string;
+  // Отметка 1С «Цена включает НДС» (D-354). Ответа нет — о НДС CRM не говорит.
+  with_vat?: boolean;
+};
 
 export type Product = {
   id: number;
@@ -706,6 +713,8 @@ export type AgentPolicy = {
   price_type_id?: number | null;
   price_types?: { id: number; name: string }[];
   foreign_types?: PriceKind[]; // не в тенге (D-353)
+  // Типы цен без НДС: такую цену называет менеджер (D-354).
+  bare_types?: string[];
 };
 
 export type AgentState = {

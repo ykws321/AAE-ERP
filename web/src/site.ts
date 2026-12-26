@@ -79,6 +79,7 @@ export type SiteState = {
   price_type_id: number | null;
   price_types: { id: number; name: string }[];
   foreign_types?: PriceKind[]; // не в тенге: на сайт не идут (D-353)
+  bare_types?: string[]; // без НДС: сайт о НДС не говорит (D-354)
   draft: SiteContent;
   problems: SiteProblem[];
   unpublished: string[];

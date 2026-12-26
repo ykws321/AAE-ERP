@@ -94,14 +94,20 @@ class BuildSale(unittest.TestCase):
                                 now=NOW)  # fmt: skip
         self.assertFalse([key for key in doc if "Взаиморасчетов" in key])
 
-    def test_price_without_vat_adds_vat_to_the_total(self):
-        base = sample()
-        base["СуммаВключаетНДС"] = False
-        doc = writer.build_sale(task(lines=[{"product": GOOD_A, "quantity": "1", "price": "100"}]),
-                                sample=base, contract=CONTRACT, units={GOOD_A: UNIT},
-                                rates={VAT: 12}, now=NOW)  # fmt: skip
-        self.assertEqual(doc["Товары"][0]["СуммаНДС"], 12.0)
-        self.assertEqual(doc["СуммаДокумента"], 112.0)
+    def test_total_is_the_order_total_whatever_the_sample_says(self):
+        """Клиент согласился на 100 ₸. Образец «НДС сверху» дал бы счёт на 112 ₸ (D-354)."""
+        lines = [{"product": GOOD_A, "quantity": "1", "price": "100"}]
+        for vat, sums in ((True, (True, 10.71)), (False, (False, 0.0))):
+            base = {**sample(), "СуммаВключаетНДС": False, "УчитыватьНДС": vat}
+            doc = writer.build_sale(task(lines=lines), sample=base, contract=CONTRACT,
+                                    units={GOOD_A: UNIT}, rates={VAT: 12}, now=NOW)  # fmt: skip
+            self.assertEqual((doc["СуммаДокумента"], doc["Товары"][0]["Сумма"]), (100.0, 100.0))
+            self.assertEqual((doc["СуммаВключаетНДС"], doc["Товары"][0]["СуммаНДС"]), sums)
+        # Отметки нет в образце: 1С ответит отказом на поле, которого не знает.
+        base = {key: value for key, value in sample().items() if key != "СуммаВключаетНДС"}
+        doc = writer.build_sale(task(lines=lines), sample=base, contract=CONTRACT,
+                                units={GOOD_A: UNIT}, rates={VAT: 12}, now=NOW)  # fmt: skip
+        self.assertNotIn("СуммаВключаетНДС", doc)
 
 
 class FakeOneC:

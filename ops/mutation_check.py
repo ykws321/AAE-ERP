@@ -1741,8 +1741,18 @@ MUTATIONS = [
     ),
     (
         "apps/catalog/service.py",
-        "price.price_type.is_active and in_tenge(price):",
-        "price.price_type.is_active:",
+        "        if in_tenge(price):\n            return price.value, price.period",
+        "        if True:\n            return price.value, price.period",
+    ),
+    (
+        "apps/catalog/service.py",
+        "(vat and not kind.with_vat)",
+        "False",
+    ),
+    (
+        "apps/catalog/service.py",
+        'item.get("ЦенаВключаетНДС") is not False',
+        "True",
     ),
     (
         "apps/ledger/service.py",

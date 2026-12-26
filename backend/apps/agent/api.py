@@ -39,6 +39,7 @@ class PolicyOut(Schema):
     price_type_id: int | None
     price_types: list[PriceKind]
     foreign_types: list[ForeignKind]  # не в тенге: агент их не называет (D-353)
+    bare_types: list[str]  # без НДС: цену называет менеджер (D-354)
 
 
 class PolicyIn(Schema):

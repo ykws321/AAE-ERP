@@ -112,6 +112,7 @@ def rebuild(payloads: Callable[..., Iterable[dict]]) -> dict:
         row = types.get(item["Ref_Key"]) or PriceType(onec_ref=item["Ref_Key"])
         row.name = _field(item, "Description")[:120]
         row.currency = currencies.get(item.get("ВалютаЦены_Key", ""), "")[:10]
+        row.with_vat = item.get("ЦенаВключаетНДС") is not False  # отметки нет — не выдумываем
         row.is_active = not item.get("DeletionMark", False)
         row.save()
         types[row.onec_ref] = row
@@ -500,7 +501,8 @@ def match_products(text: str, *, limit: int = 6, price_type_id: int | None = Non
         if price_type_id is not None:
             rows = product.prices.filter(price_type_id=price_type_id, price_type__is_active=True)
             price = rows.select_related("price_type").first()
-            if price and in_tenge(price):
+            # Цену без НДС называет менеджер: «без НДС» агенту писать нельзя (D-354, limits.md).
+            if price and in_tenge(price) and price.price_type.with_vat:
                 card["цена в тенге"] = float(price.value)
         result.append(card)
     return result
@@ -788,23 +790,30 @@ def in_tenge(price: Price) -> bool:
     return (price.currency or price.price_type.currency) in TENGE
 
 
-def price_of(product: Product, price_type_id: int | None) -> tuple[Decimal | None, date | None]:
+def price_of(
+    product: Product, price_type_id: int | None, *, vat: bool = False
+) -> tuple[Decimal | None, date | None]:
     """Цена товара в тенге для типа цен и дата цены из 1С. Нет цены или тип выключен —
     (None, None). Цена в другой валюте — тоже: заказ, счёт 1С и сайт считают в тенге (D-353).
+    vat — цена без НДС тоже не подходит: сайт не говорит о НДС (D-354).
 
     Читает цены, которые уже загружены вместе с товаром (prefetch_related «prices»).
     """
     for price in product.prices.all():
-        if price.price_type_id == price_type_id and price.price_type.is_active and in_tenge(price):
+        kind = price.price_type
+        if kind.pk != price_type_id or not kind.is_active or (vat and not kind.with_vat):
+            continue
+        if in_tenge(price):
             return price.value, price.period
     return None, None
 
 
-def get_price_type(price_type_id: int | None) -> PriceType | None:
-    """Активный тип цен в тенге по номеру. Нет такого типа — None."""
+def get_price_type(price_type_id: int | None, *, vat: bool = False) -> PriceType | None:
+    """Активный тип цен в тенге по номеру. Нет такого типа — None. vat — только с НДС внутри."""
     if price_type_id is None:
         return None
-    return PriceType.objects.filter(pk=price_type_id, is_active=True, currency__in=TENGE).first()
+    row = PriceType.objects.filter(pk=price_type_id, is_active=True, currency__in=TENGE).first()
+    return None if row is None or (vat and not row.with_vat) else row
 
 
 def new_products(since, until) -> list[dict]:
@@ -856,16 +865,22 @@ def known_ids(ids) -> set[int]:
     return set(Product.objects.filter(pk__in=list(ids)).values_list("pk", flat=True))
 
 
-def price_types(*, foreign: bool = False) -> list[PriceType]:
-    """Типы цен в тенге. foreign — и в другой валюте: прайс-лист и «Товары» пишут её знак."""
-    rows = PriceType.objects.filter(is_active=True)
+def price_types(*, foreign: bool = False, vat: bool = False) -> list[PriceType]:
+    """Типы цен в тенге. foreign — и в другой валюте: прайс-лист и «Товары» пишут её знак.
+    vat — только с НДС внутри: их называют агент и сайт (D-354)."""
+    rows = PriceType.objects.filter(is_active=True, **({"with_vat": True} if vat else {}))
     return list(rows if foreign else rows.filter(currency__in=TENGE))
 
 
 def foreign_types() -> list[dict]:
     """Типы цен не в тенге: экран говорит, почему их нет в выборе (D-353)."""
     rows = PriceType.objects.filter(is_active=True).exclude(currency__in=TENGE)
-    return [{"id": row.pk, "name": row.name, "currency": row.currency} for row in rows]
+    return [{"id": row.pk, "name": row.label, "currency": row.currency} for row in rows]
+
+
+def bare_types() -> list[str]:
+    """Типы цен без НДС: агент и сайт их не называют, экран говорит почему (D-354)."""
+    return [row.name for row in price_types() if not row.with_vat]
 
 
 def synced_at():
@@ -1088,7 +1103,7 @@ def load_price_sheet(*, data: bytes, file_name: str, user, request=None) -> dict
 
 
 def _product_out(product: Product) -> dict:
-    prices = [{"type": price.price_type.name, "value": price.value}
+    prices = [{"type": price.price_type.label, "value": price.value}
               for price in product.prices.all() if price.price_type.is_active]  # fmt: skip
     return {"id": product.pk, "name": product.name, "code": product.code,
             "pack": pack_text(product.pack_size, product.pack_unit),

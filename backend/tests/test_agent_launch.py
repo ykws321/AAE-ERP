@@ -495,6 +495,23 @@ def test_prices_come_only_from_the_catalog(client, world, model, clock, gw):
     )
 
 
+def test_price_without_vat_is_named_by_the_manager(world):
+    """Тип «Плановая» — без НДС. Слова «без НДС» агенту запрещены, а полной такую цену выдавать
+    нельзя: её называет менеджер (D-354)."""
+    product = Product.objects.create(onec_ref="p1", name="Глазурь шоколадная", unit="кг",
+                                     name_key="глазурь шоколадная",
+                                     synced_at=timezone.now())  # fmt: skip
+    kind = PriceType.objects.create(onec_ref="plan", name="Плановая", currency="KZT",
+                                    with_vat=False)  # fmt: skip
+    Price.objects.create(product=product, price_type=kind, value=Decimal("1500"),
+                         period=timezone.localdate())  # fmt: skip
+    card = products.match_products("глазурь шоколадная", price_type_id=kind.pk)[0]
+    assert card["товар"] == "Глазурь шоколадная" and "цена в тенге" not in card
+    PriceType.objects.update(with_vat=True)
+    card = products.match_products("глазурь шоколадная", price_type_id=kind.pk)[0]
+    assert card["цена в тенге"] == 1500.0
+
+
 def test_agent_names_the_price_of_the_clients_own_type(world):
     """Агент получал все типы цен, и «Приходная», и чужая скидочная шли клиенту (D-347)."""
     product = Product.objects.create(onec_ref="p1", name="Глазурь шоколадная", unit="кг",

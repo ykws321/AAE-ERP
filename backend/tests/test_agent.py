@@ -99,6 +99,7 @@ def test_drafts_are_off_until_the_platform_owner_turns_them_on(client, world, mo
                      "work_from": "09:00", "work_to": "18:00", "work_days": "12345",
                      "wait_minutes": 3, "prices_on": False, "price_type_id": None,
                      "price_types": [], "foreign_types": [],
+                     "bare_types": [],
                      "handoff_text": "Спасибо! Передаю ваш вопрос менеджеру. "
                                      "Он ответит вам в рабочее время."}  # fmt: skip
     off = post_json(client, url(world))
