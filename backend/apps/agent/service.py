@@ -64,7 +64,11 @@ def policy_view() -> dict:
         "handoff_text": policy.handoff_text,
         "prices_on": policy.prices_on,
         "price_type_id": policy.price_type_id,
-        "price_types": [{"id": row.pk, "name": row.name} for row in products.price_types()],
+        "price_types": [
+            {"id": row.pk, "name": row.label} for row in products.price_types(vat=True)
+        ],
+        # Не в списке: «без НДС» агенту писать нельзя, такую цену называет менеджер (D-354).
+        "bare_types": products.bare_types(),
         "foreign_types": products.foreign_types(),
     }
 
@@ -782,7 +786,7 @@ def set_hours(changes: dict, *, actor, request=None) -> dict:
             policy.prices_on = done["prices_on"] = bool(changes["prices_on"])
         if "price_type_id" in changes and changes["price_type_id"] != policy.price_type_id:
             kind = changes["price_type_id"]
-            if kind is not None and products.get_price_type(kind) is None:
+            if kind is not None and products.get_price_type(kind, vat=True) is None:
                 raise ApiProblem(422, "bad_price_type")
             policy.price_type_id = done["price_type_id"] = kind
         if done:

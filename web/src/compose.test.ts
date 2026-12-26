@@ -89,6 +89,18 @@ describe("строки прайса", () => {
     expect(priceLine(row, "Опт")).toContain("3\u00a0100\u00a0₸");
   });
 
+  it("цена без НДС говорит об этом клиенту, цена с НДС молчит (D-354)", () => {
+    const price = { type: "Опт", value: "3100", currency: "KZT" };
+    const row = (with_vat?: boolean) => ({
+      name: "Мак",
+      unit: "кг",
+      prices: [{ ...price, with_vat }],
+    });
+    expect(priceLine(row(false), "Опт")).toBe("Мак — 3\u00a0100\u00a0₸ за кг, без НДС");
+    expect(priceLine(row(true), "Опт")).not.toContain("НДС");
+    expect(priceLine(row(), "Опт")).not.toContain("НДС"); // ответ прежней версии CRM
+  });
+
   it("нет цены этого типа — только название", () => {
     expect(priceLine(flour, "Дилер")).toBe("Мука высший сорт (50кг)");
   });

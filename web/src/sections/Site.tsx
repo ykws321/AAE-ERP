@@ -1335,7 +1335,7 @@ export function SettingsPart({
             ...state.price_types.map((row) => ({ value: String(row.id), label: row.name })),
           ]}
           onChange={setPriceType}
-          hint={<ForeignTypes rows={state.foreign_types} />}
+          hint={<ForeignTypes rows={state.foreign_types} bare={state.bare_types} />}
         />
         <div className="site-wide">
           <b>{s.keyHead}</b>

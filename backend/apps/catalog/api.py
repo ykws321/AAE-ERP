@@ -22,6 +22,7 @@ class PriceOut(Schema):
     value: Decimal
     currency: str
     period: date
+    with_vat: bool
 
 
 class ProductRef(Schema):
@@ -118,7 +119,7 @@ def list_products(
     return {
         "total": total,
         "synced_at": service.synced_at(),
-        "price_types": [item.name for item in service.price_types(foreign=True)],
+        "price_types": [item.label for item in service.price_types(foreign=True)],
         **stock,
         "items": [
             {
@@ -144,7 +145,8 @@ def list_products(
                 ),
                 "prices": [
                     {
-                        "type": price.price_type.name,
+                        "type": price.price_type.label,
+                        "with_vat": price.price_type.with_vat,
                         "value": price.value,
                         "currency": price.currency,
                         "period": price.period,

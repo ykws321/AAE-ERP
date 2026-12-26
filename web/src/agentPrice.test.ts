@@ -100,3 +100,13 @@ it("прежний сервер списка не присылает: форма
   await open({ prices_on: true, price_type_id: undefined, price_types: undefined });
   expect([...list()!.options].map((item) => item.value)).toEqual([""]);
 });
+
+it("тип без НДС: в списке его нет, строка говорит, кто назовёт цену (D-354)", async () => {
+  await open({ prices_on: true, bare_types: ["Плановая"] });
+  expect(label(t.agent.priceType)!.textContent).toContain(t.bareTypes(["Плановая"]));
+});
+
+it("все типы с НДС — строки о НДС нет", async () => {
+  await open({ prices_on: true, bare_types: [] });
+  expect(label(t.agent.priceType)!.textContent).not.toContain("НДС");
+});

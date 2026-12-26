@@ -1085,6 +1085,8 @@ def _price_text(client_id: int) -> str | None:
         lines.append("Рекомендуем:")
         lines += [f"• {row['name']} — {printing.money(row['price'], 'KZT')}"
                   for row in prices["recommended"]]  # fmt: skip
+    if not prices["with_vat"]:
+        lines.append("Цены без НДС.")
     return "\n".join(lines)
 
 

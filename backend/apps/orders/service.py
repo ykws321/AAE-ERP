@@ -305,7 +305,7 @@ def price_types_of(client_ids: list[int]) -> dict[int, dict]:
     live = {kind.pk: kind for kind in catalog.price_types()}
     rows = Terms.objects.filter(client_id__in=client_ids, price_type_id__in=live)
     return {
-        client: {"id": kind, "name": live[kind].name}
+        client: {"id": kind, "name": live[kind].label}
         for client, kind in rows.values_list("client_id", "price_type_id")
     }
 
@@ -2905,7 +2905,7 @@ def terms_view(terms: Terms | None) -> dict | None:
         return None
     return {
         "price_type_id": terms.price_type_id,
-        "price_type": terms.price_type.name if terms.price_type else "",
+        "price_type": terms.price_type.label if terms.price_type else "",
         "deferral_days": terms.deferral_days,
         "credit_limit": terms.credit_limit,
         "docs": terms.docs,
@@ -3236,7 +3236,7 @@ def view(user, order: Order) -> dict:
         "client_city": order.client.city,
         "owner_id": order.owner_id,
         "price_type_id": order.price_type_id,
-        "price_type": order.price_type.name if order.price_type else "",
+        "price_type": order.price_type.label if order.price_type else "",
         "currency": order.price_type.currency if order.price_type else "",
         "deferral_days": order.deferral_days,
         "note": order.note,
@@ -3338,7 +3338,7 @@ def _paper(order: Order) -> dict:
 def setup(user) -> dict:
     return {
         "price_types": [
-            {"id": kind.pk, "name": kind.name, "currency": kind.currency}
+            {"id": kind.pk, "name": kind.label, "currency": kind.currency}
             for kind in catalog.price_types()
         ],
         "foreign_types": catalog.foreign_types(),
@@ -3669,7 +3669,8 @@ def personal_prices(client_id: int, now=None) -> dict | None:
     mine = priced(mine_ids, PERSONAL_MINE)
     taken = {row["product_id"] for row in mine} | set(mine_ids)
     others = [pk for pk, _ in popular.most_common() if pk not in taken]
-    return {"mine": mine, "recommended": priced(others, PERSONAL_RECOMMEND)}
+    return {"mine": mine, "recommended": priced(others, PERSONAL_RECOMMEND),
+            "with_vat": terms.price_type.with_vat}  # fmt: skip
 
 
 def client_groups(days: int) -> dict[int, set[str]]:

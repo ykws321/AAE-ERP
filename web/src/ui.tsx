@@ -649,9 +649,16 @@ export function KeptOption(props: {
 }
 
 // Почему типа цен нет в выборе: он не в тенге (D-353). Молчащий список выглядел бы сбоем обмена.
-export function ForeignTypes(props: { rows?: PriceKind[] }) {
+// bare — типы без НДС: агент и сайт о НДС не говорят, такую цену называет менеджер (D-354).
+export function ForeignTypes(props: { rows?: PriceKind[]; bare?: string[] }) {
   const text = foreignText(props.rows);
-  return text ? <small className="form-hint">{text}</small> : null;
+  const bare = props.bare ?? [];
+  return (
+    <>
+      {text && <small className="form-hint">{text}</small>}
+      {bare.length > 0 && <small className="form-hint">{t.bareTypes(bare)}</small>}
+    </>
+  );
 }
 
 // Кому отдать работу. Кто в отпуске, стоит в списке, но не выбирается: сервер ответит отказом.
