@@ -23,9 +23,28 @@ export function tellFault(place: string, problem: unknown): void {
   }).catch(() => undefined);
 }
 
+const inSection = (what: string): string =>
+  `${/^#\/([a-z_]+)/.exec(window.location.hash)?.[1] ?? "page"}/${what}`;
+
 // Окно называет запись, которую держит: заказ, клиент. У окна без записи место — раздел под ним.
-export const windowPlace = (kind?: string): string =>
-  kind ?? `${/^#\/([a-z_]+)/.exec(window.location.hash)?.[1] ?? "page"}/window`;
+export const windowPlace = (kind?: string): string => kind ?? inSection("window");
+
+// Ошибка в самой кнопке экран не роняет: человек жмёт, ничего не происходит, и об этом не знает
+// никто. Чужое — расширение браузера, служебный шум — не наше: в следе ошибки нет файла CRM.
+export function watchFaults(): () => void {
+  const hear = (problem: unknown) => {
+    if (!(problem instanceof Error) || problem.name === "AbortError") return;
+    if (problem.stack?.includes("/assets/index-")) tellFault(inSection("action"), problem);
+  };
+  const thrown = (event: ErrorEvent) => hear(event.error);
+  const lost = (event: PromiseRejectionEvent) => hear(event.reason);
+  window.addEventListener("error", thrown);
+  window.addEventListener("unhandledrejection", lost);
+  return () => {
+    window.removeEventListener("error", thrown);
+    window.removeEventListener("unhandledrejection", lost);
+  };
+}
 
 // Место словами экрана: «clients/list» — раздел «Клиенты», «order» — окно заказа.
 export function faultPlace(place: string): string {

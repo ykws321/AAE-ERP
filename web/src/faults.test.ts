@@ -5,8 +5,9 @@ import { createRoot } from "react-dom/client";
 import type { Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { troublePlace, troubleText } from "./backups";
-import { faultPlace, forgetFaults, tellFault, windowPlace } from "./faults";
+import { faultPlace, forgetFaults, tellFault, watchFaults, windowPlace } from "./faults";
 import { formatMoment, formatStamp } from "./format";
+import main from "./main.tsx?raw";
 import Console from "./sections/Console";
 import { t } from "./strings";
 
@@ -69,6 +70,43 @@ test("окно называет свою запись, окно без запи�
   expect(windowPlace()).toBe("catalog_queue/window");
   window.history.replaceState(null, "", "/");
   expect(windowPlace()).toBe("page/window");
+});
+
+test("ошибка в кнопке доходит до сервера, чужая — нет", async () => {
+  window.history.replaceState(null, "", "/#/orders/all/order-7");
+  const mine = (text: string, name = "TypeError") => {
+    const stack = `${text}\n at https://crm.example.kz/assets/index-b2.js:1:20`;
+    return Object.assign(new Error(text), { name, stack });
+  };
+  const lost = (reason: unknown) =>
+    window.dispatchEvent(Object.assign(new Event("unhandledrejection"), { reason }));
+  const thrown = (error: unknown) => window.dispatchEvent(new ErrorEvent("error", { error }));
+  const stop = watchFaults();
+  thrown(mine("x is not a function"));
+  lost(mine("y is undefined"));
+  // Не наше: расширение браузера, шум без ошибки, отменённое чтение, отказ не ошибкой.
+  thrown(Object.assign(new Error("чужая"), { stack: "at chrome-extension://abc/content.js:1" }));
+  thrown(null);
+  lost(mine("aborted", "AbortError"));
+  lost("строка /assets/index-b2.js");
+  await act(async () => {});
+  expect(posts.map(([, body]) => `${body.place}: ${body.cause}`)).toEqual([
+    "orders/action: x is not a function",
+    "orders/action: y is undefined",
+  ]);
+  // Свой слушатель: без него ошибку без хозяина ловит сам vitest.
+  const quiet = () => undefined;
+  window.addEventListener("error", quiet);
+  stop();
+  thrown(mine("после остановки"));
+  lost(mine("после остановки 2"));
+  await act(async () => {});
+  window.removeEventListener("error", quiet);
+  expect(posts).toHaveLength(2);
+  window.history.replaceState(null, "", "/");
+  // Слушает CRM с первой строки, до рисования.
+  expect(main.indexOf("watchFaults();")).toBeGreaterThan(0);
+  expect(main.indexOf("watchFaults();")).toBeLessThan(main.indexOf("createRoot(document"));
 });
 
 test("место стоит словами экрана", () => {
