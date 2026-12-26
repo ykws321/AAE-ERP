@@ -398,6 +398,11 @@ def set_launch_state(user, launch_id: int, state: str, *, request=None) -> Launc
     return launch
 
 
+def hold_after_restore() -> None:
+    """База восстановлена из копии: на вопросы из этой копии клиентам уже могли ответить (D-361)."""
+    jobs.drop(runner.ANSWER)
+
+
 def stop_all(user, *, request=None) -> dict:
     """Кнопка «Стоп»: агент молчит сразу. Сообщения агента, которые не ушли, уходят из очереди."""
     with transaction.atomic():

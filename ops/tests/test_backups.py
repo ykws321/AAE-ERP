@@ -107,7 +107,12 @@ class Backup(unittest.TestCase):
         return json.loads((self.backups / "status.json").read_text(encoding="utf-8"))
 
     def copies(self):
-        return sorted(p.name for p in self.backups.iterdir() if p.is_dir())
+        return sorted(p.name for p in self.backups.iterdir() if p.is_dir() and p.name != "files")
+
+    def stored(self):
+        """Файлы людей в общей папке копий: содержимое каждого, по имени."""
+        files = self.backups / "files"
+        return sorted(p.read_bytes() for p in files.rglob("*") if p.is_file())
 
     def make_copy(self, **env):
         result = self.run_script("once", **env)
@@ -118,8 +123,9 @@ class Backup(unittest.TestCase):
         copy = self.make_copy()
         self.assertEqual(
             sorted(p.name for p in copy.iterdir()),
-            ["SHA256SUMS", "crm.dump", "done", "media.tar.gz"],
+            ["SHA256SUMS", "crm.dump", "done", "files.list", "folders.tar.gz"],
         )
+        self.assertEqual(self.stored(), [b"photo"])
         status = self.status()
         self.assertIs(status["ok"], True)
         self.assertEqual(status["error"], "")
@@ -166,13 +172,114 @@ class Backup(unittest.TestCase):
 
     def test_check_finds_a_changed_file(self):
         copy = self.make_copy()
-        with (copy / "media.tar.gz").open("ab") as archive:
-            archive.write(b"x")
+        with (copy / "files.list").open("ab") as listed:
+            listed.write(b"x")
         result = self.run_script("check", str(copy))
         self.assertEqual(result.returncode, 1)
         self.assertIn("суммы не сошлись", result.stdout)
         (copy / "done").unlink()
         self.assertEqual(self.run_script("check", str(copy)).returncode, 1)
+
+    def test_check_finds_a_spoiled_or_lost_file_of_people(self):
+        copy = self.make_copy()
+        self.assertEqual(self.run_script("check", str(copy)).returncode, 0)
+        photo = next(p for p in (self.backups / "files").rglob("*") if p.is_file())
+        for spoil in (lambda: photo.write_bytes(b"other"), photo.unlink):
+            spoil()
+            result = self.run_script("check", str(copy))
+            self.assertEqual(result.returncode, 1)
+            self.assertIn("файлы людей не сошлись", result.stdout)
+        # Без файлов людей восстановление не начинается: база и файлы на месте.
+        result = self.run_script("restore", str(copy), CONFIRM="yes")
+        self.assertEqual(result.returncode, 1)
+        self.assertTrue((self.media / "chat" / "photo.jpg").exists())
+        self.assertFalse(any(line.startswith("psql") for line in self.calls()))
+
+    def test_each_file_of_people_is_stored_once(self):
+        """D-360: 19 копий несли по 400 МБ одних и тех же файлов."""
+        (self.media / "chat" / "same.jpg").write_bytes(b"photo")
+        (self.media / "chat" / "film.mp4").write_bytes(b"x" * 300_000)
+        first = self.make_copy().rename(self.backups / "2000-01-01_0000")
+        film = b"x" * 300_000
+        self.assertEqual(self.stored(), [b"photo", film])
+        kept = {p: p.stat().st_ino for p in (self.backups / "files").rglob("*") if p.is_file()}
+        (self.media / "chat" / "photo.jpg").write_bytes(b"other")  # файл сменили на месте
+        second = self.make_copy()
+        self.assertEqual(self.stored(), [b"other", b"photo", film])
+        # Лежащий файл второй раз не пишется: с диском Windows это минуты.
+        self.assertEqual({p: p.stat().st_ino for p in kept}, kept)
+        # Размер в консоли — сколько вернёт восстановление, а не сколько заняла новая копия.
+        self.assertGreater(self.status()["size"], 300_000)
+        for copy, photo in ((first, b"photo"), (second, b"other")):
+            result = self.run_script("restore", str(copy), CONFIRM="yes")
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertEqual((self.media / "chat" / "photo.jpg").read_bytes(), photo)
+            self.assertEqual((self.media / "chat" / "same.jpg").read_bytes(), b"photo")
+
+    def test_a_file_leaves_with_its_last_copy(self):
+        self.make_copy().rename(self.backups / "2000-01-01_0000")
+        (self.media / "chat" / "photo.jpg").write_bytes(b"other")
+        self.make_copy().rename(self.backups / "2000-01-02_0000")
+        # Соседний запуск ещё идёт: список есть, метки done нет. Его файл не уходит.
+        near = self.backups / ".partial-2999-01-01_0000"
+        near.mkdir()
+        shutil.copy(self.backups / "2000-01-01_0000" / "files.list", near)
+        foreign = self.backups / "files" / "ab"
+        foreign.mkdir(exist_ok=True)
+        (foreign / "ab.txt").write_bytes(b"note")
+        (self.media / "chat" / "photo.jpg").write_bytes(b"third")
+        copy = self.make_copy(BACKUP_KEEP="1", BACKUP_LAST="1")
+        self.assertEqual(self.copies(), [near.name, copy.name])
+        self.assertEqual(self.stored(), [b"note", b"photo", b"third"])
+        shutil.rmtree(near)
+        copy.rename(self.backups / "2000-01-03_0000")
+        self.make_copy(BACKUP_KEEP="1", BACKUP_LAST="1")
+        self.assertEqual(self.stored(), [b"note", b"third"])
+
+    def test_no_lists_no_sweep(self):
+        """Списков не видно — это сбой чтения, а не повод стереть все файлы."""
+        copy = self.make_copy()
+        (copy / "files.list").unlink()
+        copy.rename(self.backups / "2000-01-01_0000")
+        shutil.rmtree(self.media / "chat")
+        self.make_copy()
+        self.assertEqual(self.stored(), [b"photo"])
+
+    def test_restore_returns_names_folders_and_rights(self):
+        odd = self.media / "chat" / " договор № 5  (копия).pdf"
+        odd.write_bytes(b"pdf")
+        os.utime(odd, (1_000_000_000, 1_000_000_000))
+        (self.media / "acts" / "2026").mkdir(parents=True)  # пустая папка
+        copy = self.make_copy()
+        for path in (self.backups / "files").rglob("*"):
+            path.chmod(0o777)  # диск Windows: права у всех файлов такие
+        shutil.rmtree(self.media / "chat")
+        result = self.run_script("restore", str(copy), CONFIRM="yes")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(odd.read_bytes(), b"pdf")
+        self.assertEqual((int(odd.stat().st_mtime), odd.stat().st_mode & 0o777), (10**9, 0o644))
+        self.assertEqual(odd.stat().st_uid, self.media.stat().st_uid)
+        self.assertTrue((self.media / "acts" / "2026").is_dir())
+
+    def test_copy_without_files_of_people(self):
+        shutil.rmtree(self.media / "chat")
+        copy = self.make_copy()
+        self.assertEqual((copy / "files.list").read_bytes(), b"")
+        self.assertEqual(self.run_script("restore", str(copy), CONFIRM="yes").returncode, 0)
+
+    def test_copy_made_before_the_shared_folder_is_restored(self):
+        """Копии до D-360 держат файлы в media.tar.gz: они ещё 14 дней лежат рядом с новыми."""
+        copy = self.make_copy()
+        (copy / "files.list").unlink()
+        (copy / "folders.tar.gz").unlink()
+        shutil.rmtree(self.backups / "files")
+        subprocess.run(["tar", "-czf", copy / "media.tar.gz", "-C", self.media, "."], check=True)
+        sums = "sha256sum -- *.dump *.tar.gz >SHA256SUMS"
+        subprocess.run(["bash", "-c", sums], cwd=copy, check=True)
+        (self.media / "chat" / "photo.jpg").unlink()
+        result = self.run_script("restore", str(copy), CONFIRM="yes")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual((self.media / "chat" / "photo.jpg").read_bytes(), b"photo")
 
     def test_rotation_keeps_newest_complete_copies(self):
         self.backups.mkdir()
@@ -239,6 +346,8 @@ class Backup(unittest.TestCase):
         self.assertEqual(crm_dump, "DUMP aae_crm\n")
         gateway_dump = (self.restored / "gateway.sql").read_text(encoding="utf-8")
         self.assertEqual(gateway_dump, "DUMP gateway\n")
+        # По метке сервер CRM при запуске останавливает рассылки (D-361).
+        self.assertEqual((self.media / ".restored").read_text(encoding="utf-8"), f"{copy.name}\n")
 
     def test_failed_base_restore_leaves_files_alone(self):
         copy = self.make_copy()
@@ -247,6 +356,21 @@ class Backup(unittest.TestCase):
         self.assertEqual(result.returncode, 1)
         self.assertIn("осталась прежней", result.stdout)
         self.assertTrue((self.media / "new.txt").exists())
+        self.assertFalse((self.media / ".restored").exists())
+        # Прошлое восстановление сервер ещё не видел: его метка остаётся.
+        (self.media / ".restored").write_text("2000-01-01_0000\n", encoding="utf-8")
+        self.run_script("restore", str(copy), CONFIRM="yes", FAKE_FAIL="psql:db")
+        kept = (self.media / ".restored").read_text(encoding="utf-8")
+        self.assertEqual(kept, "2000-01-01_0000\n")
+
+    def test_no_mark_no_restore(self):
+        """Метка не записалась: сервер не узнает о старой базе, и рассылки ушли бы второй раз."""
+        copy = self.make_copy()
+        (self.media / ".restored").mkdir()
+        result = self.run_script("restore", str(copy), CONFIRM="yes")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("метка восстановления не записана", result.stdout)
+        self.assertFalse(any(line.startswith("psql") for line in self.calls()))
 
     def test_broken_copy_is_not_restored(self):
         copy = self.make_copy()

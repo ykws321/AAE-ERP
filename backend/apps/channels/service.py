@@ -2692,6 +2692,16 @@ def _fail_message(message_id, code: str, *, unsure: bool = False) -> None:
     ).update(status=status, fail_code=code[:40])
 
 
+def hold_after_restore() -> int:
+    """База восстановлена из копии: очередь этой копии могла уйти до сбоя. Второй раз CRM её не
+    шлёт, менеджер видит «не подтверждено» и решает сам (D-361)."""
+    jobs.drop(SEND)
+    waiting = (Message.Status.QUEUED, Message.Status.PENDING)
+    return Message.objects.filter(status__in=waiting).update(
+        status=Message.Status.UNSURE, fail_code="send_unsure"
+    )
+
+
 def _send_failed(payload: dict, code: str) -> None:
     """Очередь закрыла задание с ошибкой. Зависшая отправка могла пройти: «не подтверждено»."""
     pending = Message.objects.filter(

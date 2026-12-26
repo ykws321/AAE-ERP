@@ -347,9 +347,13 @@ jobs:
           docker compose up -d --wait
           docker compose exec -T backend python manage.py shell <<'PY'
           from apps.clients.models import Client
+          from apps.audit.models import AuditLog
           assert Client.objects.filter(name="Проба копии T03").count() == 1
-          print("метка в базе на месте")
+          # Сервер узнал о восстановлении при запуске: рассылки стоят (D-361).
+          held = AuditLog.objects.get(action="backups.restored").data
+          print("метка в базе на месте, рассылки остановлены:", held)
           PY
+          docker compose exec -T backend sh -c '! test -e /srv/media/.restored'
           test "$(docker compose exec -T backend cat /srv/media/probe/t03.txt)" = "файл пробы"
           # Владелец файлов прежний: сервер CRM пишет в папку вложений после восстановления.
           docker compose exec -T backend touch /srv/media/probe/after-restore.txt
