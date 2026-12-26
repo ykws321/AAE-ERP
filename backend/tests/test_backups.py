@@ -3,7 +3,7 @@
 import json
 import shutil
 from collections import namedtuple
-from datetime import timedelta
+from datetime import date, timedelta
 
 import pytest
 from django.utils import timezone
@@ -57,6 +57,9 @@ def test_off_without_a_folder(settings, tmp_path):
 def test_none_before_the_first_copy(root):
     view = service.overview()
     assert (view["state"], view["copies"], view["last_ok_at"]) == ("none", 0, None)
+    assert view["oldest_on"] is None
+    copy(root, "2026-13-45_0230")  # такого дня нет: консоль открывается и без него
+    assert (service.overview()["copies"], service.overview()["oldest_on"]) == (1, None)
 
 
 def test_ok_counts_only_complete_copies(root, monkeypatch):
@@ -87,6 +90,7 @@ def test_ok_counts_only_complete_copies(root, monkeypatch):
         "last_ok_name": "2026-11-30_0230",
         "size": 2048,
         "copies": 2,
+        "oldest_on": date(2026, 11, 29),
         "keep": 14,
         "disk": {"free": 50 * GB, "total": 100 * GB, "low": False},
     }

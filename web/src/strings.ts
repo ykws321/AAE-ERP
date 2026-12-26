@@ -2581,15 +2581,16 @@ export const t = {
     jobsLastFailed: "Последние ошибки за сутки:",
     backup: "Резервные копии",
     backupHint:
-      "Служба копий каждую ночь сохраняет базу CRM, файлы сообщений и вход номеров WhatsApp. Восстановление: инструкция по обслуживанию, часть\u00a016.",
+      "Служба копий каждую ночь сохраняет базу CRM, файлы сообщений и вход номеров WhatsApp. Копия делается и перед обновлением. Хранятся 5\u00a0новых копий и по 1\u00a0копии за каждый из 14\u00a0дней. Восстановление: инструкция по обслуживанию, часть\u00a016.",
     backupLast: "Последняя целая копия",
     backupNone: "Целой копии ещё нет.",
     disk: "Место на диске",
     diskRoom: (free: string, total: string) => `свободно ${free} из ${total}`,
     diskEnough: "места хватает",
     diskLow: "мало места",
-    backupCopies: (count: number, keep: number) =>
-      `копий хранится:\u00a0${formatCount(count)} из ${keep}`,
+    // Число копий не говорит, на сколько дней назад можно вернуться: говорит самая ранняя.
+    backupCopies: (count: number, oldest: string) =>
+      `копий хранится:\u00a0${formatCount(count)}${oldest && `, самая ранняя\u00a0— ${oldest}`}`,
     backupFailed: (when: string, reason: string) =>
       when ? `Копия не сделана ${when}: ${reason}.` : `Копия не сделана: ${reason}.`,
     backupStale:

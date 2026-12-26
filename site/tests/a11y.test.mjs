@@ -34,3 +34,23 @@ test("logo link has a name even when the company name is empty", () => {
 test("footer headings of the palette keep full opacity on green", () => {
   assert.doesNotMatch(read("palette/palette.css"), /\.foot__cols h3\{[^}]*opacity:\.\d/);
 });
+
+test("277 px: the price stands under the product name", () => {
+  // Крупный шрифт в Android: Chrome увеличивает страницу, и 360 px становятся 277 (T62, круг 135).
+  const narrow = (p) => read(p).split("@media(max-width:319px){")[1]?.split("\n}")[0] ?? "";
+  assert.match(narrow("palette/palette.css"), /\.trow__price\{grid-column:2;/);
+  assert.match(narrow("palette/palette.css"), /"sw txt add" "sw pack add" "sw price add"/);
+  assert.match(narrow("task/task.css"), /\.leg em\{grid-column:2\}/);
+  assert.match(narrow("task/task.css"), /"b n a" "b p a" "b k a"/);
+});
+
+test("bars that gsap moves are centred without translate", () => {
+  // 26.12: при «уменьшении движения» gsap терял translate, и «Отправить заявку» уходила за край телефона.
+  for (const p of styles) {
+    const rule = (name) => read(p).match(new RegExp(`\\n\\.${name}\\{([^}]*)\\}`))?.[1] ?? "";
+    assert.match(rule("req"), /margin-inline:auto/, p);
+    assert.match(rule("req"), /max-width:calc\(100% - 16px\)/, p);
+    assert.match(rule("head"), /margin-inline:auto/, p);
+    assert.doesNotMatch(rule("head") + rule("req") + rule("toast"), /translate:/, p);
+  }
+});

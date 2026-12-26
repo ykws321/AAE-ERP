@@ -1336,6 +1336,22 @@
   }
 }
 
+/* Крупный шрифт Android (круг 135): 5 подписей меню видны целиком и в 277 px. */
+@media (max-width: 319px) {
+  .tabbar {
+    right: calc(4px + var(--notch-r));
+    left: calc(4px + var(--notch-l));
+    gap: 0;
+    padding: 4px;
+  }
+
+  .tabbar button {
+    min-width: 40px;
+    padding: 0 1px;
+    font-size: 10px;
+  }
+}
+
 /* Клавиатура телефона открыта: меню вставало над ней и забирало 1/6 оставшегося экрана.
    Скрыто оно только пока человек печатает: у маленького телефона меню остаётся (T62, круг 56). */
 @media (max-width: 500px) and (max-height: 560px) {

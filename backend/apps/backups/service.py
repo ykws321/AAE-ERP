@@ -7,7 +7,7 @@
 import json
 import re
 import shutil
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from pathlib import Path
 
 from django.conf import settings
@@ -50,6 +50,14 @@ def _moment(value) -> datetime | None:
 
 def _number(value) -> int:
     return value if isinstance(value, int) and not isinstance(value, bool) and value >= 0 else 0
+
+
+def _day(name: str) -> date | None:
+    """День копии из имени папки. Папку назвали руками, и такого дня нет — пусто."""
+    try:
+        return date.fromisoformat(name[:10])
+    except ValueError:
+        return None
 
 
 def copies(root: Path) -> list[str]:
@@ -100,6 +108,7 @@ def overview(now: datetime | None = None) -> dict:
         "last_ok_name": "",
         "size": 0,
         "copies": 0,
+        "oldest_on": None,
         "keep": 0,
         "disk": None,
     }
@@ -107,7 +116,10 @@ def overview(now: datetime | None = None) -> dict:
     if root is None or not root.is_dir():
         return view
     view["disk"] = disk(root)
-    view["copies"] = len(copies(root))
+    names = copies(root)
+    view["copies"] = len(names)
+    # Число копий не говорит, за сколько дней они: 26.12 все 14 были за 1 день (D-359).
+    view["oldest_on"] = _day(names[-1]) if names else None
     path = root / "status.json"
     if not path.is_file():
         view["state"] = "none"

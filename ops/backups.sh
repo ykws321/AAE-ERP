@@ -16,7 +16,9 @@ set -euo pipefail
 BACKUP_DIR="${BACKUP_DIR:-/backups}"
 MEDIA_DIR="${MEDIA_DIR:-/srv/media}"
 BACKUP_AT="${BACKUP_AT:-02:30}"
+# За сколько дней хранится по 1 копии и сколько новых копий хранится всегда.
 BACKUP_KEEP="${BACKUP_KEEP:-14}"
+BACKUP_LAST="${BACKUP_LAST:-5}"
 # База шлюза WhatsApp входит в копию, только когда шлюз включён: слово whatsapp в COMPOSE_PROFILES.
 GATEWAY_HOST=""
 case ",${COMPOSE_PROFILES:-}," in
@@ -61,19 +63,24 @@ check_copy() { # папка
   log "копия цела: $dir"
 }
 
-# Старые копии: остаются BACKUP_KEEP новых полных копий. Неполные папки старше суток уходят.
+# Старые копии. Остаются BACKUP_LAST новых и последняя копия каждого из BACKUP_KEEP дней, за которые
+# копии есть (D-359). Копия делается и перед обновлением: счёт без дней за 14 обновлений стёр все
+# прошлые дни, и вчерашней базы уже не было. Неполные папки старше суток уходят.
 rotate() {
-  local complete=() name
-  while IFS= read -r name; do
-    complete+=("$name")
+  local path name day="" days=0 count=0
+  while IFS= read -r path; do
+    name="$(basename "$path")"
+    count=$((count + 1))
+    if [ "${name%%_*}" != "$day" ]; then # новые первыми: 1-я копия дня — последняя за день
+      day="${name%%_*}"
+      days=$((days + 1))
+      if [ "$days" -le "$BACKUP_KEEP" ]; then continue; fi
+    fi
+    if [ "$count" -le "$BACKUP_LAST" ]; then continue; fi
+    rm -rf -- "$path"
+    log "старая копия удалена: $name"
   done < <(find "$BACKUP_DIR" -mindepth 1 -maxdepth 1 -type d -name '20??-??-??_????' \
     -exec test -f '{}/done' ';' -print | sort -r)
-  if [ "${#complete[@]}" -gt "$BACKUP_KEEP" ]; then
-    for name in "${complete[@]:$BACKUP_KEEP}"; do
-      rm -rf -- "$name"
-      log "старая копия удалена: $(basename "$name")"
-    done
-  fi
   find "$BACKUP_DIR" -mindepth 1 -maxdepth 1 -type d -name '.partial-*' -mmin +1440 \
     -exec rm -rf -- '{}' +
 }
@@ -161,10 +168,11 @@ case "${1:-}" in
   check) check_copy "${2:?Назовите папку копии}" ;;
   restore) restore "${2:?Назовите папку копии}" ;;
   loop)
-    log "копия каждый день в $BACKUP_AT, хранится $BACKUP_KEEP копий"
+    log "копия каждый день в $BACKUP_AT, хранится по 1 копии за $BACKUP_KEEP дней и $BACKUP_LAST новых"
     while true; do
       sleep "$(seconds_until "$BACKUP_AT")"
-      once || log "копия не сделана: статус в status.json"
+      # Файл читается заново: служба живёт неделями и работала бы по правилам прежней версии.
+      bash "$0" once || log "копия не сделана: статус в status.json"
     done
     ;;
   *)

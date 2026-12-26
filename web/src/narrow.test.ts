@@ -2,6 +2,7 @@ import { expect, test } from "vitest";
 import sectionsCss from "./sections.css?raw";
 import clients from "./sections/Clients.tsx?raw";
 import appCss from "./App.css?raw";
+import page from "../index.html?raw";
 
 /** Тело каждого правила с этим селектором, в порядке файла. */
 const rules = (selector: string) =>
@@ -21,10 +22,10 @@ test("список клиентов на телефоне: номер цел р�
   expect(clients).toContain('formatPhone(phone.phone).replaceAll(" ", "\\u00a0")');
 });
 
-/** Правила узкого экрана 320 px. */
-const narrow = (css: string) =>
+/** Правила узкого экрана: 340 — телефон в 320 px, 319 — крупный шрифт Android. */
+const narrow = (css: string, width = 340) =>
   css
-    .split("@media (max-width: 340px) {")
+    .split(`@media (max-width: ${width}px) {`)
     .slice(1)
     .map((part) => part.slice(0, part.indexOf("\n}")))
     .join("\n");
@@ -36,4 +37,21 @@ test("320 px: «Экономика клиента» и заголовок раз
     /\.card-lines tr \{\s+grid-template-columns: repeat\(2, minmax\(0, 1fr\)\)/,
   );
   expect(narrow(appCss)).toMatch(/\.topbar-title \{[^}]*white-space: normal/);
+});
+
+// Крупный шрифт в Android: Chrome увеличивает страницу, и 360 px становятся 277 (круг 135).
+test("277 px: подпись меню, срок документа и номер клиента видны целиком", () => {
+  const css = narrow(sectionsCss, 319);
+  expect(css).toMatch(/\n {2}\.badge \{[^}]*white-space: normal/);
+  expect(css).toMatch(/\.free-leads \.give-to \{[^}]*flex: 1 1 100%/);
+  expect(css).toMatch(/\.rows\.clients \.cell-phone \{[^}]*grid-column: 1 \/ -1/);
+  expect(css).toMatch(/\.rows\.clients \.cell-city \{[^}]*grid-row: 3/);
+  expect(css).toMatch(/\.modal-head h2 \{[^}]*font-size: var\(--t-l\)/);
+  expect(narrow(appCss, 319)).toMatch(/\.tabbar button \{[^}]*font-size: 10px/);
+  // «Опубликовать» рядом с «Сохранить» выходила за свой край: главная встаёт своей строкой.
+  expect(css).toMatch(/not\(\.icon-only\)\) > \.primary \{\s+flex: 1 1 100%/);
+  // Перенос в метке — между словами: «Черновик» не рвётся по буквам.
+  expect(css).toMatch(/\n {2}\.badge \{[^}]*overflow-wrap: break-word/);
+  // Страницу можно увеличить пальцами: запрета в index.html нет.
+  expect(page).not.toMatch(/user-scalable|maximum-scale/);
 });

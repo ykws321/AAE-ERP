@@ -97,6 +97,10 @@
   background: none;
   border: 0;
 }
+/* Длинная ссылка-кнопка в 2 строки идёт с левого края, как текст над ней (круг 135). */
+.alert-line .link {
+  text-align: left;
+}
 /* Телефон, почту и адрес выделяют мышью и копируют. Вне окна браузер не начинает выделение на
    ссылке, пока ей этого не разрешили (T62, круг 113). */
 a.link[draggable="false"] {
@@ -8763,6 +8767,62 @@ select:not([multiple]):not([size]) {
     )
     > :is(.primary, .ghost):not(.icon-only, .tight, .slim)
     svg {
+    display: none;
+  }
+}
+
+/* Крупный шрифт в настройках Android: Chrome увеличивает страницу, и телефон в 360 px становится
+   экраном в 277–313 px. Слово, срок и кнопка видны целиком (T62, круг 135). */
+@media (max-width: 319px) {
+  /* «Действует до 24.04…» теряло год. Перенос — между словами, «Черновик» остаётся словом. */
+  .badge {
+    white-space: normal;
+    overflow-wrap: break-word;
+    border-radius: var(--r-m);
+  }
+  .modal-head {
+    padding-left: 16px;
+  }
+  .modal-head h2 {
+    font-size: var(--t-l);
+  }
+  .order-card-top {
+    flex-wrap: wrap;
+  }
+  /* «Назначить» встаёт под именем лида: рядом строка выходила за край на 27 px. */
+  .free-leads .task-list li {
+    flex-wrap: wrap;
+  }
+  .free-leads .give-to {
+    flex: 1 1 100%;
+  }
+  /* Город рядом отрезал у номера последнюю цифру: он встаёт строкой ниже. */
+  .rows.clients .cell-phone {
+    grid-column: 1 / -1;
+  }
+  .rows.clients .cell-city {
+    grid-row: 3;
+    grid-column: 1 / -1;
+    text-align: left;
+  }
+  .rows.clients .cell-city:empty {
+    display: none;
+  }
+  /* Почта сотрудника без пробелов: рвётся по знаку, а не срезается. */
+  .rows .cell-name,
+  .rows.people .row small {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  /* 2 кнопки с подписью в ряд: «Опубликовать» выходила за свой край. Главная встаёт своей строкой. */
+  .section-head .head-actions:has(> .primary):has(> .ghost:not(.icon-only)) {
+    flex-wrap: wrap;
+  }
+  .section-head .head-actions:has(> .primary):has(> .ghost:not(.icon-only)) > .primary {
+    flex: 1 1 100%;
+  }
+  /* «Мои / Все» и «Новый лид» в 1 ряду: подпись важнее значка. */
+  .head-actions > .switch ~ .primary.compact svg {
     display: none;
   }
 }
