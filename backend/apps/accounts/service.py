@@ -21,6 +21,7 @@ from django.utils import timezone
 from apps.audit.service import EVERYONE, events, named, record
 from apps.vault import service as vault
 from config.errors import ApiProblem
+from config.text import alphabet
 
 from . import sessions, totp, viewing
 from .models import Role, RoleGrant, User, normalize_email
@@ -138,7 +139,14 @@ def roles_for(actor: User) -> list[str]:
 
 
 def list_users() -> list[User]:
-    return list(User.objects.order_by("-is_active", "email"))
+    """Сотрудники «Доступов»: сначала те, кто работает, дальше по имени; без имени — в конце своих.
+    На экране первым стоит имя, а порядок шёл по почте: имена стояли вперемешку (T62, круг 143)."""
+
+    def place(user: User):
+        name = user.get_full_name()
+        return not user.is_active, not name, alphabet(name), user.email
+
+    return sorted(User.objects.all(), key=place)
 
 
 def _target(actor: User, user_id: int) -> User:

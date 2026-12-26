@@ -1480,11 +1480,17 @@ def get_dialog(user, dialog_id: int, *, lock=False) -> Dialog:
 
 
 def messages(user, dialog_id: int, *, before: int | None = None) -> tuple[Dialog, list[Message]]:
-    """Последние сообщения диалога: старые сверху. before — id, раньше которого читать."""
+    """Последние сообщения диалога: старые сверху. before — id сообщения, раньше которого читать.
+
+    «Раньше» — по времени, как стоит лента: переписка с телефона и слитый диалог приходят позже
+    своих сообщений, номер у старого больше, и его было не открыть (T62, круг 143)."""
     dialog = get_dialog(user, dialog_id)
     rows = dialog.messages.select_related("author", "reply_to__author")
     if before:
-        rows = rows.filter(id__lt=before)
+        edge = dialog.messages.filter(pk=before).values_list("sent_at", flat=True).first()
+        rows = rows.filter(
+            Q(sent_at__lt=edge) | Q(sent_at=edge, id__lt=before) if edge else Q(id__lt=before)
+        )
     page = list(rows.order_by("-sent_at", "-id")[:PAGE])
     return dialog, page[::-1]
 
@@ -3043,7 +3049,7 @@ def mailing_channels() -> list[dict]:
     Meta пускает сообщение только в течение 24 часов после сообщения клиента.
     """
     rows = Channel.objects.filter(kind__in=MAILING_KINDS, mode=Channel.Mode.SEND)
-    rows = rows.order_by("title")
+    rows = rows.order_by("title", "id")
     return [
         {
             "id": row.pk,

@@ -3766,7 +3766,7 @@ def missing_top(days: int, limit: int = 5) -> list[dict]:
         _missing_lines(days)
         .values("product_id", "product__name")
         .annotate(clients=Count("order__client_id", distinct=True), lines=Count("id"))
-        .order_by("-clients", "-lines", "product__name")[:limit]
+        .order_by("-clients", "-lines", "product__name", "product_id")[:limit]
     )
     return [{"product_id": row["product_id"], "name": row["product__name"],
              "clients": row["clients"], "lines": row["lines"]} for row in rows]  # fmt: skip

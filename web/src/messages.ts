@@ -93,6 +93,16 @@ export function joinTexts(messages: ChatMessage[]): string {
     .join("\n");
 }
 
+// Что остаётся над свежей страницей ленты. Сервер шлёт последние 50 сообщений: с каждым новым
+// самое старое из них уходило с экрана, и под раскрытыми «старыми» появлялась дыра (T62, круг 143).
+// Общих сообщений нет — между страницами был пропуск (компьютер спал): лента начинается заново.
+export function heldAbove(shown: ChatMessage[], fresh: ChatMessage[]): ChatMessage[] {
+  const joint = shown.findIndex((item) => fresh.some((now) => now.id === item.id));
+  return joint < 0 ? [] : shown.slice(0, joint);
+}
+export const meets = (shown: ChatMessage[], fresh: ChatMessage[]): boolean =>
+  shown.some((item) => fresh.some((now) => now.id === item.id));
+
 // Выбор сообщения: повторное нажатие снимает выбор. Звонок выбрать нельзя.
 export function toggleId(ids: number[], id: number): number[] {
   return ids.includes(id) ? ids.filter((item) => item !== id) : [...ids, id];

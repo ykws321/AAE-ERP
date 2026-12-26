@@ -470,7 +470,7 @@ def launches() -> list[Launch]:
         Launch.objects.filter(state=Launch.State.OFF)
         .select_related("created_by", "probe__skill", "pause_dialog__client")
         .prefetch_related("channels", "skills")
-        .order_by("-updated_at")[:20]
+        .order_by("-updated_at", "-id")[:20]
     )
 
 
