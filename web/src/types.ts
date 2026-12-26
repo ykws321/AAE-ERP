@@ -343,6 +343,18 @@ export type Day = {
 };
 
 // Экран дня по роли (S46). Блок приходит, только если у роли есть право на его данные.
+// Сбои экрана (T92): место, причина и версия того, что не открылось у сотрудника.
+export type ScreenFaults = {
+  items: {
+    place: string;
+    cause: string;
+    build: string;
+    times: number;
+    last_at: string;
+    last_by: string;
+  }[];
+};
+
 export type Trouble = {
   kind: string;
   free: number | null;

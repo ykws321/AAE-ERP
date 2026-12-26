@@ -6,6 +6,7 @@ import { createRoot } from "react-dom/client";
 import type { Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import App from "./App";
+import { forgetFaults } from "./faults";
 import { useStartView, useViews } from "./nav";
 import { t } from "./strings";
 
@@ -56,6 +57,8 @@ vi.mock("./sections/PayReminder", () => ({
 
 let root: Root;
 let assign: ReturnType<typeof vi.fn>;
+// Что CRM сообщила серверу о сбоях (T92).
+let told: string[] = [];
 const answer = (body: unknown) =>
   Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve(body) });
 const wait = () => act(() => vi.advanceTimersByTimeAsync(20));
@@ -104,14 +107,21 @@ beforeEach(() => {
     },
   );
   assign = vi.fn();
-  vi.stubGlobal("fetch", (url: string) =>
-    url === "/api/v1/me"
+  told = [];
+  forgetFaults();
+  vi.stubGlobal("fetch", (url: string, init?: RequestInit) => {
+    if (url === "/api/v1/account/faults") {
+      const { place, cause } = JSON.parse(String(init!.body)) as Record<string, string>;
+      told.push(`${place}: ${cause}`);
+      return answer({ ok: true });
+    }
+    return url === "/api/v1/me"
       ? answer({
           ...{ id: 1, email: "a@example.kz", first_name: "Проба", last_name: "", viewed: false },
           ...{ role: "manager", menu: ["clients", "payments"], actions: ["payments.check"] },
         })
-      : new Promise(() => undefined),
-  );
+      : new Promise(() => undefined);
+  });
 });
 afterEach(async () => {
   await act(async () => root.unmount());
@@ -130,6 +140,7 @@ test("раздел упал: ошибка на его месте, меню и с
   expect(text(".rail")).toContain(t.menuShort.payments);
   expect(chosen()).toBe("Вид list");
   expect(window.location.hash).toBe("#/clients/list");
+  expect(told).toEqual(["clients/list: сбой: list"]);
   await view("leads");
   expect(text("main")).toBe("Показан leads");
   expect(window.location.hash).toBe("#/clients/leads");
@@ -142,6 +153,7 @@ test("упало представление, на которое перешли:
   expect(chosen()).toBe("Вид risk");
   await press(t.retry); // причина на месте: ошибка та же
   expect(text("main")).toContain(t.fell.section);
+  expect(told).toEqual(["clients/risk: сбой: risk"]); // «Повторить» — тот же сбой
   given.bad = "";
   await press(t.retry);
   expect(text("main")).toBe("Показан risk");
@@ -158,6 +170,12 @@ test("другой раздел не получает чужой список", 
   await press(t.menuShort.payments, ".rail .nav button");
   expect(text("main")).toContain(t.fell.section);
   expect(text(".views")).not.toContain("Вид list");
+  // Раздел упал сразу и представление не назвал: место — сам раздел, а не прошлое представление.
+  expect(told).toEqual([
+    "clients/list: сбой: list",
+    "clients: сбой: list",
+    "payments: сбой: payments",
+  ]);
 });
 
 test.each(["window", "inside"])(
@@ -170,6 +188,7 @@ test.each(["window", "inside"])(
     await press(t.retry, "dialog button"); // причина на месте: окно то же, страница цела
     expect(text("dialog")).toContain(t.fell.window);
     expect(text("main")).toBe("Показан list");
+    expect(told).toEqual([`${bad === "inside" ? "clients/window" : "client"}: сбой: ${bad}`]);
     given.bad = "";
     await press(t.retry, "dialog button");
     expect(text("dialog")).toContain("Карточка цела");
@@ -191,12 +210,18 @@ test("упала и замена окна: ошибку показывает с�
   await start("#/clients/list/client-7", "window");
   expect(text("body")).toContain(t.fell.page);
   expect(text("body")).toContain("сбой: окно браузера");
+  expect(told).toEqual([
+    "client: сбой: window",
+    "client: сбой: окно браузера",
+    "page: сбой: окно браузера",
+  ]);
 });
 
 test("упал каркас: страница говорит об этом и открывает CRM заново без адреса", async () => {
   const place = Object.create(window.location, { assign: { value: assign } });
   await start("#/clients/list", "shell");
   expect(text("body")).toContain(t.fell.page);
+  expect(told).toEqual(["page: сбой: shell"]);
   vi.stubGlobal("location", place);
   await press(t.fell.restart);
   expect(assign).toHaveBeenCalledWith("/");

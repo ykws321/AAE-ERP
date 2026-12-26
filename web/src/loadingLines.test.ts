@@ -282,6 +282,7 @@ test("«Закуп: товара нет»: до ответа нет ни «0», 
 test.each([
   ["health", t.console.backup, "/console/backup"],
   ["health", t.console.logins, "/console/logins"],
+  ["health", t.console.screens, "/console/faults"],
   ["health", t.console.jobs, "/console/jobs"],
   ["agent", t.console.voice, "/console/voice"],
 ])("консоль, %s: блок «%s» говорит «Загрузка…» и об ошибке", async (view, title, path) => {

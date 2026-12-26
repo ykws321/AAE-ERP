@@ -88,6 +88,7 @@ INSTALLED_APPS = [
     "apps.payments",
     "apps.agent",
     "apps.jobs",
+    "apps.faults",
     "apps.website",
 ]
 
