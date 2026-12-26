@@ -19,6 +19,7 @@ import type { Question } from "./ask";
 import { textLimit } from "./compose";
 import { DAY_FIRST, DAY_LAST, formatCount, formatMoment, groupSum, wholeDay } from "./format";
 import { Guard } from "./Guard";
+import { windowPlace } from "./faults";
 import { isFinal, LIST_MAX, usePhone, usePickedInView, useRoom } from "./hooks";
 import type { Searched } from "./hooks";
 import { fileLook } from "./links";
@@ -508,7 +509,10 @@ export function Modal(props: {
         </button>
       </header>
       <div className="modal-body">
-        <Guard fallen={(cause, again) => <Fell text={t.fell.window} cause={cause} again={again} />}>
+        <Guard
+          place={() => windowPlace(props.card?.kind)}
+          fallen={(cause, again) => <Fell text={t.fell.window} cause={cause} again={again} />}
+        >
           {props.children}
         </Guard>
       </div>
@@ -840,9 +844,10 @@ export function Fell(props: { text: string; cause: string; again: () => void; bu
 }
 
 // Окно поверх раздела упало целиком: раздел под ним работает, крестик его закрывает.
-export function WindowGuard(props: { onClose: () => void; children: ReactNode }) {
+export function WindowGuard(props: { place: string; onClose: () => void; children: ReactNode }) {
   return (
     <Guard
+      place={() => props.place}
       fallen={(cause, again) => (
         <Modal title={t.fell.windowTitle} onClose={props.onClose}>
           <Fell text={t.fell.window} cause={cause} again={again} />

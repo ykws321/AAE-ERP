@@ -317,6 +317,7 @@ vi.mock("./api", async (load) => {
       if (path.endsWith("/summary/state")) return Promise.resolve(summary);
       if (path.endsWith("/telegram/state")) return Promise.resolve(telegram);
       if (path.endsWith("/console/logins")) return Promise.resolve(logins);
+      if (path.endsWith("/console/faults")) return Promise.resolve({ items: [] });
       // Соседние блоки «Состояния» ещё читают: проверяются только «Попытки входа».
       if (/\/console\/(jobs|backup)$/.test(path)) return new Promise(() => undefined);
       if (path.endsWith("/clients/pairs")) return Promise.resolve(pairs);

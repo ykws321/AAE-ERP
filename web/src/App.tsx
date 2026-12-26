@@ -212,6 +212,7 @@ const START_MS = 15_000;
 export default function App() {
   return (
     <Guard
+      place={() => "page"}
       fallen={(cause) => (
         <div className="center">
           <Fell text={t.fell.page} cause={cause} again={reopen} button={t.fell.restart} />
@@ -1370,6 +1371,9 @@ function Shell(props: { me: Me; newer: string; onRenew: () => void; onLogout: ()
                                     </p>
                                   )}
                                   <Guard
+                                    place={() =>
+                                      [section, standing.current?.current].filter(Boolean).join("/")
+                                    }
                                     fallen={(cause) => (
                                       <FallenSection
                                         cause={cause}
@@ -1425,7 +1429,7 @@ function Shell(props: { me: Me; newer: string; onRenew: () => void; onLogout: ()
                           </GoView.Provider>
                         </OpenOrder.Provider>
                         {orderOpen !== null && (
-                          <WindowGuard key={orderOpen} onClose={closeOrder}>
+                          <WindowGuard key={orderOpen} place="order" onClose={closeOrder}>
                             <OrderWindow
                               me={me}
                               orderId={orderOpen}
@@ -1435,7 +1439,11 @@ function Shell(props: { me: Me; newer: string; onRenew: () => void; onLogout: ()
                           </WindowGuard>
                         )}
                         {linked && (
-                          <WindowGuard key={`linked-${linked.turn}`} onClose={closeLinked}>
+                          <WindowGuard
+                            key={`linked-${linked.turn}`}
+                            place={linked.card.kind}
+                            onClose={closeLinked}
+                          >
                             <LinkedCard
                               me={me}
                               card={linked.card}
@@ -1445,7 +1453,11 @@ function Shell(props: { me: Me; newer: string; onRenew: () => void; onLogout: ()
                           </WindowGuard>
                         )}
                         {clientOpen !== null && (
-                          <WindowGuard key={`client-${clientOpen}`} onClose={closeClient}>
+                          <WindowGuard
+                            key={`client-${clientOpen}`}
+                            place="client"
+                            onClose={closeClient}
+                          >
                             <ClientWindow me={me} clientId={clientOpen} onClose={closeClient} />
                           </WindowGuard>
                         )}
@@ -1480,7 +1492,7 @@ function Shell(props: { me: Me; newer: string; onRenew: () => void; onLogout: ()
               )}
             </nav>
             {finding && (
-              <WindowGuard onClose={() => setFinding(false)}>
+              <WindowGuard place="find" onClose={() => setFinding(false)}>
                 <FindWindow
                   menu={me.menu}
                   icons={ICONS}
@@ -1514,7 +1526,7 @@ function Shell(props: { me: Me; newer: string; onRenew: () => void; onLogout: ()
               </Modal>
             )}
             {profile && (
-              <WindowGuard onClose={() => setProfile(false)}>
+              <WindowGuard place="profile" onClose={() => setProfile(false)}>
                 <Profile
                   me={me}
                   onClose={() => setProfile(false)}

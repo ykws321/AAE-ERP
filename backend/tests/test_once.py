@@ -194,14 +194,14 @@ def test_only_a_plain_json_answer_is_kept(rf, path, answer, kept):
 SAFE = """
 activate analysis answer apart approve archive ask ask-cancel back cancel channels check checked
 clear close commit confirm connect consent decide delete digest done draft drop edit email executed
-facts file finish handed hook hours human import ingest issue launch link logout look lost main
-mapping metrics missing morning off onec-bill onec-buyer onec-post onec-sale outcome owner packed
-paid password pause personal pin policy poll preview price-check price-types probe profile publish
-purchase-change purchase-ordered push react read recipients reduce refresh refuse reject remove
-reopen replace reserve restore resume retry return review rights run scan second-factor sections
-seen settings shipped shipping simulate spread stage star start state stop study submit substitutes
-suggest tech-note terms to-check told tokens touch transcribe transfer undo unlink unlock unpaid
-view voice warehouse won
+facts faults file finish handed hook hours human import ingest issue launch link logout look lost
+main mapping metrics missing morning off onec-bill onec-buyer onec-post onec-sale outcome owner
+packed paid password pause personal pin policy poll preview price-check price-types probe profile
+publish purchase-change purchase-ordered push react read recipients reduce refresh refuse reject
+remove reopen replace reserve restore resume retry return review rights run scan second-factor
+sections seen settings shipped shipping simulate spread stage star start state stop study submit
+substitutes suggest tech-note terms to-check told tokens touch transcribe transfer undo unlink
+unlock unpaid view voice warehouse won
 """.split()
 
 

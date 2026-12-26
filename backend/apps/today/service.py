@@ -4,7 +4,8 @@
 нагрузка менеджеров. РОП: согласования, что агент сделал сам и что передал людям, закуп
 (упущенный спрос). Директор, «Компания»: продажи, деньги, долги, прогноз, риски,
 согласования. Бухгалтер, «Документы и оплаты»: долги и обмен с 1С (S47).
-Владелец платформы: беды сервера — диск, копия базы, служба заданий, сертификат (D-246).
+Владелец платформы: беды сервера — диск, копия базы, служба заданий, сертификат (D-246),
+сбой экрана у сотрудника (D-365).
 Модуль только читает: данные дают модули через свой service.py.
 Блок приходит, только если у роли есть право на его данные.
 """
@@ -19,6 +20,7 @@ from apps.claims import service as claims
 from apps.clients import service as clients
 from apps.deals import service as deals
 from apps.demand import service as demand
+from apps.faults import service as faults
 from apps.jobs import service as jobs
 from apps.onec import service as onec
 from apps.orders import service as orders
@@ -63,7 +65,7 @@ def day(user) -> dict:
     seen = sections_of(user)
     if "console" in seen:
         out["troubles"] = [*backups.troubles(), *jobs.troubles(), *certificate.troubles(),
-                           *summary.troubles()]  # fmt: skip
+                           *summary.troubles(), *faults.troubles()]  # fmt: skip
     # Заявки с сайта не приходят: это видит и директор, а не только владелец платформы (T62).
     if "site" in seen:
         out["troubles"] = [*out.get("troubles", []), *website.troubles()]

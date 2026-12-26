@@ -124,6 +124,8 @@ from apps.claims.api import router as claims_router  # noqa: E402
 from apps.clients.api import router as clients_router  # noqa: E402
 from apps.deals.api import router as deals_router  # noqa: E402
 from apps.demand.api import router as demand_router  # noqa: E402
+from apps.faults.api import account as faults_account  # noqa: E402
+from apps.faults.api import console as faults_console  # noqa: E402
 from apps.jobs.api import router as jobs_router  # noqa: E402
 from apps.library.api import router as library_router  # noqa: E402
 from apps.onec.api import console_router as onec_console_router  # noqa: E402
@@ -154,6 +156,7 @@ api.add_router("/claims", claims_router)
 api.add_router("/plans", plans_router)
 api.add_router("/telegram", telegram_console)
 api.add_router("/account/telegram", telegram_account)
+api.add_router("/account", faults_account)
 api.add_router("/summary", summary_router)
 api.add_router("/alerts", alerts_router)
 api.add_router("/today", today_router)
@@ -167,6 +170,7 @@ api.add_router("/deals", deals_router)
 api.add_router("/chat", chat_router)
 api.add_router("/console", console_router)
 api.add_router("/console", jobs_router)
+api.add_router("/console", faults_console)
 api.add_router("/console", backups_router)
 api.add_router("/console", onec_console_router)
 api.add_router("/console", logins_router)

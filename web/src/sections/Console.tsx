@@ -3,6 +3,7 @@ import type { FormEvent } from "react";
 import { askFirst } from "../ask";
 import { getJson, postJson } from "../api";
 import { backupBadge, backupLine, backupProblem } from "../backups";
+import { faultPlace, myBuild } from "../faults";
 import { DOT, clockOptions, formatMoment, formatStamp } from "../format";
 import { problemText, useAgain, useTypedText } from "../hooks";
 import { t } from "../strings";
@@ -12,6 +13,7 @@ import type {
   ChatChannels,
   JobsState,
   LoginAlerts,
+  ScreenFaults,
   SecretRow,
   VoiceState,
 } from "../types";
@@ -563,6 +565,54 @@ function LoginsBlock() {
   );
 }
 
+// Сбои экрана (T92, D-365): что не открылось у сотрудников. Строка прежней версии — уже могло
+// быть исправлено обновлением.
+function ScreensBlock() {
+  const [state, setState] = useState<ScreenFaults | null>(null);
+  const [error, setError] = useState("");
+  const [again, retry] = useAgain(setError);
+
+  useEffect(() => {
+    let active = true;
+    getJson<ScreenFaults>("/api/v1/console/faults")
+      .then((data) => active && setState(data))
+      .catch((problem) => active && setError(problemText(problem)));
+    return () => {
+      active = false;
+    };
+  }, [again]);
+
+  return (
+    <section className="console-block">
+      <h2>{t.console.screens}</h2>
+      <p className="muted">{t.console.screensHint}</p>
+      {!state && <Reading error={error} onRetry={retry} />}
+      {state && state.items.length === 0 && <p className="muted">{t.console.screensNone}</p>}
+      {state && state.items.length > 0 && (
+        <ul className="keys">
+          {state.items.map((row) => {
+            const now = row.build === myBuild();
+            return (
+              <li key={`${row.place}|${row.cause}`}>
+                <div>
+                  <b>{faultPlace(row.place)}</b>
+                  <small>
+                    {t.console.screenTimes(row.times, formatStamp(row.last_at), row.last_by)}
+                  </small>
+                  <small>{t.fell.cause([row.place, row.cause].filter(Boolean).join(DOT))}</small>
+                </div>
+                <span className={now ? "badge bad" : "badge"}>
+                  {now ? t.console.screenNow : t.console.screenOld}
+                </span>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+    </section>
+  );
+}
+
 function JobsBlock() {
   const [state, setState] = useState<JobsState | null>(null);
   const [error, setError] = useState("");
@@ -708,6 +758,7 @@ export default function Console() {
             <JobsBlock />
             <BackupBlock />
             <LoginsBlock />
+            <ScreensBlock />
           </>
         )}
         {view === "onec" && <OnecPart />}
