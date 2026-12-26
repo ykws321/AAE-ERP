@@ -170,3 +170,28 @@ test("этап «Предложение» есть в 3 воронках: пол
   await save();
   expect(text(".error")).toContain("«Развитие клиента», срок этапа «Предложение»");
 });
+
+// Менеджер видел форму из 40 серых полей (T62, круг 129): кто не меняет, тот читает.
+test("кто не меняет настройки, видит текст, а не серые поля", async () => {
+  const stages = [
+    { funnel: "new_client", stage: "new", default: 15, minutes: 30 },
+    { funnel: "new_client", stage: "offer", default: null, minutes: null },
+  ];
+  net.data = { ...net.data, stages, can_edit: false };
+  await open();
+  expect(document.querySelectorAll("input, select, .actions")).toHaveLength(0);
+  const rows = [...document.querySelectorAll(".settings-row")].map((row) => [
+    row.querySelector("b")?.textContent,
+    row.querySelector("small")?.textContent ?? "",
+  ]);
+  // «По умолчанию» стоит, только когда число другое.
+  expect(rows).toEqual([
+    ["30\u00a0мин", s.defaultValue("15 мин")],
+    [s.noDeadline, ""],
+    ["1,5", ""],
+    ["7", ""],
+    ["90", ""],
+  ]);
+  expect(document.body.textContent).toContain(s.readOnly);
+  expect(document.body.textContent).not.toContain(s.hint);
+});

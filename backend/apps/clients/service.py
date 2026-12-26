@@ -15,7 +15,16 @@ from apps.jobs import service as jobs
 from config.clock import read_day
 from config.edits import merged
 from config.errors import ApiProblem
-from config.text import all_words, alphabet, ascii_digits, fold, number_text, one_line, phone_like
+from config.text import (
+    all_words,
+    alphabet,
+    ascii_digits,
+    either,
+    fold,
+    number_text,
+    one_line,
+    phone_like,
+)
 
 from . import dedup, importer
 from .models import (
@@ -171,6 +180,14 @@ def signed(text: str) -> Exists:
 PICK_ROWS = 8
 
 
+def _like(text: str) -> Q:
+    """Клиент по названию, людям карточки, городу и менеджеру."""
+    found = named(text) | all_words("contact_person", text) | Q(city__folded=text)
+    found |= Q(city=city_name(text) or None)
+    # «Это Айна, директор»: подпись стоит у телефона, а не в карточке (T62, круг 100).
+    return found | all_words("manager_name", text) | all_words("contacts__name", text)
+
+
 def search_clients(
     query: str = "",
     *,
@@ -203,10 +220,7 @@ def search_clients(
     text = one_line(query)
     if text:
         digits = ascii_digits(text)
-        condition = named(text) | all_words("contact_person", text) | Q(city__folded=text)
-        condition |= Q(city=city_name(text) or None)
-        # «Это Айна, директор»: подпись стоит у телефона, а не в карточке (T62, круг 100).
-        condition |= all_words("manager_name", text) | all_words("contacts__name", text)
+        condition = either(text, _like)
         if "@" in text:
             condition |= Q(email__icontains=text)
         phone = phone_like("contacts__phone", text)

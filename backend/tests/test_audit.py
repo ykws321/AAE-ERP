@@ -290,6 +290,8 @@ def test_journal_search_knows_words_names_and_numbers(client, make_user):
     # Сотрудник — имя и фамилия в любом порядке, клиент — без казахских букв.
     assert actions(client, q="абаев тимур") == ["chat.message_sent"]
     assert actions(client, q="уйи нан") == ["orders.paid"]
+    # Раскладку не переключили (D-356): «f,ftd nbveh» — «абаев тимур».
+    assert actions(client, q="f,ftd nbveh") == ["chat.message_sent"]
     # Номер товара равен номеру клиента: журнал их не путает.
     twin = Product.objects.create(pk=cafe.pk, onec_ref="r-t", code="t", name="Мак", name_key="мак",
                                   synced_at=NOW)  # fmt: skip

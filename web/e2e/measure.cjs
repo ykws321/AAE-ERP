@@ -150,6 +150,15 @@ function measure(isPhone) {
       )
     )
       say("слово кода", el, text(el));
+    // Поле записи пустое, а подпись этого не ждала: «№ :», «», «· ·», «()» (T62, круг 129).
+    const bare =
+      words && el.innerText.trim() !== "№"
+        ? /№(?=[\s\u00a0]*([:.,;)·—]|$))|«[\s\u00a0]*»|\([\s\u00a0]*\)|·[\s\u00a0]*(·|$)|^[\s\u00a0]*·|:[\s\u00a0]*[.,;]|,[\s\u00a0]*[,.]|[\s\u00a0][.,](\s|$)|Invalid Date/.exec(
+            el.innerText,
+          )
+        : null;
+    if (bare)
+      say("пустая подпись", el, el.innerText.slice(Math.max(0, bare.index - 40)).slice(0, 90));
     // Слово из букв разорвано посередине: «Менедже р». Почта, адрес и дефис рвутся нарочно.
     for (const node of words && !tiny ? el.childNodes : []) {
       if (node.nodeType !== 3) continue;

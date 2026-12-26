@@ -5,6 +5,7 @@
 const fs = require("fs");
 const path = require("path");
 const { openBrowser } = require("./browser.cjs");
+const { blankAnswers } = require("./blank.cjs");
 const { longAnswers } = require("./long.cjs");
 const { measure } = require("./measure.cjs");
 
@@ -58,7 +59,9 @@ async function bottom(page) {
   await page.locator("button[type=submit]").click();
   await page.locator("main.page").waitFor();
   // AUDIT_LONG=1 — длинные имена и суммы вместо коротких пробных (long.cjs).
-  const longed = process.env.AUDIT_LONG ? await longAnswers(page) : null;
+  // AUDIT_BLANK=<файл схемы> — необязательные поля приходят пустыми (blank.cjs).
+  const { AUDIT_BLANK: schema, AUDIT_LONG: long } = process.env;
+  const longed = schema ? await blankAnswers(page, schema) : long ? await longAnswers(page) : null;
   failures.length = 0;
   const me = await page.evaluate(() => fetch("/api/v1/me").then((answer) => answer.json()));
   const report = [];
@@ -204,7 +207,7 @@ async function bottom(page) {
   const total = report.reduce((sum, item) => sum + item.found.length + item.failures.length, 0);
   console.log(`${role} ${size} ${scheme}: экранов ${report.length}, мест ${total}`);
   console.log(`представлений: ${covered.join(", ")}`);
-  if (longed) console.log(`ответов с длинными данными: ${longed()}`);
+  if (longed) console.log(`ответов с подменой: ${longed()}`);
 })().catch((error) => {
   console.error(String(error).slice(0, 400));
   process.exit(1);

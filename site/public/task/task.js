@@ -155,14 +155,14 @@ $('#addAll').addEventListener('click', (e) => { const n = A.addMany(T[cur].ids);
 const catEl = $('#catalog'), rowsEl = $('#rowsIn'), rowsHl = $('.rows__hl');
 const rowHTML = (id) => { const p = byId[id]; return `<div class="row" data-id="${id}"><button class="row__b" data-open="${id}" data-cur="Открыть" aria-label="Открыть товар: ${esc(p.name)}">${bowl(p)}</button><div class="row__n">${esc(p.name)}<span>${esc(p.note)}</span></div><div class="row__k">${esc(p.pack)} ${p.kg} кг</div><div class="row__p">${money(p.price)}</div><div class="row__t">${p.price == null ? '' : A.total(p) + ' за упаковку'}</div><button class="row__add" data-add="${id}" data-lbl aria-pressed="false" aria-label="В заявку: ${esc(p.name)}">В заявку</button></div>`; };
 function drawRows(first) {
-  const t = T[cur], ok = (p) => !q || (p.name + ' ' + p.note).toLowerCase().includes(q); let html = '';
+  const t = T[cur], ok = (p) => window.SITE.finds(p, q); let html = '';
   if (view === 'task') t.groups.forEach(([g, ids]) => { const l = ids.filter((id) => ok(byId[id])); if (l.length) html += `<h3 class="gh">${esc(g)}</h3>` + l.map(rowHTML).join(''); });
   else Object.entries(CATS).forEach(([c, name]) => { const l = P.filter((p) => p.cat === c && ok(p)); if (l.length) html += `<h3 class="gh">${esc(name)}</h3>` + l.map((p) => rowHTML(p.id)).join(''); });
   rowsEl.innerHTML = html || '<p class="empty">Ничего не найдено. Измените запрос.</p>'; A.sync(); gsap.set(rowsHl, { opacity: 0 });
   if (!first && !reduce) gsap.fromTo($$('.row,.gh', rowsEl), { opacity: 0, y: 22 }, { opacity: 1, y: 0, duration: .5, ease: 'power3.out', stagger: .025, clearProps: 'transform,opacity', onComplete: () => ScrollTrigger.refresh() }); else ScrollTrigger.refresh();
 }
 $$('.seg button').forEach((b) => b.addEventListener('click', () => { if (view === b.dataset.view) return; view = b.dataset.view; catEl.dataset.view = view; $$('.seg button').forEach((x) => x.setAttribute('aria-pressed', String(x === b))); drawRows(); }));
-$('#q').addEventListener('input', (e) => { q = e.target.value.trim().toLowerCase(); drawRows(); });
+$('#q').addEventListener('input', (e) => { q = e.target.value; drawRows(); });
 if (fine && !reduce) { rowsEl.addEventListener('pointerover', (e) => { const r = e.target.closest('.row'); if (r) gsap.to(rowsHl, { y: r.offsetTop, height: r.offsetHeight, opacity: 1, duration: .4, ease: 'power3.out', overwrite: true }); }); $('#rows').addEventListener('pointerleave', () => gsap.to(rowsHl, { opacity: 0, duration: .3, overwrite: true })); }
 
 /* ---------- полоса заявки */

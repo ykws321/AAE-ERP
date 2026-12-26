@@ -41,12 +41,12 @@ async function card(value: object | null, orders: object[] = []) {
 
 test("класс назван словом, рядом сумма за год и первая покупка", async () => {
   const text = await card({ grade: "A", sum: "1250000.00", since: "2019-05-03" });
-  expect(text).toContain("Отгрузки за год: 1 250 000 ₸Класс A: крупныйпокупает с 03.05.2019");
+  expect(text).toContain("Отгрузки за год: 1 250 000 ₸Класс A: крупныйПокупает с 03.05.2019");
 });
 
 test("за год не покупал: класса нет, день первой покупки есть", async () => {
   const text = await card({ grade: null, sum: "0", since: "2019-05-03" });
-  expect(text).toContain("Отгрузки за год: 0 ₸покупает с 03.05.2019");
+  expect(text).toContain("Отгрузки за год: 0 ₸Покупает с 03.05.2019");
   expect(text).not.toContain("Класс");
   expect(document.querySelector(".badge")).toBeNull(); // пустого значка тоже нет
 });

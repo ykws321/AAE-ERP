@@ -45,7 +45,7 @@ from config import files
 from config.bases import Base
 from config.edits import need_seen, stamp
 from config.errors import ApiProblem
-from config.text import all_words, cents, money_text, note_text, one_line, record_number
+from config.text import all_words, cents, either, money_text, note_text, one_line, record_number
 
 from . import render
 from .models import File, Line, Order, OrderSetting, Terms
@@ -2592,8 +2592,14 @@ def _like(text: str, user) -> Q:
     """Заказ по тому, что видно в его строке: клиент, номер, менеджер, адрес доставки, сумма или
     остаток долга. И по телефону клиента — тому, кому открыты клиенты: склад не видит ни
     телефонов, ни сумм и подобрать их поиском не может."""
-    found = clients.named(text, "client__") | staff_named(text, "owner__")
-    found |= all_words("ship_to", text)
+    found = either(
+        text,
+        lambda said: (
+            clients.named(said, "client__")
+            | staff_named(said, "owner__")
+            | all_words("ship_to", said)
+        ),
+    )
     amount = money_text(text) if sees_prices(user) else None
     if amount:  # «пришло 423 550, чей это заказ?» (T62, круг 100)
         found |= Q(total=amount) | Q(left_sum=amount)
@@ -3237,7 +3243,7 @@ def view(user, order: Order) -> dict:
         "owner_id": order.owner_id,
         "price_type_id": order.price_type_id,
         "price_type": order.price_type.label if order.price_type else "",
-        "currency": order.price_type.currency if order.price_type else "",
+        "currency": "KZT",  # заказ всегда в тенге (D-353): и со своей ценой без типа цен
         "deferral_days": order.deferral_days,
         "note": order.note,
         # В поводах проверки и в заметках — лимит, долг и скидка словами: склад их не видит.
@@ -3325,7 +3331,7 @@ def _paper(order: Order) -> dict:
         "manager": person(order.owner),
         "docs": order.docs,
         "deferral_days": order.deferral_days,
-        "currency": order.price_type.currency if order.price_type else "",
+        "currency": "KZT",  # заказ всегда в тенге (D-353): и со своей ценой без типа цен
         "note": order.note,
         "ship_on": order.ship_on,
         "ship_way": order.ship_way,

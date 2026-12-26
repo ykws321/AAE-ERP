@@ -1770,6 +1770,16 @@ p.note {
   justify-content: flex-end;
   padding-top: 8px;
 }
+/* Ошибка кнопки стоит своей строкой над рядом: внутри ряда она сжимала «Клиенту сообщили» в 2
+   строки (T62, круг 129). */
+.actions:has(> p.error) {
+  flex-wrap: wrap;
+}
+.actions > p.error {
+  flex: 1 1 100%;
+  order: -1;
+  max-width: none;
+}
 /* Кнопки 1 ряда одной высоты: верхний отступ главной кнопки растягивал соседнюю. */
 .actions > .primary {
   margin-top: 0;
@@ -6301,6 +6311,10 @@ p.order-debt .muted {
 }
 .settings-row.rhythm-row {
   grid-template-columns: minmax(0, 1fr) 96px;
+}
+/* Настройка для чтения: название слева, значение справа. */
+.settings-row.read {
+  grid-template-columns: minmax(0, 1fr) auto;
 }
 /* План месяца (S53): сумма в 9 цифр видна целиком. */
 .settings-row.plan-row {

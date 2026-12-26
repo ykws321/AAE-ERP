@@ -185,6 +185,9 @@ def test_signs_the_font_has_not_do_not_become_boxes():
         assert printing.drawn(raw) == seen, raw
     import pypdf
 
+    # Город стоит через запятую: «Кафе «Арай» Алматы» читалось как 1 название (T62, круг 129).
+    assert "Клиент: Проба, Алматы" in pages(order_files.picking_pdf(paper(1)))[0]
+    assert "Клиент: Проба\n" in pages(order_files.picking_pdf(paper(1, city="")))[0]
     names = {"client": "Айгуль 🌸 Кафе", "manager": "Дана 🙂"}
     for make in (order_files.order_pdf, order_files.picking_pdf):
         text = pages(make(paper(1, **names)))[0]

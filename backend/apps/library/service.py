@@ -23,7 +23,7 @@ from apps.jobs import service as jobs
 from config.clock import read_day
 from config.edits import merged
 from config.errors import ApiProblem
-from config.text import one_line
+from config.text import either, one_line
 
 from . import text as texts
 from .models import LibraryFile, Wanted
@@ -273,6 +273,20 @@ def bare_count() -> int:
     return _bare().count()
 
 
+def _like(text: str) -> Q:
+    """Файл, где есть каждое слово: в названии, имени файла, заметке, товаре или тексте (S74)."""
+    found = Q()
+    for word in text.split()[:6]:
+        found &= (
+            Q(title__folded=word)
+            | Q(name__folded=word)
+            | Q(note__folded=word)
+            | Q(products__name__folded=word)
+            | Q(text__folded=word)
+        )
+    return found
+
+
 def search(query: str = "", kind: str = "", *, archived: bool = False, due: bool = False,
            bare: bool = False, offset: int = 0,
            limit: int = PAGE) -> tuple[list[LibraryFile], int]:  # fmt: skip
@@ -288,16 +302,7 @@ def search(query: str = "", kind: str = "", *, archived: bool = False, due: bool
         rows = rows.filter(kind=kind)
     text = one_line(query)
     if text:
-        found = Q()
-        for word in text.split()[:6]:
-            found &= (
-                Q(title__folded=word)
-                | Q(name__folded=word)
-                | Q(note__folded=word)
-                | Q(products__name__folded=word)
-                | Q(text__folded=word)  # текст файла (S74)
-            )
-        rows = rows.filter(found).distinct()
+        rows = rows.filter(either(text, _like)).distinct()
     total = rows.count()
     # Текст файла в список не идёт: только его длина (S74).
     rows = rows.defer("text").annotate(text_chars=Length("text"))

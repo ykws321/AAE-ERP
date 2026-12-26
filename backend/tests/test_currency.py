@@ -6,18 +6,21 @@ from datetime import date
 from decimal import Decimal
 
 import pytest
+from django.utils import timezone
 
 from apps.agent import service as agent
 from apps.catalog import service as catalog
 from apps.catalog.models import Price, PriceType, Product
+from apps.orders import render
 from apps.orders import service as orders
-from apps.orders.models import Line
+from apps.orders.models import Line, Order
 from apps.pricelists import service as pricelists
 from apps.website import service as website
 from apps.website.models import Site
 
 from .conftest import do_login, post_json
 from .test_orders import cafe, kinds, people, shop, terms  # noqa: F401
+from .test_printing import pages
 from .test_tech_cards import economics, make_card
 
 API = "/api/v1/orders"
@@ -131,3 +134,20 @@ def test_price_list_with_a_foreign_type_is_accepted(client, shop, dollars, peopl
     body = {**pricelists.DEFAULT_SPEC, "price_types": [dollars.pk]}
     answer = post_json(client, "/api/v1/prices/preview", body)
     assert answer.status_code == 200, answer.content
+
+
+def test_sums_without_a_price_type_are_printed_in_tenge(client, people, cafe, shop, kinds):  # noqa: F811
+    """Менеджер ставит свою цену, типа цен у заказа нет: копия заказа печатала «117 000» без «₸»
+    (T62, круг 129). У типа цен без валюты в 1С то же самое выходило в прайсе."""
+    order = Order.objects.create(client=cafe, owner=people["manager"], total=Decimal("117000"),
+                                 stage_at=timezone.now())  # fmt: skip
+    Line.objects.create(order=order, product=shop["glaze"], position=1, name="Глазурь",
+                        quantity=30, price=Decimal("3900"), amount=Decimal("117000"))  # fmt: skip
+    assert order.price_type is None
+    text = pages(render.order_pdf(orders._paper(order)))[0]
+    assert text.count("₸") == 3 and "117\xa0000\xa0₸" in text.replace(" ", "\xa0")
+    assert orders.view(people["manager"], order)["currency"] == "KZT"
+
+    rows = {catalog.PRICE_TYPES: [{"Ref_Key": "pt-none", "Description": "Без валюты"}]}
+    catalog.rebuild(lambda name, base="main": rows.get(name, []) if base == "main" else [])
+    assert PriceType.objects.get(onec_ref="pt-none").currency == "KZT"

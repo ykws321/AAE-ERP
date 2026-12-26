@@ -7,6 +7,7 @@
 // node e2e/doors.cjs <адрес> <почта> <файл пароля> <папка> <ШxВ> [light|dark] [разделы]
 const fs = require("fs");
 const path = require("path");
+const { blankAnswers } = require("./blank.cjs");
 const { openBrowser, watchAnswers } = require("./browser.cjs");
 const { measure } = require("./measure.cjs");
 
@@ -46,6 +47,8 @@ const DOORS = "button, select:not(form *), input[type=checkbox]:not(form *)";
     if (!QUEUED.test(request.url())) stopped += 1;
     return route.abort();
   });
+  // AUDIT_BLANK=<файл схемы> — необязательные поля приходят пустыми (blank.cjs).
+  if (process.env.AUDIT_BLANK) await blankAnswers(page, process.env.AUDIT_BLANK);
   // Чтение, на которое у роли нет права: кнопка или поиск есть, а данных за ними не будет.
   const closed = new Set();
   let trailNow = "";

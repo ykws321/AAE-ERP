@@ -9,7 +9,7 @@ from ninja import Query, Router, Schema
 from apps.accounts.models import Role
 from apps.accounts.permissions import require_section
 from config.clock import Day
-from config.text import alphabet, record_number
+from config.text import alphabet, either, record_number
 
 from . import service
 from .models import AuditLog
@@ -150,7 +150,7 @@ def _search(text: str, actions: str, user) -> Q:
         | Q(action__icontains=text)
         | Q(actor_email__icontains=text)
         | Q(data__icontains=text)
-        | service.matching(text, user)
+        | either(text, lambda said: service.matching(said, user))
     )
 
 

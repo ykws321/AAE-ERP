@@ -99,11 +99,12 @@ def picking_pdf(paper: dict) -> bytes:
     for line in paper["lines"]:
         rows.append([str(line["position"]), line["code"], line["name"], _quantity(line), ""])
     table, wide = printing.table(rows, grow=2, box=4)
+    where = [part for part in (paper["client"], paper["city"]) if part]
     story = [
         Paragraph(printing.COMPANY, look["small"]),
         Paragraph(printing.esc(title), look["title"]),
         Paragraph(printing.esc(DOCS.get(paper["docs"], "")), look["head"]),
-        Paragraph(printing.esc(f"Клиент: {paper['client']} {paper['city']}".strip()), look["text"]),
+        Paragraph(printing.esc(f"Клиент: {', '.join(where)}"), look["text"]),
         # Со временем: состав сменили в тот же день — видно, какой из 2 листов свежий (D-307).
         Paragraph(f"Распечатан {paper['made_at']:%d.%m.%Y в %H:%M}", look["small"]),
     ]

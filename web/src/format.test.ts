@@ -4,6 +4,7 @@ import {
   cleanNumber,
   clockOptions,
   fold,
+  otherLayout,
   says,
   formatCount,
   formatDecimal,
@@ -432,6 +433,11 @@ test("поиск на экране: слова в любом порядке, к�
   expect(says("Тангы нан", "таңғы")).toBe(true);
   expect(says("Глазурь белая", "глазурь соль")).toBe(false);
   expect(says("Глазурь", "  ")).toBe(true);
+  // Набрали не в той раскладке (D-356): «ukfpehm» — «глазурь», «ЫФМФЕ» — «savat».
+  expect(says("Глазурь белая", "ukfpehm <tkfz")).toBe(true);
+  expect(says("Пудра нетающая Savat", "ЫФМФЕ")).toBe(true);
+  // Короткое слово не меняем: «gel» стало бы «пуд» и нашло пудру.
+  expect(says("Пудра нетающая", "gel")).toBe(false);
 });
 
 describe("fold", () => {
@@ -499,4 +505,14 @@ test("номер документа 1С — как на бумаге, без н�
   texts.push(t.payments.waybill(n), t.payments.bill(n), t.payments.found(n));
   texts.push(t.payments.onecPay(n, "", "", ""), t.clients.acts.status.done(n));
   expect(texts.filter((text) => !/(?<!\d)4772/.test(text))).toEqual([]);
+});
+
+test("текст в другой раскладке", () => {
+  expect(otherLayout("vfrf")).toBe("мака");
+  expect(otherLayout("[kt,")).toBe("хлеб"); // на латинице тут 2 буквы и 2 знака
+  expect(otherLayout("{KT< He;tq")).toBe("хлеб ружей");
+  expect(otherLayout("Ифкн Сфддуифге")).toBe("bary callebaut");
+  // Буквы обоих видов, число, короткое слово и пустая строка остаются как есть.
+  for (const kept of ["какао Barry", "8 700 123 45 67", "gel", "сок", "", "  "])
+    expect(otherLayout(kept)).toBe("");
 });

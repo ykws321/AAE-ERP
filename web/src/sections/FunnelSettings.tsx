@@ -69,6 +69,20 @@ function fault(rows: Row[], rhythm: Record<string, string>, limits: Settings["li
   return "";
 }
 
+// Кто настройки не меняет, читает текст: серые поля обещали бы правку. «По умолчанию» стоит рядом,
+// только когда число другое (T62, круг 129).
+function ReadRow({ name, value, usual }: { name: string; value: string; usual: string }) {
+  return (
+    <div className="settings-row read">
+      <span>
+        {name}
+        {value !== usual && <small>{s.defaultValue(usual)}</small>}
+      </span>
+      <b className="num">{value}</b>
+    </div>
+  );
+}
+
 // Настройки воронок без программиста: сроки этапов и параметры ритма (S24).
 export default function FunnelSettings({ onClose }: { onClose: () => void }) {
   const [data, setData] = useState<Settings | null>(null);
@@ -136,7 +150,7 @@ export default function FunnelSettings({ onClose }: { onClose: () => void }) {
   const funnels = [...new Set(rows.map((row) => row.funnel))];
   return (
     <Modal title={s.title} onClose={onClose} wide sticky>
-      <p className="muted">{s.hint}</p>
+      {(edit || !data) && <p className="muted">{s.hint}</p>}
       {!data && <Reading error={error} onRetry={retry} />}
       {!edit && data && <p className="muted">{s.readOnly}</p>}
       {data && (
@@ -147,7 +161,14 @@ export default function FunnelSettings({ onClose }: { onClose: () => void }) {
               <div className="settings-funnel" key={funnel}>
                 <h4>{t.dealFunnels[funnel] ?? funnel}</h4>
                 {rows.map((row, index) =>
-                  row.funnel !== funnel ? null : (
+                  row.funnel !== funnel ? null : !edit ? (
+                    <ReadRow
+                      key={`${row.funnel}-${row.stage}`}
+                      name={stageName(row.funnel, row.stage)}
+                      value={termText(data.stages[index].minutes)}
+                      usual={termText(row.default)}
+                    />
+                  ) : (
                     <label className="settings-row" key={`${row.funnel}-${row.stage}`}>
                       <span>
                         {stageName(row.funnel, row.stage)}
@@ -156,7 +177,6 @@ export default function FunnelSettings({ onClose }: { onClose: () => void }) {
                       <input
                         className="num"
                         inputMode="decimal"
-                        disabled={!edit}
                         placeholder={s.noDeadline}
                         aria-label={s.termOf(...placeOf(row))}
                         value={row.value}
@@ -171,7 +191,6 @@ export default function FunnelSettings({ onClose }: { onClose: () => void }) {
                         }
                       />
                       <select
-                        disabled={!edit}
                         aria-label={s.unitOf(...placeOf(row))}
                         value={row.unit}
                         onChange={(event) =>
@@ -196,21 +215,29 @@ export default function FunnelSettings({ onClose }: { onClose: () => void }) {
           </section>
           <section className="card-part">
             <h3>{s.rhythm}</h3>
-            {Object.keys(rhythm).map((key) => (
-              <label className="settings-row rhythm-row" key={key}>
-                <span>
-                  {t.rhythmFields[key] ?? key}
-                  <small>{rhythmHint(data, key)}</small>
-                </span>
-                <input
-                  className="num"
-                  inputMode="decimal"
-                  disabled={!edit}
+            {Object.keys(rhythm).map((key) =>
+              !edit ? (
+                <ReadRow
+                  key={key}
+                  name={t.rhythmFields[key] ?? key}
                   value={rhythm[key]}
-                  onChange={(event) => setRhythm({ ...rhythm, [key]: event.target.value })}
+                  usual={shown(data.rhythm_default[key])}
                 />
-              </label>
-            ))}
+              ) : (
+                <label className="settings-row rhythm-row" key={key}>
+                  <span>
+                    {t.rhythmFields[key] ?? key}
+                    <small>{rhythmHint(data, key)}</small>
+                  </span>
+                  <input
+                    className="num"
+                    inputMode="decimal"
+                    value={rhythm[key]}
+                    onChange={(event) => setRhythm({ ...rhythm, [key]: event.target.value })}
+                  />
+                </label>
+              ),
+            )}
           </section>
         </div>
       )}
