@@ -30,7 +30,7 @@ export function showInWindow(line: HTMLElement | null, page = false) {
   const body = line?.closest<HTMLElement>(".modal-body");
   if (!line || (!body && !page)) return;
   if (!body) {
-    line.style.scrollMarginBottom = `${roomBelow(line)}px`;
+    line.style.scrollMarginBottom = `${roomBelow(line) + heldBelow()}px`;
     line.scrollIntoView({ block: "nearest" });
     return;
   }
@@ -43,6 +43,13 @@ export function showInWindow(line: HTMLElement | null, page = false) {
   const next = bars.includes(line.nextElementSibling as HTMLElement) ? 0 : roomBelow(line);
   line.style.scrollMarginBottom = `${height + 12 + next}px`;
   line.scrollIntoView({ block: "nearest" });
+}
+
+// Полоса выбранных строк («Написать первым: 1») висит над низом страницы и закрывала кнопку,
+// которую просят нажать ещё раз (T62, круг 141). 24 — её отступ от края и зазор над ней.
+function heldBelow(): number {
+  const bar = document.querySelector<HTMLElement>("main .pick-bar");
+  return bar ? bar.offsetHeight + 24 : 0;
 }
 
 // «Нажмите ещё раз», а сама кнопка стоит под этой строкой: ошибка сдвигала её за край экрана

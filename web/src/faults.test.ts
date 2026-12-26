@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-// Сбой экрана виден владельцу платформы (T92, D-365): 1 строка на сбой, место словами экрана.
+// Сбой CRM виден владельцу платформы (T92, T100, D-365): 1 строка на сбой, место словами экрана.
 import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
 import type { Root } from "react-dom/client";
@@ -123,6 +123,7 @@ test("консоль: место, счёт, кто и причина; сбой �
     items: [
       { ...row, place: "clients/list", build: MINE, last_by: "Проба Менеджер" },
       { ...row, place: "", build: "/assets/index-old.js", times: 1, last_by: "" },
+      { ...row, place: "server", build: "", cause: "GET orders · ValueError", last_by: "" },
     ],
   };
   root = createRoot(document.body.appendChild(document.createElement("div")));
@@ -147,6 +148,9 @@ test("консоль: место, счёт, кто и причина; сбой �
   expect(rows[1].lines[1]).toBe(t.fell.cause("x is not a function"));
   expect(rows[1].badge.textContent).toBe(t.console.screenOld);
   expect(rows[1].badge.className).toBe("badge");
+  // Сбой сервера: версии экрана нет, и метка «Прежняя версия» была бы неправдой.
+  expect(rows[2].place).toBe(t.fell.places.server);
+  expect(rows[2].badge).toBeNull();
   expect(block.textContent).not.toContain(t.console.screensNone);
 });
 
