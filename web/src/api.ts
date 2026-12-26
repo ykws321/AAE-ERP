@@ -1,4 +1,5 @@
 // Запросы к серверу. Сессия хранится в cookie. Каждый POST несёт токен CSRF.
+import { learnClock } from "./clock";
 import { forgetTyped } from "./typed";
 
 export type Me = {
@@ -93,12 +94,14 @@ async function ask(path: string, init: Call = {}): Promise<Answer> {
     }, HUSH_MS);
   };
   watch();
+  const sent = Date.now();
   try {
     const response = await fetch(path, {
       credentials: "same-origin",
       ...init,
       signal: stop.signal,
     });
+    learnClock(response.headers?.get("Date"), sent);
     limit = PROBE_FILE_MS; // большой список занимает канал так же, как файл
     const data = await bodyOf(response, init.file);
     // «Успех» без данных CRM: ответила страница роутера или прокси.
@@ -326,6 +329,13 @@ export async function upload<T>(
   fields: Record<string, string> = {},
 ): Promise<T> {
   if (file.size > UPLOAD_MAX) throw new ApiError(413, "file_too_big");
+  // Файл поправили в Excel после выбора: браузер его больше не отдаёт, и отказ выглядел как
+  // обрыв связи — «проверьте сеть», сколько ни нажимай (T62, круг 112).
+  try {
+    await file.slice(0, 1).arrayBuffer();
+  } catch {
+    throw new ApiError(422, "file_changed");
+  }
   const form = new FormData();
   form.append("file", file);
   for (const [name, value] of Object.entries(fields)) form.append(name, value);

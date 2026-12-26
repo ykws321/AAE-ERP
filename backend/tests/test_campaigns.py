@@ -698,6 +698,9 @@ def test_mailbox_campaign_needs_a_subject_and_sends_a_letter(client, people, noo
     assert {(row["id"], row["kind"]) for row in setup["channels"]} == {(box.pk, "email")}
     answer = post_json(client, URL, body(box))
     assert (answer.status_code, answer.json()) == (422, {"error": "subject_required"})
+    # Тема длиннее поля не режется молча: письмо ушло бы с обрывком (D-352).
+    answer = post_json(client, URL, body(box, subject="Т" * 161))
+    assert (answer.status_code, answer.json()) == (422, {"error": "too_long"})
     made = post_json(client, URL, body(box, subject="  Новая  глазурь в наличии ")).json()
     assert (made["subject"], made["channel_kind"]) == ("Новая глазурь в наличии", "email")
     post_json(client, f"{URL}/{made['id']}/launch")

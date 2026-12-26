@@ -9,14 +9,15 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
-import type { ComponentProps, CSSProperties, ReactNode } from "react";
+import type { ChangeEvent, ComponentProps, CSSProperties, ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { CircleHelp, Ellipsis, Eye, EyeOff, Link, X } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import { splitActions } from "./actions";
 import { askFirst, setAsker } from "./ask";
 import type { Question } from "./ask";
-import { formatCount, formatMoment, groupSum } from "./format";
+import { textLimit } from "./compose";
+import { DAY_FIRST, DAY_LAST, formatCount, formatMoment, groupSum, wholeDay } from "./format";
 import { Guard } from "./Guard";
 import { isFinal, LIST_MAX, usePhone, usePickedInView, useRoom } from "./hooks";
 import type { Searched } from "./hooks";
@@ -27,9 +28,11 @@ import { copyText } from "./messages";
 import { MenuCodes, OnecSince, OpenSection, PageHeading } from "./nav";
 import { cardLink, useLayer } from "./place";
 import type { Card } from "./place";
+import { foreignText } from "./prices";
 import { t } from "./strings";
 import { tileColumns } from "./tiles";
-import { forgetWindow, hasTyped, noteField } from "./typed";
+import type { PriceKind } from "./types";
+import { forgetWindow, hasTyped, holdWindow, noteField } from "./typed";
 import { showInWindow, startFocus } from "./windowFocus";
 
 // Заголовок страницы: каркас знает представление и раздел, раздел только ставит место.
@@ -100,21 +103,38 @@ export function StageBoard(props: { label: string; columns: StageColumn[] }) {
   );
 }
 
+// Кнопка конца списка, одна на все разделы. Строки не пришли — кнопка говорит это и повторяет:
+// раньше вверху экрана стояла ошибка, а кнопка писала «Загрузка…» без конца (T62, круг 123).
+export function MoreButton(props: { busy?: boolean; failed?: boolean; onMore: () => void }) {
+  const { busy = false, failed = false } = props;
+  return (
+    <button className="ghost more" type="button" disabled={busy} onClick={props.onMore}>
+      {busy ? t.loading : failed ? t.moreFailed : t.more}
+    </button>
+  );
+}
+
 // Конец списка (T62): строк больше, чем показано, — «Показать ещё». Предел выбран — совет искать.
+// error и onRetry — отказ чтения этого списка: без них кнопка писала «Загрузка…» без конца.
 export function ListMore(props: {
   shown: number;
   total: number;
   size: number;
   onMore: () => void;
+  error: string;
+  onRetry: () => void;
 }) {
-  const { shown, total, size } = props;
+  const { shown, total, size, error } = props;
   if (shown >= total) return null;
   if (size >= LIST_MAX) return <p className="muted num">{t.listEnd(shown, total)}</p>;
-  const reading = shown < size;
+  const waits = shown < size;
+  const failed = waits && error !== "";
   return (
-    <button className="ghost more" type="button" disabled={reading} onClick={props.onMore}>
-      {reading ? t.loading : t.more}
-    </button>
+    <MoreButton
+      busy={waits && !failed}
+      failed={failed}
+      onMore={failed ? props.onRetry : props.onMore}
+    />
   );
 }
 
@@ -388,6 +408,8 @@ export function Modal(props: {
   card?: Card;
   // Окно, которое сохраняет само: закрытие ждёт ответ. false — не сохранилось, окно остаётся.
   beforeClose?: () => Promise<boolean>;
+  // Список, который человек собрал нажатиями, отличается от записанного: окно спросит (D-351).
+  unsaved?: boolean;
   children: ReactNode;
 }) {
   const box = useRef<HTMLDialogElement>(null);
@@ -408,6 +430,8 @@ export function Modal(props: {
     const dialog = box.current;
     return () => forgetWindow(dialog);
   }, []);
+  const unsaved = props.unsaved ?? false;
+  useEffect(() => holdWindow(box.current, unsaved), [unsaved]);
 
   // Окно с автосохранением ждёт запись, окно с набранным текстом спрашивает (D-210).
   async function leave() {
@@ -624,6 +648,28 @@ export function KeptOption(props: {
   );
 }
 
+// Почему типа цен нет в выборе: он не в тенге (D-353). Молчащий список выглядел бы сбоем обмена.
+// bare — типы без НДС: агент и сайт о НДС не говорят, такую цену называет менеджер (D-354).
+export function ForeignTypes(props: { rows?: PriceKind[]; bare?: string[] }) {
+  const text = foreignText(props.rows);
+  const bare = props.bare ?? [];
+  return (
+    <>
+      {text && <small className="form-hint">{text}</small>}
+      {bare.length > 0 && <small className="form-hint">{t.bareTypes(bare)}</small>}
+    </>
+  );
+}
+
+// Кому отдать работу. Кто в отпуске, стоит в списке, но не выбирается: сервер ответит отказом.
+export function PeopleOptions(props: { people: { id: number; name: string; away?: boolean }[] }) {
+  return props.people.map((person) => (
+    <option key={person.id} value={person.id} disabled={person.away}>
+      {person.away ? t.personAway(person.name) : person.name}
+    </option>
+  ));
+}
+
 // Строка с товаром, которого в каталоге больше нет: его сняли в 1С или он стал копией. Отказ
 // сервера говорил «Уберите строку», а какую — экран не показывал (T62, круг 60).
 export function GoneProduct() {
@@ -707,7 +753,9 @@ export function NoteLine({ note }: { note: Note }) {
   );
 }
 
-// Поле суммы: пока человек не печатает, разряды разделены — «5 000 000», а не «5000000».
+// Поле суммы: разряды разделены — «5 000 000», а не «5000000». Вход в поле текст не меняет: пробелы
+// убирались, выделение пропадало, и Tab с набором «7000000» давал 50 000 007 000 000 (T62, круг 111).
+// Печатает человек — стоит то, что он набрал; ушёл из поля — разряды расставлены заново.
 export function MoneyInput({
   value,
   onChange,
@@ -716,17 +764,44 @@ export function MoneyInput({
   value: string;
   onChange: (value: string) => void;
 }) {
-  const [typing, setTyping] = useState(false);
+  const [typed, setTyped] = useState<string | null>(null);
+  const plain = (text: string) => text.replace(/\s/g, "");
   return (
     <input
       className="num"
       inputMode="decimal"
       autoComplete="off"
       {...rest}
-      value={typing ? value : groupSum(value)}
-      onFocus={() => setTyping(true)}
-      onBlur={() => setTyping(false)}
-      onChange={(event) => onChange(event.target.value)}
+      // Экран поставил своё число (сохранил, отменил) — видно его, а не набранное раньше.
+      value={typed !== null && plain(typed) === value ? typed : groupSum(value)}
+      onBlur={() => setTyped(null)}
+      // Для человека сумма — 1 слово, а браузер выделял 3 цифры между пробелами.
+      onDoubleClick={(event) => event.currentTarget.select()}
+      onChange={(event) => {
+        setTyped(event.target.value);
+        onChange(plain(event.target.value));
+      }}
+    />
+  );
+}
+
+// Файл в окне с кнопкой отправки. Тот же файл после правки в Excel браузер новым не считает и о
+// выборе молчит: поэтому выбор открыли — прежний файл снят (T62, круг 112).
+export function FilePick(props: {
+  accept: string;
+  required?: boolean;
+  onPick: (file: File | null) => void;
+}) {
+  return (
+    <input
+      type="file"
+      accept={props.accept}
+      required={props.required}
+      onClick={(event) => {
+        event.currentTarget.value = "";
+        props.onPick(null);
+      }}
+      onChange={(event) => props.onPick(event.target.files?.[0] ?? null)}
     />
   );
 }
@@ -828,6 +903,39 @@ export function SearchCut({ search, limit }: { search: Searched<unknown>; limit:
 }
 
 // Поле пароля с кнопкой «показать». Человек видит, что он ввёл.
+// Дата периода: список читается сразу, без кнопки. Пока человек печатает, поле держит его цифры:
+// журнал спрашивал данные на каждой цифре года, а «Оплаты» сбивали месяц — 12.01 вставало как
+// 12.12 (T62, круг 111). Наверх идёт целая дата или пустое поле, недописанная — нет.
+export function DayField(props: {
+  label: string;
+  value: string;
+  onChange: (day: string) => void;
+  min?: string;
+  max?: string;
+}) {
+  const [typed, setTyped] = useState<string | null>(null);
+  return (
+    <label className="day-field">
+      <span>{props.label}</span>
+      <input
+        type="date"
+        min={props.min || DAY_FIRST}
+        max={props.max || DAY_LAST}
+        value={typed ?? props.value}
+        onChange={(event) => {
+          const day = event.target.value;
+          setTyped(day);
+          if (day ? wholeDay(day) : !event.target.validity.badInput) props.onChange(day);
+        }}
+        onBlur={(event) => {
+          setTyped(null);
+          event.target.value = props.value;
+        }}
+      />
+    </label>
+  );
+}
+
 export function PasswordField(props: {
   label: string;
   value: string;
@@ -862,6 +970,54 @@ export function PasswordField(props: {
   );
 }
 
+// Слова для подсказки: поле называет их через list. Своё слово тоже можно набрать.
+export function WordList({ id, words }: { id: string; words: string[] }) {
+  return (
+    <datalist id={id}>
+      {words.map((word) => (
+        <option key={word} value={word} />
+      ))}
+    </datalist>
+  );
+}
+
+// Текст с пределом (D-352). Своё maxLength браузер выполняет молча: конец вставленного текста
+// пропадает, и клиенту ушёл бы обрывок. Здесь лишнее остаётся в поле, счётчик краснеет, а форма
+// не отправляется. Предел считает и сервер: знаки, а не пары кодов, без пробелов по краям.
+type LongTextProps = Omit<ComponentProps<"textarea">, "maxLength" | "value" | "onChange"> & {
+  limit: number;
+  value: string;
+  onChange: (event: ChangeEvent<HTMLTextAreaElement | HTMLInputElement>) => void;
+  // Поле в 1 строку: тема письма, адрес доставки.
+  line?: boolean;
+  list?: string;
+};
+export function LongText({ limit, line, list, rows, ...rest }: LongTextProps) {
+  const box = useRef<HTMLTextAreaElement & HTMLInputElement>(null);
+  const id = useId();
+  const length = [...rest.value.trim()].length;
+  const { show, over } = textLimit(length, limit);
+  const text = over > 0 ? t.textOver(limit, over) : "";
+  useLayoutEffect(() => box.current?.setCustomValidity(text), [text]);
+  const field = {
+    ...(rest as ComponentProps<"input"> & ComponentProps<"textarea">),
+    ref: box,
+    "aria-invalid": over > 0 || undefined,
+    "aria-describedby": show ? id : rest["aria-describedby"],
+  };
+  return (
+    <>
+      {line ? <input type="text" list={list} {...field} /> : <textarea rows={rows} {...field} />}
+      {show && (
+        <small id={id} className={over > 0 ? "text-limit over" : "text-limit"}>
+          {over > 0 && <span role="alert">{text}</span>}
+          <span className="num">{t.chat.textCount(length, limit)}</span>
+        </small>
+      )}
+    </>
+  );
+}
+
 export function TextField(props: {
   label: string;
   value: string;
@@ -871,13 +1027,21 @@ export function TextField(props: {
   // Клавиатура телефона: цифры для БИН, адрес для сайта.
   inputMode?: "numeric" | "url";
   required?: boolean;
+  // Границы даты.
+  min?: string;
+  max?: string;
   hint?: string;
+  // Имя списка подсказок WordList.
+  list?: string;
 }) {
   return (
     <label className="field">
       {props.label}
       <input
         type={props.type ?? "text"}
+        list={props.list}
+        min={props.min}
+        max={props.max}
         autoComplete={props.autoComplete ?? "off"}
         inputMode={props.inputMode}
         required={props.required}

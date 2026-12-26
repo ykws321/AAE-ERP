@@ -4,15 +4,19 @@ import { askFirst } from "../ask";
 import { getJson, isChanged, postJson } from "../api";
 import {
   firstDay,
+  gridFault,
   gridPeriod,
+  idleRule,
+  monthSpans,
   monthText,
   newRule,
   parseSteps,
   ruleBody,
+  ruleLines,
   shownRule,
   withKind,
 } from "../bonus";
-import { DOT, formatMoney } from "../format";
+import { DAY_FIRST, DAY_LAST, DOT, formatMoney } from "../format";
 import { freshText, problemText, useAgain } from "../hooks";
 import { useStep } from "../place";
 import { t } from "../strings";
@@ -38,17 +42,12 @@ function Choice<T extends string>(props: {
   value: T;
   options: readonly T[];
   names: Record<string, string>;
-  disabled: boolean;
   onChange: (value: T) => void;
 }) {
   return (
     <label className="field">
       <span>{props.label}</span>
-      <select
-        value={props.value}
-        disabled={props.disabled}
-        onChange={(event) => props.onChange(event.target.value as T)}
-      >
+      <select value={props.value} onChange={(event) => props.onChange(event.target.value as T)}>
         {props.options.map((option) => (
           <option key={option} value={option}>
             {props.names[option]}
@@ -62,7 +61,6 @@ function Choice<T extends string>(props: {
 function NumberField(props: {
   label: string;
   value: string | undefined;
-  disabled: boolean;
   onChange: (value: string) => void;
 }) {
   return (
@@ -71,7 +69,6 @@ function NumberField(props: {
       <input
         className="num"
         inputMode="decimal"
-        disabled={props.disabled}
         value={props.value ?? ""}
         onChange={(event) => props.onChange(event.target.value)}
       />
@@ -84,11 +81,10 @@ function RuleCard(props: {
   rule: BonusRule;
   number: number;
   people: Grids["people"];
-  edit: boolean;
   onChange: (rule: BonusRule) => void;
   onRemove: () => void;
 }) {
-  const { rule, edit } = props;
+  const { rule } = props;
   const set = (patch: Partial<BonusRule>) => props.onChange({ ...rule, ...patch });
   const rates = rule.rates ?? {};
   // Отключённый виден там, где он уже стоит: его ставку можно убрать, новую — не поставить (T62).
@@ -102,11 +98,9 @@ function RuleCard(props: {
     <section className="card-part bonus-rule">
       <div className="bonus-rule-head">
         <h3>{b.rule(props.number)}</h3>
-        {edit && (
-          <button type="button" className="ghost compact" onClick={props.onRemove}>
-            {b.removeRule}
-          </button>
-        )}
+        <button type="button" className="ghost compact" onClick={props.onRemove}>
+          {b.removeRule}
+        </button>
       </div>
       <div className="bonus-fields">
         <label className="field">
@@ -114,7 +108,6 @@ function RuleCard(props: {
           <input
             value={rule.name}
             maxLength={80}
-            disabled={!edit}
             onChange={(event) => set({ name: event.target.value })}
           />
         </label>
@@ -123,7 +116,6 @@ function RuleCard(props: {
           value={rule.kind}
           options={KINDS}
           names={b.kinds}
-          disabled={!edit}
           onChange={(kind) => props.onChange(withKind(rule, kind))}
         />
         <Choice
@@ -131,7 +123,6 @@ function RuleCard(props: {
           value={rule.base}
           options={BASES}
           names={b.bases}
-          disabled={!edit}
           onChange={(base) => set({ base })}
         />
         {rule.kind === "percent" && (
@@ -141,19 +132,12 @@ function RuleCard(props: {
               value={rule.scope ?? "own"}
               options={["own", "company"] as const}
               names={b.scopes}
-              disabled={!edit}
               onChange={(scope) => set({ scope })}
             />
-            <NumberField
-              label={b.rate}
-              value={rule.rate}
-              disabled={!edit}
-              onChange={(rate) => set({ rate })}
-            />
+            <NumberField label={b.rate} value={rule.rate} onChange={(rate) => set({ rate })} />
             <NumberField
               label={b.threshold}
               value={rule.threshold}
-              disabled={!edit}
               onChange={(threshold) => set({ threshold })}
             />
           </>
@@ -165,7 +149,6 @@ function RuleCard(props: {
               value={rule.unit ?? "month"}
               options={["month", "order"] as const}
               names={b.units}
-              disabled={!edit}
               onChange={(unit) => set({ unit })}
             />
             <Choice
@@ -173,7 +156,6 @@ function RuleCard(props: {
               value={rule.value ?? "percent"}
               options={["percent", "amount"] as const}
               names={b.values}
-              disabled={!edit}
               onChange={(value) => set({ value })}
             />
             <label className="field">
@@ -181,7 +163,6 @@ function RuleCard(props: {
               <input
                 className="num"
                 inputMode="decimal"
-                disabled={!edit}
                 value={(rule.steps ?? []).join("/")}
                 onChange={(event) => set({ steps: parseSteps(event.target.value) })}
               />
@@ -195,35 +176,22 @@ function RuleCard(props: {
               value={rule.event ?? "new_client"}
               options={["new_client", "order"] as const}
               names={b.events}
-              disabled={!edit}
               onChange={(event) => set({ event })}
             />
             <NumberField
               label={b.amount}
               value={rule.amount}
-              disabled={!edit}
               onChange={(amount) => set({ amount })}
             />
           </>
         )}
-        <NumberField
-          label={b.gate}
-          value={rule.gate}
-          disabled={!edit}
-          onChange={(gate) => set({ gate })}
-        />
-        <NumberField
-          label={b.cap}
-          value={rule.cap}
-          disabled={!edit}
-          onChange={(cap) => set({ cap })}
-        />
+        <NumberField label={b.gate} value={rule.gate} onChange={(gate) => set({ gate })} />
+        <NumberField label={b.cap} value={rule.cap} onChange={(cap) => set({ cap })} />
         <Choice
           label={b.who}
           value={rule.who}
           options={["all", "people"] as const}
           names={{ all: b.whoAll, people: b.whoPeople }}
-          disabled={!edit}
           onChange={(who) => set({ who })}
         />
       </div>
@@ -233,7 +201,6 @@ function RuleCard(props: {
             <label className="check" key={person.id}>
               <input
                 type="checkbox"
-                disabled={!edit}
                 checked={rule.people.includes(person.id)}
                 onChange={(event) =>
                   set({
@@ -257,28 +224,25 @@ function RuleCard(props: {
                 className="num"
                 inputMode="decimal"
                 aria-label={`${b.rates}: ${names[Number(person)] ?? person}`}
-                disabled={!edit}
                 value={rate}
                 onChange={(event) => set({ rates: { ...rates, [person]: event.target.value } })}
               />
-              {edit && (
-                <button
-                  type="button"
-                  className="ghost compact"
-                  onClick={() =>
-                    set({
-                      rates: Object.fromEntries(
-                        Object.entries(rates).filter(([key]) => key !== person),
-                      ),
-                    })
-                  }
-                >
-                  {b.removeRate}
-                </button>
-              )}
+              <button
+                type="button"
+                className="ghost compact"
+                onClick={() =>
+                  set({
+                    rates: Object.fromEntries(
+                      Object.entries(rates).filter(([key]) => key !== person),
+                    ),
+                  })
+                }
+              >
+                {b.removeRate}
+              </button>
             </div>
           ))}
-          {edit && free.length > 0 && (
+          {free.length > 0 && (
             <select
               className="plan-add"
               aria-label={b.addRate}
@@ -297,6 +261,26 @@ function RuleCard(props: {
           )}
         </div>
       )}
+      {rule.kind !== "percent" && rule.base === "paid" && <p className="muted hint">{b.settled}</p>}
+      {idleRule(rule) && <p className="muted hint">{b.idle}</p>}
+    </section>
+  );
+}
+
+const onlyOne = (data: Grids) => Boolean(data.own) && data.grids.length === 1;
+
+// Правило словами: его видит тот, кто эту сетку не правит.
+function RuleText(props: { rule: BonusRule; number: number; names: Record<string, string> }) {
+  const [main, ...rest] = ruleLines(props.rule, props.names);
+  return (
+    <section className="card-part bonus-rule">
+      <h3>{props.rule.name || b.rule(props.number)}</h3>
+      <p>{main}</p>
+      {rest.map((line) => (
+        <p className="muted" key={line}>
+          {line}
+        </p>
+      ))}
     </section>
   );
 }
@@ -306,22 +290,28 @@ function TestBlock(props: { rules: BonusRule[]; today: string }) {
   const month = props.today.slice(0, 7);
   const [from, setFrom] = useState(monthBack(month, 11));
   const [to, setTo] = useState(month);
-  const [result, setResult] = useState<BonusTest | null>(null);
+  const [found, setFound] = useState<{ asked: string; result: BonusTest } | null>(null);
   const [person, setPerson] = useState(0);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
 
+  const body = {
+    rules: props.rules.map(ruleBody),
+    month_from: firstDay(from),
+    month_to: firstDay(to),
+  };
+  const asked = JSON.stringify(body);
+  // Числа стоят только при тех правилах, по которым посчитаны: после правки ставки таблица
+  // показывала прежний бонус как новый (T62, круг 117).
+  const result = found?.asked === asked ? found.result : null;
+
   async function run() {
+    const wrong = gridFault(props.rules);
+    setError(wrong);
+    if (wrong) return;
     setBusy(true);
-    setError("");
     try {
-      setResult(
-        await postJson<BonusTest>(`${API}/simulate`, {
-          rules: props.rules.map(ruleBody),
-          month_from: firstDay(from),
-          month_to: firstDay(to),
-        }),
-      );
+      setFound({ asked, result: await postJson<BonusTest>(`${API}/simulate`, body) });
       setPerson(0);
     } catch (problem) {
       setError(problemText(problem));
@@ -343,6 +333,7 @@ function TestBlock(props: { rules: BonusRule[]; today: string }) {
           <input
             type="month"
             value={from}
+            min={DAY_FIRST.slice(0, 7)}
             max={to}
             onChange={(event) => setFrom(event.target.value)}
           />
@@ -352,6 +343,7 @@ function TestBlock(props: { rules: BonusRule[]; today: string }) {
           <input
             type="month"
             value={to}
+            min={from}
             max={month}
             onChange={(event) => setTo(event.target.value)}
           />
@@ -363,7 +355,11 @@ function TestBlock(props: { rules: BonusRule[]; today: string }) {
         </button>
       </div>
       {error && <ErrorLine text={error} />}
+      {found && !result && !busy && <p className="muted">{b.stale}</p>}
       {result && result.people.length === 0 && <p className="muted">{b.noResult}</p>}
+      {result?.no_plan && result.no_plan.length > 0 && (
+        <p className="muted">{b.noPlan(monthSpans(result.no_plan))}</p>
+      )}
       {result && result.people.length > 0 && (
         <>
           <div className="report-table-wrap">
@@ -482,7 +478,12 @@ export default function BonusGrids(props: { today: string; onClose: (changed: bo
   useEffect(() => {
     let active = true;
     getJson<Grids>(`${API}/grids`)
-      .then((next) => active && setData(next))
+      .then((next) => {
+        if (!active) return;
+        setData(next);
+        // У менеджера сетка 1: список из 1 строки только прибавлял нажатие.
+        if (onlyOne(next)) show(next.grids[0]);
+      })
       .catch((problem) => active && setError(problemText(problem)));
     return () => {
       active = false;
@@ -533,17 +534,17 @@ export default function BonusGrids(props: { today: string; onClose: (changed: bo
     }
   }
 
+  const typed = () => open !== null && !same({ name, rules }, start(open));
   // «К списку сеток» и «Назад» телефона. Набранное раньше пропадало без вопроса (T62, круг 104).
   async function toList(): Promise<boolean> {
     if (busy) return false;
-    const typed = open !== null && !same({ name, rules }, start(open));
-    if (typed && !(await askFirst(b.leave))) return false;
+    if (typed() && !(await askFirst(b.leave))) return false;
     setOpen(null);
     setError("");
     setNote("");
     return true;
   }
-  useStep(open !== null, toList);
+  useStep(open !== null && !(data && onlyOne(data)), toList);
 
   const grid = open === "new" ? null : open;
   // Версия сетки, которую человек видит (D-236).
@@ -553,13 +554,31 @@ export default function BonusGrids(props: { today: string; onClose: (changed: bo
       { name, rules: rules.map(ruleBody) },
       grid?.updated_at,
     );
-  const save = () => act(write, data?.can_activate ? b.saved : b.savedWaits);
+  // Сервер отказал бы 1 словом на всю сетку: правило и поле называем сами.
+  const faulty = () => {
+    const wrong = gridFault(rules);
+    if (wrong) {
+      setNote("");
+      setError(wrong);
+    }
+    return wrong !== "";
+  };
+  const save = () => {
+    if (!faulty()) void act(write, data?.can_activate ? b.saved : b.savedWaits);
+  };
   const edit = Boolean(data?.can_edit) && (open === "new" || grid?.status === "draft");
   // Черновик открыл тот, кто вводит сетку в работу: это и есть главная кнопка окна (T62, круг 78).
   const starts = grid?.status === "draft" && Boolean(data?.can_activate);
+  const names = Object.fromEntries(
+    (data?.people ?? []).map((person) => [
+      person.id,
+      person.active === false ? b.personOff(person.name) : person.name,
+    ]),
+  );
   const running = data?.grids.find((item) => item.status === "active");
   const activate = async () => {
     const month = monthText(firstDay(since));
+    if (edit && faulty()) return;
     if (!(await askFirst(b.startAsk(name.trim() || grid!.name, month, running?.name ?? ""))))
       return;
     await act(async () => {
@@ -570,14 +589,14 @@ export default function BonusGrids(props: { today: string; onClose: (changed: bo
     }, b.activated(month));
   };
   return (
-    <Modal title={b.title} onClose={() => props.onClose(changed)} wide sticky>
-      <p className="muted">{b.hint}</p>
+    <Modal title={b.title} onClose={() => props.onClose(changed)} wide sticky unsaved={typed()}>
+      {!data?.own && <p className="muted">{b.hint}</p>}
       {!data && <Reading error={error} onRetry={retry} />}
-      {data && !data.can_edit && <p className="muted">{b.readOnly}</p>}
+      {data && !data.can_edit && <p className="muted">{data.own ? b.readOwn : b.readOnly}</p>}
       {data && !open && (
         <>
           {data.grids.length === 0 && (
-            <p className="muted">{data.can_edit ? b.none : b.noneRead}</p>
+            <p className="muted">{data.can_edit ? b.none : data.own ? b.noneOwn : b.noneRead}</p>
           )}
           <ul className="bonus-grids">
             {data.grids.map((item) => (
@@ -658,34 +677,42 @@ export default function BonusGrids(props: { today: string; onClose: (changed: bo
       )}
       {data && open && (
         <>
-          <p className="bonus-back">
-            <button type="button" className="link" disabled={busy} onClick={() => void toList()}>
-              {b.back}
-            </button>
-          </p>
+          {!onlyOne(data) && (
+            <p className="bonus-back">
+              <button type="button" className="link" disabled={busy} onClick={() => void toList()}>
+                {b.back}
+              </button>
+            </p>
+          )}
           {grid && <p className="muted">{gridPeriod(grid)}</p>}
-          <label className="field">
-            <span>{b.name}</span>
-            <input
-              value={name}
-              maxLength={120}
-              disabled={!edit}
-              onChange={(event) => setName(event.target.value)}
-            />
-          </label>
-          {rules.map((rule, index) => (
-            <RuleCard
-              key={index}
-              rule={rule}
-              number={index + 1}
-              people={data.people}
-              edit={edit}
-              onChange={(next) =>
-                setRules(rules.map((item, place) => (place === index ? next : item)))
-              }
-              onRemove={() => setRules(rules.filter((_, place) => place !== index))}
-            />
-          ))}
+          {edit ? (
+            <label className="field">
+              <span>{b.name}</span>
+              <input
+                value={name}
+                maxLength={120}
+                onChange={(event) => setName(event.target.value)}
+              />
+            </label>
+          ) : (
+            <h3>{name}</h3>
+          )}
+          {rules.map((rule, index) =>
+            edit ? (
+              <RuleCard
+                key={index}
+                rule={rule}
+                number={index + 1}
+                people={data.people}
+                onChange={(next) =>
+                  setRules(rules.map((item, place) => (place === index ? next : item)))
+                }
+                onRemove={() => setRules(rules.filter((_, place) => place !== index))}
+              />
+            ) : (
+              <RuleText key={index} rule={rule} number={index + 1} names={names} />
+            ),
+          )}
           {/* Новое правило встаёт под прежними: кнопка стоит там же, а не в полосе «Сохранить». */}
           {edit && (
             <button
@@ -706,6 +733,7 @@ export default function BonusGrids(props: { today: string; onClose: (changed: bo
                   type="month"
                   value={since}
                   min={props.today.slice(0, 7)}
+                  max={DAY_LAST.slice(0, 7)}
                   onChange={(event) => setSince(event.target.value)}
                 />
               </label>

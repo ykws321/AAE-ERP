@@ -12,6 +12,7 @@ from django.utils import timezone
 from apps.accounts.models import SectionOff
 from apps.audit.models import AuditLog
 from apps.clients.models import Client
+from apps.onec.models import SyncRun
 from apps.orders.models import Order
 from apps.summary.models import METRICS
 from apps.telegram import bot, service
@@ -204,6 +205,24 @@ def test_no_summary_for_a_person_without_reports(client, staff, fake, monkeypatc
     monkeypatch.setattr(timezone, "now", lambda: moment)
     service.morning({})
     assert [chat_id for chat_id, _ in fake.sent()] == ["1"]
+
+
+def test_summary_waits_for_1c_and_keeps_silent_at_night(staff, fake, monkeypatch):  # noqa: F811
+    """Время и строка об обмене — те же, что у сводки в WhatsApp (T62)."""
+    turn_on(staff)
+    Link.objects.create(user=staff["director"], chat_id="1")
+    SyncRun.objects.create(run="r1")
+    SyncRun.objects.update(finished_at=timezone.make_aware(datetime(2026, 12, 1, 17, 30)))
+    moment = {"now": timezone.make_aware(datetime(2026, 12, 2, 9, 59))}
+    monkeypatch.setattr(timezone, "now", lambda: moment["now"])
+    service.morning({})
+    moment["now"] = timezone.make_aware(datetime(2026, 12, 2, 20, 0))
+    service.morning({})
+    assert fake.sent() == []
+    moment["now"] = timezone.make_aware(datetime(2026, 12, 2, 10, 0))
+    service.morning({})
+    [(_, text)] = fake.sent()
+    assert "Обмен с 1С стоит с 01.12.2026 17:30" in text
 
 
 def test_owner_picks_numbers_per_chat(client, staff, fake, monkeypatch):  # noqa: F811

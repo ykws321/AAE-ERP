@@ -87,6 +87,27 @@ test("наименьший порог больше наибольшего: от�
   expect(net.posts).toHaveLength(1);
 });
 
+// Круг 121: «потерян через 30 дней» при пороге 90 — «под риском» не наступало никогда.
+test("«потерян» не раньше порога риска: отказ называет оба поля", async () => {
+  const wide = { ...rhythm, new_days: 30, lost_days: 180 };
+  net.data = { ...net.data, rhythm: wide, rhythm_default: wide };
+  await open();
+  for (const [at, value, other] of [
+    [5, "90", "max_days"],
+    [4, "91", "new_days"],
+  ] as const) {
+    await put(5, "91");
+    await put(at, value);
+    await save();
+    expect(text(".error")).toContain(s.badLost(name("lost_days"), name(other)));
+    await put(4, "30");
+  }
+  expect(net.posts).toEqual([]);
+  await save();
+  expect(text(".error")).toBe("");
+  expect(net.posts).toMatchObject([{ rhythm: { lost_days: 91 } }]);
+});
+
 test("края пределов проходят, «без срока» — тоже", async () => {
   await open();
   for (const [at, value] of [
@@ -148,4 +169,29 @@ test("этап «Предложение» есть в 3 воронках: пол
   await put(1, "0");
   await save();
   expect(text(".error")).toContain("«Развитие клиента», срок этапа «Предложение»");
+});
+
+// Менеджер видел форму из 40 серых полей (T62, круг 129): кто не меняет, тот читает.
+test("кто не меняет настройки, видит текст, а не серые поля", async () => {
+  const stages = [
+    { funnel: "new_client", stage: "new", default: 15, minutes: 30 },
+    { funnel: "new_client", stage: "offer", default: null, minutes: null },
+  ];
+  net.data = { ...net.data, stages, can_edit: false };
+  await open();
+  expect(document.querySelectorAll("input, select, .actions")).toHaveLength(0);
+  const rows = [...document.querySelectorAll(".settings-row")].map((row) => [
+    row.querySelector("b")?.textContent,
+    row.querySelector("small")?.textContent ?? "",
+  ]);
+  // «По умолчанию» стоит, только когда число другое.
+  expect(rows).toEqual([
+    ["30\u00a0мин", s.defaultValue("15 мин")],
+    [s.noDeadline, ""],
+    ["1,5", ""],
+    ["7", ""],
+    ["90", ""],
+  ]);
+  expect(document.body.textContent).toContain(s.readOnly);
+  expect(document.body.textContent).not.toContain(s.hint);
 });

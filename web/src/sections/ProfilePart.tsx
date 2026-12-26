@@ -6,7 +6,7 @@ import { DOT, formatCount, formatDate, formatMoment } from "../format";
 import { problemText, useReveal } from "../hooks";
 import { t } from "../strings";
 import type { ClientProfile, ProfileFact } from "../types";
-import { ErrorLine, FaultLine, Reading } from "../ui";
+import { ErrorLine, FaultLine, LongText, Reading } from "../ui";
 import type { Fault } from "../ui";
 import { UndoRow } from "../UndoBar";
 
@@ -73,10 +73,10 @@ function FactRow(props: { fact: ProfileFact; canEdit: boolean; onChange: () => v
       <span className="profile-field">{t.profileFields[fact.field] ?? fact.field}</span>
       {editing ? (
         <form className="profile-edit" onSubmit={submit}>
-          <input
-            type="text"
+          <LongText
+            line
             aria-label={f.value}
-            maxLength={300}
+            limit={300}
             value={value}
             onChange={(event) => setValue(event.target.value)}
             required
@@ -240,10 +240,10 @@ export default function ProfilePart({ clientId, canEdit }: { clientId: number; c
               </option>
             ))}
           </select>
-          <input
-            type="text"
+          <LongText
+            line
             aria-label={f.value}
-            maxLength={300}
+            limit={300}
             value={value}
             onChange={(event) => setValue(event.target.value)}
             required

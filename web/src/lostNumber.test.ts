@@ -154,3 +154,24 @@ test("ящик теряет письма, номер и Instagram — сообщ
   expect(line("email")).toMatch(/^Ящик «Имя» .*: письма клиентов/);
   expect(line("instagram")).toMatch(/^Instagram «Имя» .*: сообщения/);
 });
+
+test("отбор по номеру, которого больше нет: список говорит об этом, а не «Все номера»", async () => {
+  net.others = [{ ...channel(), id: 2, title: "Второй", lost_at: null }];
+  await show(Chat, ["chat.work"]);
+  const list = () => document.querySelector<HTMLSelectElement>(`select[aria-label="${t.chat.numbers}"]`)!; // prettier-ignore
+  const chosen = () => list().selectedOptions[0].textContent;
+  expect(chosen()).toBe(t.chat.allNumbers);
+  await act(async () => {
+    list().value = "2";
+    list().dispatchEvent(new Event("change", { bubbles: true }));
+  });
+  expect(chosen()).toBe("Второй");
+  net.others = [];
+  await wait(6);
+  expect(chosen()).toBe(t.keptUnknown);
+  await act(async () => {
+    list().value = "";
+    list().dispatchEvent(new Event("change", { bubbles: true }));
+  });
+  expect([...list().options].map((item) => item.text)).toEqual([t.chat.allNumbers, "Отдел продаж"]);
+});

@@ -2,8 +2,9 @@ import { useEffect, useState } from "react";
 import { Copy } from "lucide-react";
 import { askFirst } from "../ask";
 import { getJson, postJson } from "../api";
-import { cleanNumber, formatStamp, monthName } from "../format";
+import { cleanMoney, cleanNumber, formatStamp, monthName } from "../format";
 import { afterMove, freshText, problemText, useAgain } from "../hooks";
+import { approvedLines, goalFacts, goalOf, planStatus } from "../plan";
 import { formatMetric, planMonths } from "../reports";
 import { t } from "../strings";
 import { same, typedNow, windowSaved } from "../typed";
@@ -44,12 +45,12 @@ export default function PlanWindow(props: {
           </select>
         </label>
       </div>
-      <PlanForm key={month} month={month} onChanged={() => setChanged(true)} />
+      <PlanForm key={month} month={month} today={props.today} onChanged={() => setChanged(true)} />
     </Modal>
   );
 }
 
-function PlanForm(props: { month: string; onChanged: () => void }) {
+function PlanForm(props: { month: string; today: string; onChanged: () => void }) {
   const [data, setData] = useState<PlanView | null>(null);
   const [sums, setSums] = useState<Record<string, string>>({});
   const [news, setNews] = useState<Record<string, string>>({});
@@ -74,6 +75,9 @@ function PlanForm(props: { month: string; onChanged: () => void }) {
   function show(next: PlanView) {
     setData(next);
     fill(next.lines);
+    // РОП убрал цель группы: директор видит её строку с пустым полем и утверждённой целью.
+    const was = (approvedLines(next) ?? []).filter((line) => line.group);
+    setGroups((now) => ({ ...Object.fromEntries(was.map((line) => [line.group, ""])), ...now }));
   }
 
   useEffect(() => {
@@ -87,14 +91,15 @@ function PlanForm(props: { month: string; onChanged: () => void }) {
   }, [props.month, again]);
 
   const url = `${API}/${props.month}`;
-  async function run(work: () => Promise<PlanView>, done: string) {
+  async function run(work: () => Promise<PlanView>, done: (next: PlanView) => string) {
     setBusy(true);
     setError("");
     setNote("");
     try {
-      show(await work());
+      const next = await work();
+      show(next);
       windowSaved();
-      setNote(done);
+      setNote(done(next));
       props.onChanged();
     } catch (problem) {
       // План изменил другой человек, а здесь ничего не набрано: окно показывает свежий план.
@@ -109,12 +114,12 @@ function PlanForm(props: { month: string; onChanged: () => void }) {
   function typedLines(): PlanLine[] {
     const lines: PlanLine[] = [];
     for (const [owner, value] of Object.entries(sums)) {
-      if (cleanNumber(value)) {
+      if (cleanMoney(value)) {
         lines.push({
           owner_id: Number(owner),
           group: "",
           metric: "shipped_sum",
-          target: cleanNumber(value),
+          target: cleanMoney(value),
         });
       }
     }
@@ -129,8 +134,8 @@ function PlanForm(props: { month: string; onChanged: () => void }) {
       }
     }
     for (const [group, value] of Object.entries(groups)) {
-      if (cleanNumber(value))
-        lines.push({ owner_id: null, group, metric: "shipped_sum", target: cleanNumber(value) });
+      if (cleanMoney(value))
+        lines.push({ owner_id: null, group, metric: "shipped_sum", target: cleanMoney(value) });
     }
     return lines;
   }
@@ -138,35 +143,58 @@ function PlanForm(props: { month: string; onChanged: () => void }) {
   // Время правки плана, который человек видит. Плана ещё нет — null (D-236).
   const seen = data?.updated_at ?? null;
   const write = (lines: PlanLine[]) => postJson<PlanView>(url, { lines }, seen);
-  const save = () => void run(() => write(typedLines()), p.saved);
-  // Утверждают то, что стоит на экране: набранные и не записанные цели сначала пишутся (D-210).
-  function approve() {
-    const lines = typedLines();
-    const written = data?.lines ?? [];
-    const key = (line: PlanLine) =>
-      `${line.metric}|${line.owner_id ?? ""}|${line.group}|${Number(line.target)}`;
-    const changed = edit && !same(lines.map(key).sort(), written.map(key).sort());
-    void run(async () => {
-      const at = changed ? (await write(lines)).updated_at : seen;
-      return postJson<PlanView>(`${url}/approve`, {}, at);
-    }, p.approvedDone);
-  }
-
   const edit = data?.can_edit ?? false;
   const free = data ? data.groups.filter((group) => !(group in groups)) : [];
   const lines = typedLines();
-  const sum = (metric: string) =>
-    lines
-      .filter((line) => line.metric === metric && !line.group)
-      .reduce((total, line) => total + Number(line.target), 0);
+  const key = (line: PlanLine) =>
+    `${line.metric}|${line.owner_id ?? ""}|${line.group}|${Number(line.target)}`;
+  const changed = edit && !same(lines.map(key).sort(), (data?.lines ?? []).map(key).sort());
+
+  // Цели те же — план не меняется, и утверждение директора остаётся (T62, круг 119).
+  function save() {
+    if (!changed && lines.length > 0) {
+      setError("");
+      setNote(p.same);
+      return;
+    }
+    void run(
+      () => write(lines),
+      (next) =>
+        next.status === "none" ? p.removed : next.status === "approved" ? p.restored : p.saved,
+    );
+  }
+  // Утверждают то, что стоит на экране: набранные и не записанные цели сначала пишутся (D-210).
+  function approve() {
+    if (changed && lines.length === 0) return save();
+    void run(
+      async () => {
+        const next = changed ? await write(lines) : null;
+        // Вернули утверждённые цели: план снова утверждён, второго решения не нужно.
+        if (next?.status === "approved") return next;
+        return postJson<PlanView>(`${url}/approve`, {}, next ? next.updated_at : seen);
+      },
+      () => p.approvedDone,
+    );
+  }
+
+  const facts = (owner: number | null, group = "") => {
+    const { last, was } = data
+      ? goalFacts(data, props.today, lines, owner, group)
+      : { last: "", was: "" };
+    return (
+      <>
+        {was && <small className="plan-facts plan-was num">{was}</small>}
+        {last && <small className="plan-facts num">{last}</small>}
+      </>
+    );
+  };
+  const whole = goalOf(lines, null);
   const steps = edit || (data?.can_approve ?? false);
   // Итог стоит у кнопок: список людей длинный, а директор утверждает сумму (T62, круг 77).
   const total = lines.some((line) => !line.group) && (
     <p className="plan-total num">
-      {p.total(
-        formatMetric("money", sum("shipped_sum")),
-        formatMetric("count", sum("new_clients")),
-      )}
+      {p.total(formatMetric("money", whole.sum), formatMetric("count", whole.clients))}
+      {facts(null)}
     </p>
   );
   return (
@@ -175,7 +203,7 @@ function PlanForm(props: { month: string; onChanged: () => void }) {
       {data && (
         <div className="toolbar">
           <p className="muted">
-            {p.status(t.reports.planStatus[data.status] ?? data.status)}
+            {p.status(planStatus(data))}
             {data.updated_by &&
               `\u00a0· ${p.updated(data.updated_by, formatStamp(data.updated_at))}`}
             {data.approved_by &&
@@ -197,6 +225,7 @@ function PlanForm(props: { month: string; onChanged: () => void }) {
           )}
         </div>
       )}
+      {data?.approved_lines && <p className="muted">{p.changedHint}</p>}
       {data && !edit && !data.can_approve && <p className="muted">{p.readOnly}</p>}
       {data && (
         <div className="settings-grid">
@@ -226,6 +255,7 @@ function PlanForm(props: { month: string; onChanged: () => void }) {
                     setNews({ ...news, [person.id]: event.target.value.replace(/\D/g, "") })
                   }
                 />
+                {facts(person.id)}
               </div>
             ))}
             {!steps && total}
@@ -247,6 +277,7 @@ function PlanForm(props: { month: string; onChanged: () => void }) {
                   value={groups[group]}
                   onChange={(value) => setGroups({ ...groups, [group]: value })}
                 />
+                {facts(null, group)}
               </label>
             ))}
             {edit && free.length > 0 && (

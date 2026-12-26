@@ -7,6 +7,7 @@ from django.utils import timezone
 from ninja import Query, Router, Schema
 
 from apps.accounts.permissions import require_action, require_section
+from config.clock import Day
 
 from . import funnels, service
 from .models import Task
@@ -18,6 +19,7 @@ class PersonOut(Schema):
     id: int
     name: str
     role: str
+    away: bool
 
 
 class StageOut(Schema):
@@ -350,7 +352,7 @@ def _full(deal, user) -> dict:
         "waits": service.waits(deal),
         **service.next_stages(user, deal),
         "missing": service.missing(deal),
-        "facts": deal.facts,
+        "facts": service.facts_of(deal),
         "lost_note": deal.lost_note,
         "client_waits": service.client_waits(user, deal),
         "closed_chat": service.closed_chat(user, deal),
@@ -364,7 +366,7 @@ def _full(deal, user) -> dict:
 @require_action("deals.work")
 def meta(request):
     """Воронки, причины отказа, источники и сотрудники для форм."""
-    table = service.stage_table()
+    table, gone = service.stage_table(), service.away()
     return {
         "funnels": [
             {
@@ -378,7 +380,8 @@ def meta(request):
         "reasons": list(funnels.LOST_REASONS),
         "sources": list(funnels.SOURCES),
         "people": [
-            {"id": user.id, "name": _name(user), "role": user.role} for user in service.people()
+            {"id": user.id, "name": _name(user), "role": user.role, "away": user.id in gone}
+            for user in service.people()
         ],
     }
 
@@ -573,7 +576,7 @@ class WorkOut(Schema):
 class TransferIn(Schema):
     to_id: int
     on_leave: bool = False
-    until: date | None = None
+    until: Day | None = None
 
 
 class SpreadIn(Schema):

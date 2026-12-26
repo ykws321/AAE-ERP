@@ -317,7 +317,12 @@ def test_export_writes_the_panel_with_screen_labels(client, staff):  # noqa: F81
     # Панель на сегодня: в файле 1 дата, без периода.
     answer = post_file(client, "debts", labels={"period": "На дату"})
     first = [row[0].value for row in load_workbook(io.BytesIO(answer.content)).active.iter_rows()]
-    assert first[1] == f"На дату: {timezone.localdate():%d.%m.%Y}"
+    assert first[1] == f"На дату: {timezone.localdate():%d.%m.%Y}" and first[2] is None
+    # Файл пересылают без экрана: оговорка об остановке обмена стоит и в нём (T62).
+    labels = {"docs": "Режим", "sheet:onec": "Обмен с 1С стоит."}
+    answer = post_file(client, "debts", labels=labels)
+    first = [row[0].value for row in load_workbook(io.BytesIO(answer.content)).active.iter_rows()]
+    assert first[2:5] == ["Режим", "Обмен с 1С стоит.", None]
 
 
 def test_export_reads_as_numbers_and_prints_on_one_page_wide():

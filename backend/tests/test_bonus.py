@@ -46,7 +46,7 @@ def row(owner, amount, client=1, doc=1, day=NOV, kind="c"):
 
 
 def month(rows=None, *, targets=None, own=None, people=(1, 2, 3), first=None, seq=None):
-    base = {"shipped": [], "paid": [], "revenue_1c": [], "margin_1c": []}
+    base = {"shipped": [], "paid": [], "settled": [], "revenue_1c": [], "margin_1c": []}
     base.update(rows or {})
     return {"rows": base, "first": {"crm": {}, "1c": {}, **(first or {})},
             "seq": {"crm": {}, "1c": {}, **(seq or {})}, "targets": targets or {},
@@ -134,13 +134,13 @@ def test_new_client_steps_by_month_and_by_purchase():
     assert totals(bonus.month_bonus([amounts], data))[1] == D("5000.00")
     per_order = rule("steps", "margin_1c", unit="order", value="amount", steps=[D(700), D(300)])
     assert totals(bonus.month_bonus([per_order], data))[1] == D("1000.00")
-    # Только возврат за месяц: ступени не дают минус. Оплата до первой отгрузки (ступень 0) —
+    # Только возврат за месяц: ступени не дают минус. Возврат до первой покупки (ступень 0) —
     # не ступень, а не последняя ступень.
     back = month({"margin_1c": [row(1, "-500", client=4, doc=40)]}, first=first, seq=seq)
     assert totals(bonus.month_bonus([by_month], back))[1] == D("0.00")
-    early = month({"paid": [row(1, "1000", client=7, doc=70, day=date(2026, 10, 25))]},
-                  first={"crm": {("c", 7): date(2026, 11, 3)}})  # fmt: skip
-    assert totals(bonus.month_bonus([rule("steps", "paid", steps=steps)], early))[1] == D("0.00")
+    early = month({"margin_1c": [row(1, "1000", client=7, doc=70, day=date(2026, 10, 25))]},
+                  first={"1c": {("c", 7): date(2026, 11, 3)}})  # fmt: skip
+    assert totals(bonus.month_bonus([by_month], early))[1] == D("0.00")
 
 
 def test_fixed_amount_for_new_client_and_for_each_purchase():
@@ -157,6 +157,25 @@ def test_fixed_amount_for_new_client_and_for_each_purchase():
     found = bonus.month_bonus([new, each], data)[1]["parts"]
     assert [(part["count"], part["amount"]) for part in found] == [(1, D("1000.00")),
                                                                    (3, D("150.00"))]  # fmt: skip
+
+
+def test_return_is_not_a_purchase_and_a_gone_seller_keeps_the_bonus():
+    each = rule("fixed", "revenue_1c", event="order", amount=D(50))
+    rows = {"revenue_1c": [row(1, "100", doc=1), row(1, "-100", doc=2)]}  # № 2 — возврат 1С
+    assert totals(bonus.month_bonus([each], month(rows, seq={"1c": {("o", 1): 1}})))[1] == D("50")
+    # Уволенного нет в списке сотрудников: бонус от оплат ему даёт его заказ.
+    paid = rule("fixed", "paid", event="order", amount=D(50))
+    data = month({"settled": [row(9, "100", doc=3)]}, seq={"crm": {("o", 3): 1}})
+    assert totals(bonus.month_bonus([paid], data))[9] == D("50.00")
+
+
+def test_new_client_is_paid_once_even_with_two_orders_on_the_first_day():
+    """2 менеджера отгрузили новому клиенту в 1 день: бонус — у того, чья покупка первая."""
+    rows = {"shipped": [row(1, "100", client=1, doc=1), row(2, "100", client=1, doc=2)]}
+    data = month(rows, first={"crm": {("c", 1): NOV}},
+                 seq={"crm": {("o", 1): 1, ("o", 2): 2}})  # fmt: skip
+    found = totals(bonus.month_bonus([rule("fixed", amount=D(1000))], data))
+    assert (found[1], found[2]) == (D("1000.00"), D("0.00"))
 
 
 # --- Правила и права ---------------------------------------------------------------------------
@@ -176,6 +195,11 @@ def test_bad_rules_are_refused(client, staff, monkeypatch):  # noqa: F811
                 [percent_rule(who="people", people=[nobody])],
                 [percent_rule(rates={str(nobody): "1"})], [percent_rule(scope="team")],
                 [percent_rule(threshold="x")],
+                # «500.000» — это 500 тысяч, а не 500 ₸: сумма с 3 знаками не проходит (D-337).
+                [percent_rule(threshold="500.000")], [percent_rule(cap="500.000")],
+                [{**percent_rule(), "kind": "steps", "unit": "month", "value": "amount",
+                  "steps": ["5.000"]}],
+                [{**percent_rule(), "kind": "fixed", "event": "order", "amount": "5.000"}],
                 [{**percent_rule(), "kind": "steps", "unit": "month", "value": "percent",
                   "steps": []}],
                 [{**percent_rule(), "kind": "steps", "unit": "month", "value": "percent",
@@ -186,6 +210,14 @@ def test_bad_rules_are_refused(client, staff, monkeypatch):  # noqa: F811
                 [percent_rule()] * 21, ["rule"]):  # fmt: skip
         answer = post(client, f"{URL}/grids", {"name": "Проба", "rules": bad})
         assert (answer.status_code, answer.json()) == (422, {"error": "bad_bonus"}), bad
+    # Те же правила с суммой без лишней точки проходят: отказ выше — именно из-за неё.
+    fine = [percent_rule(threshold="500000", cap="500.50"),
+            {**percent_rule(), "kind": "steps", "unit": "month", "value": "amount",
+             "steps": ["5000"]},
+            {**percent_rule(), "kind": "steps", "unit": "month", "value": "percent",
+             "steps": ["0.125"]},
+            {**percent_rule(), "kind": "fixed", "event": "order", "amount": "5000"}]  # fmt: skip
+    assert len(plans.clean_rules(fine)) == 4
     long = post(client, f"{URL}/grids", {"name": "я" * 121, "rules": []}).json()
     assert long == {"error": "bad_grid_name"}
     assert post(client, f"{URL}/grids", {"name": " ", "rules": []}).json() == {
@@ -238,8 +270,76 @@ def test_head_drafts_and_director_puts_the_grid_to_work(client, staff, monkeypat
     seen = client.get(f"{URL}/grids").json()
     assert [grid["id"] for grid in seen["grids"]] == [late["id"]]
     assert (seen["people"], seen["can_edit"], seen["can_activate"]) == ([], False, False)
+    assert seen["own"] is True
     assert post(client, f"{URL}/grids", {"name": "Моя", "rules": []}).json() == {
         "error": "forbidden"}  # fmt: skip
+
+
+def test_manager_gets_only_own_rules_and_the_lead_gets_names(client, staff, monkeypatch):  # noqa: F811
+    """Менеджер видел личные ставки всех под номерами сотрудников, руководитель группы — тоже
+    номера вместо имён (T62, круг 117)."""
+    today(monkeypatch)
+    m1, m2 = staff["m1"].pk, staff["m2"].pk
+    rules = [rule("percent", rate="1", rates={str(m1): "1.5", str(m2): "2"}),
+             rule("percent", "margin_1c", scope="company", rate="0.2", who="people", people=[m2]),
+             rule("fixed", amount="100", who="people", people=[m1, m2])]  # fmt: skip
+    chat.login(client, staff["head"])
+    made = post(client, f"{URL}/grids", {"name": "Сетка", "rules": rules}).json()["id"]
+    plans.activate(staff["director"], made, date(2026, 12, 1))
+
+    def seen(person):
+        chat.login(client, staff[person])
+        found = client.get(f"{URL}/grids").json()
+        rows = [(item["people"], item.get("rates")) for item in found["grids"][0]["rules"]]
+        return rows, {row["id"] for row in found["people"]}, found["own"]
+
+    assert seen("m1") == ([([], {str(m1): "1.50"}), ([m1], None)], set(), True)
+    whole = [([], {str(m1): "1.50", str(m2): "2.00"}), ([m2], {}), ([m1, m2], None)]
+    assert seen("lead") == (whole, {m1, m2}, False)  # имена только тех, кто назван
+    rows, people, own = seen("head")
+    assert (rows, own) == (whole, False) and people > {m1, m2}
+
+
+def test_small_rate_is_kept_exactly(client, staff, monkeypatch):  # noqa: F811
+    today(monkeypatch)
+    chat.login(client, staff["head"])
+
+    def saved(rate):
+        own = {str(staff["m1"].pk): rate}
+        body = {"name": "Сетка", "rules": [percent_rule(rate=rate, rates=own),
+                {**percent_rule(), "kind": "steps", "unit": "month", "value": "percent",
+                 "steps": [rate]}]}  # fmt: skip
+        answer = post(client, f"{URL}/grids", body).json()
+        if "error" in answer:
+            return answer
+        percent, steps = answer["rules"]
+        return [percent["rate"], *percent["rates"].values(), *steps["steps"]]
+
+    assert saved("0.125") == ["0.125"] * 3  # раньше — 0,12
+    assert saved("0.2") == ["0.20"] * 3
+    assert saved("0.00001") == {"error": "bad_bonus"}
+    assert saved("100.001") == {"error": "bad_bonus"}
+
+
+def test_history_check_names_months_without_a_plan(client, staff, monkeypatch):  # noqa: F811
+    """Порог плана в месяце без плана даёт 0. Проверка на истории молчала о причине."""
+    today(monkeypatch)
+    cafe = Client.objects.create(name="Проба кафе", name_key="проба кафе")
+    shipped(cafe, staff["m1"], "1000", date(2026, 10, 10))
+    shipped(cafe, staff["m1"], "1000", date(2026, 11, 10))
+    plans.save_plan(staff["head"], date(2026, 11, 1),
+                    [{"owner_id": staff["m1"].pk, "group": "", "metric": "shipped_sum",
+                      "target": D(1000)}])  # fmt: skip
+    chat.login(client, staff["head"])
+
+    def check(**extra):
+        body = {"rules": [percent_rule(**extra)], "month_from": "2026-10-01",
+                "month_to": "2026-11-01"}  # fmt: skip
+        found = post(client, f"{URL}/simulate", body).json()
+        return found["no_plan"], [row["bonus"] for row in found["rows"]]
+
+    assert check(gate="80") == (["2026-10-01"], ["10.00"])
+    assert check() == ([], ["10.00", "10.00"])
 
 
 def test_the_list_marks_the_grid_that_waits_for_the_director(client, staff, monkeypatch):  # noqa: F811
@@ -357,6 +457,53 @@ def test_simulation_on_history_compares_with_the_grid_in_work(client, staff, mon
         answer = post(client, f"{URL}/simulate",
                       {"rules": rules, "month_from": period[0], "month_to": period[1]})  # fmt: skip
         assert answer.json() == {"error": "bad_period"}, period
+
+
+def test_purchase_counts_from_payments_when_it_is_shipped_and_paid(client, staff, monkeypatch):  # noqa: F811
+    """Новый клиент от оплат (T62, круг 117): отсрочка, предоплата и оплата в день отгрузки дают
+    1 бонус в месяц, когда заказ и отгружен, и оплачен. Раньше платила только оплата в тот же
+    день, а предоплата прошлого месяца терялась совсем."""
+    today(monkeypatch)
+    m1 = staff["m1"]
+    days = {"отсрочка": (date(2026, 9, 25), date(2026, 10, 20)),
+            "предоплата": (date(2026, 10, 5), date(2026, 9, 28)),
+            "в тот же день": (date(2026, 10, 7), date(2026, 10, 7)),
+            "не оплачен": (date(2026, 10, 8), None),
+            "не отгружен": (None, date(2026, 10, 9))}  # fmt: skip
+    for name, (sent, paid) in days.items():
+        buyer = Client.objects.create(name=f"Проба {name}", name_key=f"проба {name}")
+        order = shipped(buyer, m1, "1000", sent or paid)
+        order.shipped_at = order.shipped_at if sent else None
+        order.paid_at = paid and timezone.make_aware(datetime.combine(paid, time(11, 0)))
+        order.save()
+    # У этого клиента есть отгрузка без оплаты. Номер реализации 1С совпал с номером его
+    # неотгруженного заказа: это не отгрузка заказа.
+    shipped(order.client, m1, "1000", date(2026, 10, 2))
+    old = Client.objects.create(name="Проба до CRM", name_key="проба до crm")
+    party = Counterparty.objects.create(onec_ref="party-1", name="ТОО Проба", client=old)
+    Sale.objects.create(pk=order.pk, onec_ref="s1", kind="sale", number="1", total=100, digest="x",
+                        day=date(2026, 8, 3), counterparty=party)  # fmt: skip
+    common = {"base": "paid", "who": "all"}
+    chat.login(client, staff["head"])
+
+    def bonus_of(rule, since="2026-09-01"):
+        answer = post(client, f"{URL}/simulate", {"rules": [{**common, **rule}],
+                      "month_from": since, "month_to": "2026-12-01"})  # fmt: skip
+        return {row["month"]: row["bonus"] for row in answer.json()["rows"]}
+
+    fixed = {"kind": "fixed", "amount": "1000"}
+    steps = {"kind": "steps", "value": "percent", "steps": ["25", "10"]}
+    october = "2026-10-01"
+    assert bonus_of({**fixed, "event": "new_client"}) == {october: "3000.00"}
+    assert bonus_of({**fixed, "event": "order"}) == {october: "3000.00"}
+    # Предоплата пришла до начала проверки: заказ отгружен в ней и засчитан.
+    assert bonus_of({**fixed, "event": "order"}, since=october) == {october: "3000.00"}
+    # Отсрочка: первая покупка в сентябре, оплата в октябре — 2-й месяц клиента, 10 %.
+    assert bonus_of({**steps, "unit": "month"}) == {october: "600.00"}
+    assert bonus_of({**steps, "unit": "order"}) == {october: "750.00"}
+    # Процент от оплат идёт по дню оплаты: предоплата — в сентябре.
+    percent = {"kind": "percent", "scope": "own", "rate": "1"}
+    assert bonus_of(percent) == {"2026-09-01": "10.00", october: "30.00"}
 
 
 def test_simulation_with_1c_margin_goes_to_the_client_manager(client, staff, monkeypatch):  # noqa: F811

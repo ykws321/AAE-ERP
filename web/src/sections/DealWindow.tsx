@@ -4,6 +4,7 @@ import { UserRound } from "lucide-react";
 import { askFirst } from "../ask";
 import { getJson, postJson } from "../api";
 import type { Me } from "../api";
+import { now } from "../clock";
 import {
   agreedText,
   eventText,
@@ -38,7 +39,15 @@ import { canWrite } from "../rights";
 import { t } from "../strings";
 import { windowSaved } from "../typed";
 import type { DealFull, RhythmSignal, TaskItem } from "../types";
-import { FaultLine, KeptOption, Modal, Reading, SectionLink, TextField } from "../ui";
+import {
+  FaultLine,
+  KeptOption,
+  Modal,
+  PeopleOptions,
+  Reading,
+  SectionLink,
+  TextField,
+} from "../ui";
 import type { Fault } from "../ui";
 import OrderWindow from "./OrderWindow";
 import { ClaimWindow } from "./Claims";
@@ -67,7 +76,7 @@ export default function DealWindow(props: {
   const [fault, setFault] = useState<Fault>(null);
   const [again, retry] = useAgain(setError);
   const [title, setTitle] = useState("");
-  const [due, setDue] = useState(() => toLocalInput(nextDue(new Date())));
+  const [due, setDue] = useState(() => toLocalInput(nextDue(now())));
   const [losing, setLosing] = useState(false);
   const [orderOpen, setOrderOpen] = useState<number | null>(null);
   const [claimOpen, setClaimOpen] = useState<number | null>(null);
@@ -484,6 +493,8 @@ export default function DealWindow(props: {
               <input
                 type="datetime-local"
                 required
+                min={`${today()}T00:00`}
+                max={`${shiftDay(today(), 729)}T23:59`}
                 value={due}
                 onChange={(event) => setDue(event.target.value)}
               />
@@ -512,11 +523,7 @@ export default function DealWindow(props: {
             >
               {deal.owner_id === null && <option value="">{t.deals.noOwner}</option>}
               <KeptOption value={deal.owner_id} among={meta?.people ?? []} name={deal.owner} />
-              {(meta?.people ?? []).map((person) => (
-                <option key={person.id} value={person.id}>
-                  {person.name}
-                </option>
-              ))}
+              <PeopleOptions people={meta?.people ?? []} />
             </select>
           </label>
         ) : (
@@ -703,6 +710,7 @@ function ReturnPart(props: {
               <input
                 type="date"
                 min={tomorrow}
+                max={shiftDay(tomorrow, 179)}
                 value={day}
                 onChange={(e) => setDay(e.target.value)}
               />

@@ -293,9 +293,11 @@ def fact_view(row: Fact) -> dict:
 
 
 def prompt_lines(client_id: int | None) -> list[str]:
-    """Факты профиля для запроса агента: без убранных и без документов."""
+    """Факты профиля для запроса агента: без убранных и без документов. Факт, который менеджер
+    ещё не подтвердил, — догадка модели, и агент знает об этом (T62, круг 119)."""
     if client_id is None:
         return []
     rows = Fact.objects.filter(profile__client_id=client_id).exclude(state=Fact.State.REMOVED)
     rows = rows.exclude(field__in=HIDDEN).order_by("field", "id")
-    return [f"{Fact.Field(row.field).label}: {row.value}" for row in rows]
+    guess = {Fact.State.NEW: " (не проверено)"}
+    return [f"{Fact.Field(row.field).label}: {row.value}{guess.get(row.state, '')}" for row in rows]

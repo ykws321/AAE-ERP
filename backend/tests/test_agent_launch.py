@@ -12,13 +12,16 @@ from apps.accounts.models import Role
 from apps.agent import llm, runner, service
 from apps.agent.models import Draft, Launch, Policy, Run
 from apps.audit.models import AuditLog
+from apps.catalog import service as products
 from apps.catalog.models import Price, PriceType, Product
 from apps.channels import service as channels
 from apps.channels import transcribe
 from apps.channels.models import Channel, Dialog, Member, Message, Stop
+from apps.clients.models import Client
 from apps.deals.models import Deal, Task
 from apps.jobs import service as jobs
 from apps.jobs.models import Job
+from apps.orders.models import Terms
 from apps.vault import service as vault
 
 from .conftest import do_login, post_json
@@ -247,7 +250,19 @@ def test_platform_owner_sets_hours(client, world):
     assert (hours["wait_minutes"], hours["handoff_text"], hours["prices_on"]) == (
         5, "Передаю менеджеру.\nЖдите", True,
     )  # fmt: skip
+    # Тип цен для клиента без условий: только из списка 1С, пусто — цену назовёт менеджер.
+    retail = PriceType.objects.create(onec_ref="t1", name="Розничная", use="sale")
+    PriceType.objects.create(onec_ref="t2", name="Старая", is_active=False, use="sale")
+    chosen = post_json(client, f"{AGENT}/hours", {"price_type_id": retail.pk}).json()
+    assert chosen["price_type_id"] == retail.pk
+    assert chosen["price_types"] == [{"id": retail.pk, "name": "Розничная"}]
+    assert AuditLog.objects.latest("id").data == {"price_type_id": retail.pk}
+    kept = post_json(client, f"{AGENT}/hours", {"wait_minutes": 5}).json()
+    assert kept["price_type_id"] == retail.pk
+    assert post_json(client, f"{AGENT}/hours", {"price_type_id": None}).json()[
+        "price_type_id"] is None  # fmt: skip
     for body, code in (
+        ({"price_type_id": retail.pk + 1}, "bad_price_type"),
         ({"work_from": "18:00"}, "bad_work_hours"),
         ({"work_to": "25:00"}, "bad_work_hours"),
         ({"work_from": "08:30:15"}, "bad_work_hours"),
@@ -259,7 +274,7 @@ def test_platform_owner_sets_hours(client, world):
         answer = post_json(client, f"{AGENT}/hours", body)
         assert (answer.status_code, answer.json()) == (422, {"error": code}), body
     assert Policy.objects.get().work_from.strftime("%H:%M") == "08:30"
-    log = AuditLog.objects.filter(action="agent.policy_changed").latest("id")
+    log = AuditLog.objects.filter(action="agent.policy_changed").earliest("id")
     assert log.data["wait_minutes"] == 5 and log.actor == world["boss"]
 
 
@@ -460,14 +475,15 @@ def test_prices_come_only_from_the_catalog(client, world, model, clock, gw):
         "Глазурь шоколадная (5кг)" in model.calls[0]["user"]
         and "1500" not in model.calls[0]["user"]
     )
-    Policy.objects.filter(pk=1).update(prices_on=True)
+    Policy.objects.filter(pk=1).update(prices_on=True, price_type_id=kind.pk)
     Dialog.objects.update(human_only=False)
     clock.step(hours=13)
     say("А глазурь шоколадная сейчас сколько?")
     work(clock)
     run = Run.objects.latest("id")
     assert (run.status, run.text) == ("sent", "Глазурь шоколадная — 1500 тг за 1 кг, фасовка 5 кг.")
-    assert '"Опт": 1500.0' in model.calls[-1]["user"]
+    asked = model.calls[-1]["user"]
+    assert '"цена в тенге": 1500.0' in asked and "Опт" not in asked
     model.says("Глазурь шоколадная — 1400 тг за 1 кг.")
     clock.step(hours=13)
     Dialog.objects.update(human_only=False)
@@ -477,6 +493,147 @@ def test_prices_come_only_from_the_catalog(client, world, model, clock, gw):
         "blocked",
         "price",
     )
+
+
+def test_price_without_vat_is_named_by_the_manager(world):
+    """Тип «Плановая» — без НДС. Слова «без НДС» агенту запрещены, а полной такую цену выдавать
+    нельзя: её называет менеджер (D-354)."""
+    product = Product.objects.create(onec_ref="p1", name="Глазурь шоколадная", unit="кг",
+                                     name_key="глазурь шоколадная",
+                                     synced_at=timezone.now())  # fmt: skip
+    kind = PriceType.objects.create(onec_ref="plan", name="Плановая", currency="KZT", use="sale",
+                                    with_vat=False)  # fmt: skip
+    Price.objects.create(product=product, price_type=kind, value=Decimal("1500"),
+                         period=timezone.localdate())  # fmt: skip
+    card = products.match_products("глазурь шоколадная", price_type_id=kind.pk)[0]
+    assert card["товар"] == "Глазурь шоколадная" and "цена в тенге" not in card
+    PriceType.objects.update(with_vat=True)
+    card = products.match_products("глазурь шоколадная", price_type_id=kind.pk)[0]
+    assert card["цена в тенге"] == 1500.0
+
+
+def test_agent_names_the_price_of_the_clients_own_type(world):
+    """Агент получал все типы цен, и «Приходная», и чужая скидочная шли клиенту (D-347)."""
+    product = Product.objects.create(onec_ref="p1", name="Глазурь шоколадная", unit="кг",
+                                     name_key="глазурь шоколадная",
+                                     synced_at=timezone.now())  # fmt: skip
+    kinds = {name: PriceType.objects.create(onec_ref=name, name=name, currency="KZT", use="sale")
+             for name in ("Розничная", "Оптовая", "Приходная")}  # fmt: skip
+    today = timezone.localdate()
+    for name, value in (("Розничная", "1500"), ("Оптовая", "1200"), ("Приходная", "900")):
+        Price.objects.create(product=product, price_type=kinds[name], value=Decimal(value),
+                             period=today)  # fmt: skip
+    say("Сколько стоит глазурь шоколадная?")
+    dialog, policy = Dialog.objects.get(), runner.get_policy()
+    retail, whole = kinds["Розничная"].pk, kinds["Оптовая"].pk
+
+    def named():
+        kind = runner.price_type_of(dialog, policy)
+        cards = products.match_products("глазурь шоколадная", price_type_id=kind)
+        return [card.get("цена в тенге") for card in cards]
+
+    # Цены включены, а тип не выбран: цену назовёт менеджер.
+    policy.prices_on = True
+    assert named() == [None]
+    policy.price_type_id = retail
+    assert named() == [1500.0]
+    dialog.client = Client.objects.create(name="Кафе", name_key="кафе")
+    dialog.save()
+    assert named() == [1500.0]
+    Terms.objects.create(client=dialog.client, price_type=kinds["Оптовая"])
+    assert (runner.price_type_of(dialog, policy), named()) == (whole, [1200.0])
+    # Тип клиента убрали из 1С: общая цена — не та, о которой договорились. Ответит менеджер.
+    PriceType.objects.filter(pk=whole).update(is_active=False)
+    assert named() == [None]
+    # В условиях только отсрочка, без типа цен: действует общий.
+    Terms.objects.update(price_type=None)
+    assert named() == [1500.0]
+    # Цена в другой валюте тенге не притворяется.
+    Price.objects.filter(price_type=retail).update(currency="USD")
+    assert named() == [None]
+    Price.objects.update(currency="")
+    PriceType.objects.filter(pk=retail).update(currency="RUB")
+    assert named() == [None]
+    PriceType.objects.filter(pk=retail).update(currency="", is_active=False)
+    assert named() == [None]
+    PriceType.objects.update(is_active=True)
+    Terms.objects.update(price_type=whole)
+    assert named() == [1200.0]
+    policy.prices_on = False
+    assert (runner.price_type_of(dialog, policy), named()) == (None, [None])
+
+
+def test_a_question_about_goods_carries_no_price(world, model):
+    """Цену агент получает только для вопроса о цене: иначе он назвал бы её без спроса."""
+    product = Product.objects.create(onec_ref="p1", name="Глазурь шоколадная", unit="кг",
+                                     name_key="глазурь шоколадная",
+                                     synced_at=timezone.now())  # fmt: skip
+    kind = PriceType.objects.create(onec_ref="t1", name="Опт", use="sale")
+    Price.objects.create(product=product, price_type=kind, value=Decimal("1500"),
+                         period=timezone.localdate())  # fmt: skip
+    say("Глазурь шоколадная подойдёт для эклеров?")
+    dialog, policy = Dialog.objects.get(), runner.get_policy()
+    policy.prices_on, policy.price_type_id = True, kind.pk
+    seen = []
+    for skill in ("product", "price"):
+        _, allowed, _ = runner._generate(dialog, Message.objects.get(), skill, policy, "", True)
+        asked = model.calls[-1]["user"]
+        seen.append((allowed, "Глазурь шоколадная" in asked, "1500" in asked))
+    assert seen == [((), True, False), ((1500.0,), True, True)]
+
+
+def test_day_screen_counts_clients_the_agent_could_not_answer(client, world, model, clock):
+    """Лимит кончился, ключ не принят: запуск «работает», а клиенты без ответа (T62, круг 120)."""
+    login(client, world["head"])
+
+    def lost():
+        agent = client.get("/api/v1/today").json()["agent"]
+        return agent["failed"], agent["failed_reason"]
+
+    one, two = (f"7701000000{n}@s.whatsapp.net" for n in (1, 2))
+    row = launch("first_reply", "auto")
+    Policy.objects.update(daily_limit=0)
+    say("Здравствуйте", jid=one)
+    work(clock)
+    assert lost() == (1, "agent_limit")
+    say("Вы тут?", jid=one)  # тот же клиент ждёт дальше: 1 человек, а не 2
+    work(clock)
+    assert (Run.objects.filter(status="failed").count(), lost()) == (2, (1, "agent_limit"))
+    Policy.objects.update(daily_limit=200)
+    model.error = "auth"
+    say("Добрый вечер", jid=two)
+    work(clock)
+    assert lost() == (2, Run.objects.latest("id").reason)
+    # Агент ответил на следующее сообщение: клиент не ждёт, хотя человек диалог не открывал.
+    model.error = None
+    clock.step(minutes=1)
+    say("Ответьте, пожалуйста", jid=two)
+    work(clock)
+    answer = Message.objects.get(dialog__chat_id=two, direction="out")
+    assert Dialog.objects.get(chat_id=two).unread == 2 and lost() == (1, "agent_limit")
+    # Ответ не ушёл или написан раньше вопроса — клиент ждёт снова.
+    for wrong in ({"status": "failed"}, {"sent_at": clock.now - timedelta(hours=1)}):
+        Message.objects.filter(pk=answer.pk).update(**wrong)
+        assert lost()[0] == 2, wrong
+        Message.objects.filter(pk=answer.pk).update(status="sent", sent_at=clock.now)
+    # Личный и служебный диалог не в счёт; человек открыл диалог — он знает о клиенте.
+    rows = Dialog.objects.filter(chat_id=one)
+    for off, on in (({"is_personal": True}, {"is_personal": False}),
+                    ({"is_staff": True}, {"is_staff": False}),
+                    ({"unread": 0}, {"unread": 2})):  # fmt: skip
+        rows.update(**off)
+        assert lost() == (0, ""), off
+        rows.update(**on)
+        assert lost() == (1, "agent_limit")
+    # Готовый черновик ждёт менеджера в диалоге: агент своё сделал.
+    Run.objects.filter(dialog__chat_id=one).update(status="draft")
+    assert lost() == (0, "")
+    Run.objects.filter(dialog__chat_id=one).update(status="failed")
+    # Обучение клиенту не пишет. Неделю назад — уже не новость дня.
+    Run.objects.update(function="learn")
+    assert lost() == (0, "")
+    Run.objects.update(function="auto", created_at=clock.now - timedelta(days=8))
+    assert lost() == (0, "") and row.state == "on"
 
 
 def test_launch_limits_and_circles(client, world, model, clock):
@@ -639,6 +796,14 @@ def test_stop_button_silences_the_agent_at_once(client, world, model, clock, gw)
     assert (state["stopped"], state["auto"], state["can_stop"], state["can_resume"]) == (
         False, 1, True, False,
     )  # fmt: skip
+    # Запуск «работает», а отвечать нечем: раздел называет причину (T62, круг 120).
+    assert state["blocked"] == ""
+    Policy.objects.update(daily_limit=runner.calls_today())
+    assert client.get(f"{AGENT}/state").json()["blocked"] == "agent_limit"
+    vault.clear("ai_key", actor=world["boss"])
+    assert client.get(f"{AGENT}/state").json()["blocked"] == "ai_key_missing"
+    vault.set_value("ai_key", KEY, actor=world["boss"])
+    Policy.objects.update(daily_limit=200)
     # Директор видит запуски, но не разбирает ответы и не меняет запуски.
     assert (state["can_review"], state["can_edit"]) == (False, False)
     stopped = post_json(client, f"{AGENT}/stop").json()
@@ -772,6 +937,7 @@ def test_journal_review_readiness_and_costs(client, world, model, clock):
     assert page["total"] == 2
     row = page["items"][0]
     assert (row["who"], row["client_text"], row["text"]) == ("Айгуль", "Здравствуйте", REPLY)
+    assert row["client_kind"] == "text"
     assert AuditLog.objects.get(action="agent.runs_opened").actor == world["head"]
     assert client.get(f"{AGENT}/runs", {"q": "Айгуль"}).json()["total"] == 3  # журнал — все
     assert client.get(f"{AGENT}/runs", {"q": "Никто"}).json()["total"] == 0
@@ -894,6 +1060,34 @@ def test_manager_redoes_a_draft_by_voice(client, world, model, clock, monkeypatc
     lost = client.post(f"{AGENT}/dialogs/{hidden.pk}/draft/voice",
                        {"file": SimpleUploadedFile("v.webm", webm, "audio/webm")})  # fmt: skip
     assert lost.status_code == 404 and heard == []
+
+
+def test_three_minutes_of_speech_reach_the_model_whole(client, world, model, clock, monkeypatch):
+    """Правку голосом сервер молча срезал до 500 знаков, а запись длиннее 2 МБ не брал и писал
+    «больше 5 МБ». Экран пишет до 3 минут: это до 2 700 знаков (D-355)."""
+    Policy.objects.update_or_create(pk=1, defaults={"drafts_on": True})
+    say("Здравствуйте, нужна глазурь")
+    login(client, world["m1"])
+    url = f"{AGENT}/dialogs/{dialog().pk}/draft/voice"
+    speech = " ".join(["спроси объём и срок"] * 135)
+    assert 2600 < len(speech) < 2700
+    monkeypatch.setattr(transcribe, "to_text", lambda data, patient=False: (speech, 180.0, "own"))
+
+    def post(size):
+        sound = SimpleUploadedFile("v.webm", b"\x1a\x45\xdf\xa3" + b"\x00" * size, "audio/webm")
+        return client.post(url, {"file": sound})
+
+    answer = post(3 * 1024 * 1024).json()
+    assert answer["instruction"] == answer["draft"]["instruction"] == speech
+    assert f"# Правка менеджера\n{speech}" in model.calls[-1]["user"]
+    assert post(5 * 1024 * 1024).json() == {"error": "voice_too_big"}
+    # Лишнее не режется, а названо. Предел один для голоса и для клавиатуры.
+    monkeypatch.setattr(transcribe, "to_text", lambda data, patient=False: ("а" * 3001, 9, "own"))
+    assert post(100).json() == {"error": "too_long"}
+    typed = post_json(client, url.removesuffix("/voice"), {"instruction": "а" * 3000})
+    assert typed.status_code == 200, typed.json()
+    typed = post_json(client, url.removesuffix("/voice"), {"instruction": "а" * 3001})
+    assert (typed.status_code, typed.json()) == (422, {"error": "too_long"})
 
 
 def test_launch_model_and_effort_reach_the_model(client, world, model, clock):

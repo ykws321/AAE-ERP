@@ -37,6 +37,11 @@ def login(client, user):
     do_login(client, email=user.email)
 
 
+def in_days(days: int) -> str:
+    """Срок задачи, как его шлёт поле экрана: местное время без пояса."""
+    return f"{timezone.localtime() + timedelta(days=days):%Y-%m-%dT%H:%M}"
+
+
 def new_lead(client, **body):
     data = {"name": "Пекарня Колос", "phone": "8 701 000 00 01", "city": "Алматы", **body}
     return post_json(client, DEALS, data)
@@ -171,7 +176,7 @@ def test_deal_goes_through_the_funnel(client, staff):
     login(client, staff["manager"])
     deal = new_lead(client).json()
     url = f"{DEALS}/{deal['id']}"
-    post_json(client, f"{url}/tasks", {"title": "Отправить каталог", "due_at": "2026-12-01T10:00"})
+    post_json(client, f"{url}/tasks", {"title": "Отправить каталог", "due_at": in_days(3)})
     assert client.get(url).json()["missing"] == []  # с «Нового лида» уходят без данных
     assert move(client, deal["id"], "qualify").json()["stage"] == "qualify"
     assert sorted(kinds(deal["id"])) == ["", "qualify"]  # задача человека остаётся
@@ -296,7 +301,7 @@ def test_manager_sees_only_his_deals(client, staff):
         (f"{DEALS}/{mine['id']}/facts", FACTS),
         (f"{DEALS}/{mine['id']}/lost", {"reason": "price"}),
         (f"{DEALS}/{mine['id']}/won", None),
-        (f"{DEALS}/{mine['id']}/tasks", {"title": "Чужая", "due_at": "2026-12-01T10:00"}),
+        (f"{DEALS}/{mine['id']}/tasks", {"title": "Чужая", "due_at": in_days(3)}),
         (f"{DEALS}/tasks/{Task.objects.get(deal_id=mine['id']).id}/done", None),
     ]:
         assert post_json(client, url, body).status_code == 404, url
@@ -401,8 +406,20 @@ def test_tasks_and_my_day(client, staff):
     assert post_json(client, url, {"title": "Позвонить", "due_at": "завтра"}).json() == {
         "error": "bad_date"
     }
-    later = (timezone.now() + timedelta(days=3)).isoformat()
-    added = post_json(client, url, {"title": "Позвонить про образцы", "due_at": later}).json()
+    # Год набирают по цифре. Срок 0001 года записывался, и карточка сделки больше не открывалась;
+    # срок «вчера» сразу становился просроченным делом (T62, круг 111).
+    start = timezone.localtime().replace(hour=0, minute=0, second=0, microsecond=0, tzinfo=None)
+    for due, code in (("0001-01-01T00:00", "bad_date"), ("0202-01-05T10:00", "bad_date"),
+                      ("9999-12-31T23:59", "bad_date"),
+                      ((start - timedelta(minutes=1)).isoformat(), "bad_due"),
+                      ((start + timedelta(days=730)).isoformat(), "bad_due")):  # fmt: skip
+        answer = post_json(client, url, {"title": "Позвонить", "due_at": due})
+        assert (answer.status_code, answer.json()) == (422, {"error": code}), due
+    assert Task.objects.filter(deal_id=deal["id"]).count() == 1
+    today = post_json(client, url, {"title": "Утром", "due_at": start.isoformat()}).json()
+    assert [t["title"] for t in today["tasks"]] == ["Утром", ""]
+    Task.objects.filter(title="Утром").delete()
+    added = post_json(client, url, {"title": "Позвонить про образцы", "due_at": in_days(3)}).json()
     assert [(t["kind"], t["title"]) for t in added["tasks"]] == [
         ("new", ""),
         ("", "Позвонить про образцы"),
@@ -481,7 +498,7 @@ def test_moving_on_counts_the_stage_task_as_done(client, staff):
     deal = new_lead(client).json()
     url = f"{DEALS}/{deal['id']}"
     post_json(client, f"{url}/facts", FACTS)
-    post_json(client, f"{url}/tasks", {"title": "Отправить каталог", "due_at": "2026-12-01T10:00"})
+    post_json(client, f"{url}/tasks", {"title": "Отправить каталог", "due_at": in_days(3)})
 
     def done():
         rows = Task.objects.filter(deal_id=deal["id"], state="done").order_by("id")

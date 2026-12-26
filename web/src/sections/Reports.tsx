@@ -12,11 +12,13 @@ import {
   useToday,
 } from "../hooks";
 import { planMonth, tilePlace } from "../dayViews";
-import { OpenSection, useViews, StartView } from "../nav";
+import { OnecSince, OpenSection, useViews, StartView } from "../nav";
 import { useKept } from "../place";
 import { saveFile } from "../papers";
+import { monthName } from "../format";
 import {
   asCards,
+  blankCell,
   cellText,
   clientOf,
   fileLabels,
@@ -33,7 +35,7 @@ import {
 import type { Preset, ReportRow } from "../reports";
 import { t } from "../strings";
 import type { ReportBar, ReportPanel, ReportSetup, ReportTable } from "../types";
-import { Empty, ErrorLine, ListMore, OnecLate, Reading, SectionHead, Tiles } from "../ui";
+import { DayField, Empty, ErrorLine, ListMore, OnecLate, Reading, SectionHead, Tiles } from "../ui";
 import BonusGrids from "./BonusGrids";
 import ClientName from "./ClientName";
 import ForecastAnalysisBlock from "./ForecastAnalysis";
@@ -125,7 +127,12 @@ function Table({ table, exported }: { table: ReportTable; exported: boolean }) {
                 {table.columns.map((column) => (
                   <td
                     key={column.key}
-                    className={TEXT_KINDS.has(column.kind) ? "" : "num"}
+                    className={[
+                      TEXT_KINDS.has(column.kind) ? "" : "num",
+                      blankCell(table.key, row[column.key]) ? "blank" : "",
+                    ]
+                      .filter(Boolean)
+                      .join(" ")}
                     data-title={headLabel(column.key)}
                   >
                     <Cell column={column} row={row} />
@@ -136,7 +143,15 @@ function Table({ table, exported }: { table: ReportTable; exported: boolean }) {
           </tbody>
         </table>
       </div>
-      <ListMore shown={rows.length} total={table.rows.length} size={size} onMore={more} />
+      {/* Строки уже на экране браузера: читать нечего, отказа нет. */}
+      <ListMore
+        shown={rows.length}
+        total={table.rows.length}
+        size={size}
+        onMore={more}
+        error=""
+        onRetry={more}
+      />
     </section>
   );
 }
@@ -153,9 +168,65 @@ const PANEL_HINTS: Record<string, string> = {
   reconcile: r.reconcileHint,
 };
 
+// Числа панели плитками. Число из другого раздела открывает свой список (D-200).
+function TileSet({ tiles, me }: { tiles: ReportPanel["tiles"]; me: Me }) {
+  const openSection = useContext(OpenSection);
+  return (
+    <Tiles>
+      {tiles.map((tile) => {
+        const body = (
+          <>
+            <span>{t.reportMetrics[tile.key] ?? tile.key}</span>
+            <b className="num">{formatTile(tile.kind, tile.value)}</b>
+          </>
+        );
+        const place = tilePlace(tile.key, me.menu, me.actions);
+        return place && place[0] !== "reports" ? (
+          <button
+            className="stat-tile"
+            type="button"
+            key={tile.key}
+            onClick={() => openSection(...place)}
+          >
+            {body}
+          </button>
+        ) : (
+          <div className="stat-tile" key={tile.key}>
+            {body}
+          </div>
+        );
+      })}
+    </Tiles>
+  );
+}
+
+// Клиент без деятельности стоит в «Рынке» без сегмента: отчёт говорит почему и ведёт к карточкам
+// (T62, круг 115).
+function NoSegment({ tiles, me }: { tiles: ReportPanel["tiles"]; me: Me }) {
+  const openSection = useContext(OpenSection);
+  const share = tiles.find((tile) => tile.key === "segmented_share")?.value;
+  if (share == null || Number(share) >= 100) return null;
+  const place = tilePlace("segmented_share", me.menu, me.actions);
+  return (
+    <p className="muted hint">
+      {r.noSegmentWhy}{" "}
+      {place && (
+        <button className="link" type="button" onClick={() => openSection(...place)}>
+          {r.noSegmentOpen}
+        </button>
+      )}
+    </p>
+  );
+}
+
+// План и бонус считаются за месяц, а остальные «Мои показатели» — за выбранный период. Рядом «Этот
+// год» и бонус за декабрь читались как 1 период (T62, круг 116).
+const MONTHLY = new Set([
+  ...["plan_status", "plan_sum", "completion", "plan_new", "new_clients", "bonus"],
+]);
+
 // Раздел «Отчёты»: панели по ролям — представления; период и режим документов — фильтры.
 export default function Reports({ me }: { me: Me }) {
-  const openSection = useContext(OpenSection);
   const [setup, setSetup] = useState<ReportSetup | null>(null);
   // Панель, которую назвали адрес страницы или плитка дня.
   const start = useContext(StartView);
@@ -241,6 +312,7 @@ export default function Reports({ me }: { me: Me }) {
     }
   }
 
+  const onecSince = useContext(OnecSince);
   const withDocs = setup?.docs_panels.includes(panel) ?? false;
   const dated = !(setup?.undated_panels.includes(panel) ?? false);
   const shown = data && data.panel === panel ? data : null;
@@ -255,7 +327,7 @@ export default function Reports({ me }: { me: Me }) {
         day_from: shown.start,
         day_to: shown.end,
         docs: shown.docs,
-        labels: fileLabels(shown, title, dated, shown.docs),
+        labels: fileLabels(shown, title, dated, shown.docs, onecSince),
       });
       saveFile(file.blob, file.name);
       setError("");
@@ -266,6 +338,13 @@ export default function Reports({ me }: { me: Me }) {
     }
   }
   const empty = shown !== null && nothingIn(shown);
+  const mine = shown?.panel === "mine";
+  const monthly = mine ? shown.tiles.filter((tile) => MONTHLY.has(tile.key)) : [];
+  // Цель есть только по новым клиентам — план у человека есть.
+  const hasPlan = monthly.some((tile) => tile.key === "plan_status");
+  const tables = shown?.tables.map((table) => (
+    <Table key={table.key} table={table} exported={setup?.export ?? false} />
+  ));
   return (
     <>
       <SectionHead
@@ -308,14 +387,8 @@ export default function Reports({ me }: { me: Me }) {
           )}
           {dated && preset === "custom" && (
             <div className="day-range">
-              <label className="day-field">
-                <span>{r.dayFrom}</span>
-                <input type="date" value={from} onChange={(event) => setFrom(event.target.value)} />
-              </label>
-              <label className="day-field">
-                <span>{r.dayTo}</span>
-                <input type="date" value={to} onChange={(event) => setTo(event.target.value)} />
-              </label>
+              <DayField label={r.dayFrom} value={from} max={to} onChange={setFrom} />
+              <DayField label={r.dayTo} value={to} min={from} onChange={setTo} />
             </div>
           )}
           {withDocs && (
@@ -357,32 +430,33 @@ export default function Reports({ me }: { me: Me }) {
       )}
       {shown && (
         <>
-          <Tiles>
-            {shown.tiles.map((tile) => {
-              const body = (
-                <>
-                  <span>{t.reportMetrics[tile.key] ?? tile.key}</span>
-                  <b className="num">{formatTile(tile.kind, tile.value)}</b>
-                </>
-              );
-              // Число из другого раздела открывает свой список (D-200).
-              const place = tilePlace(tile.key, me.menu);
-              return place && place[0] !== "reports" ? (
-                <button
-                  className="stat-tile"
-                  type="button"
-                  key={tile.key}
-                  onClick={() => openSection(...place)}
-                >
-                  {body}
-                </button>
-              ) : (
-                <div className="stat-tile" key={tile.key}>
-                  {body}
-                </div>
-              );
-            })}
-          </Tiles>
+          {shown.tiles.some((tile) => tile.key === "plan_status" && tile.value === "changed") && (
+            <p className="muted">{t.plans.changedHint}</p>
+          )}
+          {mine ? (
+            <>
+              <section className="report-part">
+                <h2>{r.mineMonth(monthName(shown.end))}</h2>
+                <TileSet tiles={monthly.filter((tile) => tile.value !== null)} me={me} />
+                {/* Прочерк не говорил, чего нет: плана, сетки или данных. */}
+                {monthly
+                  .filter((tile) => tile.value === null && r.mineNone[tile.key])
+                  .filter((tile) => tile.key !== "plan_sum" || !hasPlan)
+                  .map((tile) => (
+                    <p className="muted hint" key={tile.key}>
+                      {r.mineNone[tile.key]}
+                    </p>
+                  ))}
+              </section>
+              {tables}
+              <section className="report-part">
+                <h2>{r.minePeriod}</h2>
+                <TileSet tiles={shown.tiles.filter((tile) => !MONTHLY.has(tile.key))} me={me} />
+              </section>
+            </>
+          ) : (
+            <TileSet tiles={shown.tiles} me={me} />
+          )}
           {empty && (
             <p className="muted">
               {dated ? r.noData : r.noDataYet}{" "}
@@ -393,11 +467,10 @@ export default function Reports({ me }: { me: Me }) {
               )}
             </p>
           )}
+          {shown.panel === "market" && <NoSegment tiles={shown.tiles} me={me} />}
           {shown.panel === "forecast" && <ForecastAnalysisBlock />}
           {!empty && shown.bars.map((bar) => <Bars key={bar.key} bar={bar} />)}
-          {shown.tables.map((table) => (
-            <Table key={table.key} table={table} exported={setup?.export ?? false} />
-          ))}
+          {!mine && tables}
         </>
       )}
     </>

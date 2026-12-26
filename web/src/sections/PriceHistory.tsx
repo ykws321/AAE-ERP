@@ -8,7 +8,7 @@ import { useKept } from "../place";
 import { stateBadge } from "../prices";
 import { t } from "../strings";
 import type { PriceHistory as Page, PriceSending } from "../types";
-import { Empty, ErrorLine } from "../ui";
+import { Empty, ErrorLine, MoreButton } from "../ui";
 import ClientName from "./ClientName";
 
 const API = "/api/v1/prices";
@@ -85,9 +85,7 @@ export default function PriceHistory({ me }: { me: Me }) {
         </ul>
       )}
       {list.items.length < total && (
-        <button className="ghost more" type="button" disabled={list.busy} onClick={list.more}>
-          {list.busy ? t.loading : t.more}
-        </button>
+        <MoreButton busy={list.busy} failed={list.failed} onMore={list.more} />
       )}
       {!list.data && !list.error && <p className="muted loading">{t.loading}</p>}
     </>

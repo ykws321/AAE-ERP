@@ -153,11 +153,14 @@ export const findable = (menu: string[]): string[] =>
 // Короткое число — номер заказа или претензии: они стоят первыми. Иначе первым стоит клиент.
 const isNumber = (text: string) => /^(?:№|#)?\s*\d{1,6}$/.test(text.trim());
 const BY_NUMBER = ["orders", "claims", "products", "clients", "chat"];
+// «Претензия № 1», скопированная с экрана, — это претензия, а не заказ № 1 (T62, круг 113).
+const isClaim = (text: string) => /^претензи[яию]\s/i.test(text.trim());
+const CLAIM_FIRST = ["claims", ...BY_NUMBER.filter((code) => code !== "claims")];
 
 export async function findAll(menu: string[], text: string): Promise<FoundGroup[]> {
   const mine = SOURCES.filter((item) => menu.includes(item.section));
-  if (isNumber(text))
-    mine.sort((one, two) => BY_NUMBER.indexOf(one.section) - BY_NUMBER.indexOf(two.section));
+  const order = isClaim(text) ? CLAIM_FIRST : isNumber(text) ? BY_NUMBER : null;
+  if (order) mine.sort((one, two) => order.indexOf(one.section) - order.indexOf(two.section));
   const pages = await Promise.allSettled(mine.map((item) => item.ask({ q: text, limit: FEW })));
   // Не ответил ни один раздел: окно называет причину, например «Нет связи».
   const broken = pages.filter((page) => page.status === "rejected");

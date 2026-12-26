@@ -502,6 +502,18 @@ def _marketing(start, end) -> dict:
     }
 
 
+def _mine_plan(facts, mine) -> list[dict]:
+    """План продавца: утверждён ли он, цель по сумме и цель по новым клиентам. Правку РОП он до
+    решения директора не видит (D-346)."""
+    tiles = [_tile("plan_sum", mine["plan_sum"]), _tile("completion", mine["completion"])]
+    if mine["plan_new"] is not None:
+        tiles += [_tile("plan_new", mine["plan_new"]), _tile("new_clients", mine["new_clients"])]
+    elif mine["plan_sum"] is None:
+        return tiles
+    status = facts["targets"]["status"]
+    return [_tile("plan_status", "approved" if status == "changed" else status), *tiles]
+
+
 def _mine(user, start, end) -> dict:
     """Свои показатели: только заказы и сделки сотрудника."""
     today = timezone.localdate()
@@ -528,8 +540,7 @@ def _mine(user, start, end) -> dict:
             _tile("overdue", m.overdue(debts, today)),
             _tile("clients_worked", len(done[user.pk]["clients"])),
             _tile("calls_not_returned", rang["people"][user.pk]["calls_not_returned"]),
-            _tile("plan_sum", mine["plan_sum"]),
-            _tile("completion", mine["completion"]),
+            *_mine_plan(facts, mine),
             _tile("bonus", mine["bonus"]["total"] if mine["bonus"] else None),
         ],
         "tables": [
@@ -813,7 +824,14 @@ def _crm_source(start, end) -> dict:
     paid = [{"owner_id": row["owner_id"], "client": ("c", row["client_id"]),
              "doc": ("o", row["id"]), "day": row["paid_on"], "amount": row["total"]}
             for row in orders.paid_between(start, end)]  # fmt: skip
-    return {"rows": {"shipped": shipped, "paid": paid}, "first": first, "seq": seq}
+    # Покупка от оплат засчитана в день, когда заказ стал и отгружен, и оплачен.
+    sent = {row["id"]: row["shipped_on"] for row in history if not row["from_onec"]}
+    settled = [{"owner_id": row["owner_id"], "client": ("c", row["client_id"]),
+                "doc": ("o", row["id"]), "day": max(row["paid_on"], sent[row["id"]]),
+                "amount": row["total"]}
+               for row in orders.paid_between(HISTORY_START, end) if row["id"] in sent]  # fmt: skip
+    return {"rows": {"shipped": shipped, "paid": paid, "settled": settled}, "first": first,
+            "seq": seq}  # fmt: skip
 
 
 def _client_key(client_id, party_id):
@@ -850,7 +868,7 @@ def _bonus_source(start, end, bases: set[str]) -> dict:
     empty = {"rows": {}, "first": {}, "seq": {}}
     crm = _crm_source(start, end) if bases & {"shipped", "paid"} else empty
     onec = _onec_source(start, end) if bases & {"revenue_1c", "margin_1c"} else empty
-    rows = {base: [] for base in bonus_rules.SOURCE}
+    rows = {base: [] for base in (*bonus_rules.SOURCE, "settled")}
     rows.update(crm["rows"])
     rows.update(onec["rows"])
     if "shipped" not in crm["rows"]:  # порог плана всегда смотрит отгрузки CRM
@@ -915,8 +933,11 @@ def simulate_bonus(rules: list[dict], first, last) -> dict:
     people = {row["id"] for row in staff}
     names = {row["id"]: row["name"] for row in staff}
     found, totals = [], defaultdict(lambda: {"bonus": Decimal("0.00"), "current": Decimal("0.00")})
+    gated, no_plan = any(rule["gate"] for rule in rules), []
     for month in months:
         data = _month_data(source, month, min(today, _month_end(month)), people)
+        if gated and not data["targets"]:  # порог плана без плана не пройти: правило даёт 0
+            no_plan.append(month)
         fresh = bonus_rules.month_bonus(rules, data)
         grid = current[month]
         before = bonus_rules.month_bonus(grid["rules"], data) if grid else {}
@@ -941,6 +962,7 @@ def simulate_bonus(rules: list[dict], first, last) -> dict:
     summary.sort(key=lambda row: (-row["bonus"], row["owner"]))
     return {
         "months": months,
+        "no_plan": no_plan,
         "rows": found,
         "people": summary,
         "total": {
@@ -963,6 +985,22 @@ def _month_facts(end) -> dict:
             "new": m.new_by_owner(shipped, orders.first_shipments()),
             "targets": plans.targets(month),
             "bonus": _bonus_of(month, until) if until >= month else None}  # fmt: skip
+
+
+def month_result(month) -> dict:
+    """Итог месяца по продавцам и группам товара: по нему ставят цель следующего месяца. Идущий
+    месяц — по сегодня (T62, круг 119)."""
+    until = min(_month_end(month), timezone.localdate())
+    shipped = orders.shipped_between(month, until) if until >= month else []
+    lines = orders.shipped_lines(month, until) if until >= month else []
+    new = m.new_by_owner(shipped, orders.first_shipments()) if shipped else {}
+    owners = {row["owner_id"] for row in shipped if row["owner_id"]}
+    rows = [{"owner_id": owner, "new_clients": len(new.get(owner, ())),
+             "shipped_sum": m.shipped_sum([row for row in shipped if row["owner_id"] == owner])}
+            for owner in sorted(owners)]  # fmt: skip
+    rows += [{"group": row["group"], "shipped_sum": row["shipped_sum"]}
+             for row in m.by_group(lines) if row["group"]]  # fmt: skip
+    return {"month": month, "rows": rows}
 
 
 def _person_plan(facts, owner) -> dict:
@@ -1233,7 +1271,8 @@ def _payments(user, start, end) -> dict:
     own = user.pk if user.role == Role.MANAGER else None
     found = payments.view(start, end, owner_id=own)
     pays, waiting = found["payments"], found["waiting"]
-    tenge = [row["pay_sum"] for row in pays if row["currency"] in payments.TENGE]
+    tenge = [row["pay_sum"] for row in pays if row["pay_sum"] is not None]
+    abroad = ["pay_abroad"] if len(tenge) < len(pays) else []  # столбец — только когда нужен
     return {
         "tiles": [
             _tile("pay_count", len(pays)),
@@ -1252,6 +1291,7 @@ def _payments(user, start, end) -> dict:
                     "pay_kind",
                     "pay_doc",
                     "pay_sum",
+                    *abroad,
                     "match",
                     "orders",
                     "pay_state",
@@ -1556,7 +1596,10 @@ def make_analysis(user, *, request=None) -> dict:
 
 def morning(day) -> dict:
     """Числа утренней сводки за день (S55, S56): отгрузки, оплаты, лиды, новые клиенты,
-    обращения, просроченный долг на сегодня и план месяца по этот день. Числа — из каталога."""
+    обращения, просроченный долг на сегодня и план месяца по этот день. Числа — из каталога.
+
+    onec_since: обмен с 1С встал раньше конца этого дня, и часть его продаж CRM не знает."""
+    since = onec.silent_since()
     shipped = orders.shipped_between(day, day)
     paid = orders.paid_between(day, day)
     facts = _month_facts(day)
@@ -1575,6 +1618,7 @@ def morning(day) -> dict:
         "plan_sum": target or None,
         "plan_fact": fact,
         "plan_completion": m.completion(fact, target),
+        "onec_since": since if since and timezone.localdate(since) <= day else None,
     }
 
 

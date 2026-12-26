@@ -1,7 +1,9 @@
 // Заказ (S09, D-072): ввод менеджера в строки для сервера и сумма строки до ответа сервера.
 // Сервер считает сумму сам. Расчёт здесь только показывает число сразу при вводе.
 import { getJson } from "./api";
+import { now } from "./clock";
 import {
+  cleanMoney,
   cleanNumber,
   formatDate,
   formatMoment,
@@ -101,7 +103,8 @@ export function baseQuantity(line: DraftLine): string | null {
 
 // Цена строки: ввод человека или цена прайса.
 export function linePrice(line: DraftLine): string | null {
-  if (line.price.trim()) return scaled(line.price, 2) === null ? null : cleanNumber(line.price);
+  const typed = cleanMoney(line.price);
+  if (line.price.trim()) return scaled(typed, 2) === null ? null : typed;
   return line.list_price;
 }
 
@@ -154,7 +157,7 @@ export function lineBody(line: DraftLine) {
     // Вес упаковки могли исправить, пока заказ открыт: верно количество, которое видно на экране.
     body.quantity = baseQuantity(line) ?? undefined;
   } else body.quantity = amount;
-  if (line.price.trim()) body.price = cleanNumber(line.price);
+  if (line.price.trim()) body.price = cleanMoney(line.price);
   return body;
 }
 
@@ -474,7 +477,7 @@ export function onecBillText(
   if (bill.old) return papers.length > 0 ? "" : b.old(bill.number);
   if (papers.some((file) => !file.outdated)) return "";
   // Форму печатает ПК с 1С. Нет её дольше 3 обменов — человек кладёт файл сам.
-  const late = bill.done_at !== null && Date.now() - Date.parse(bill.done_at) > LATE_FORM;
+  const late = bill.done_at !== null && now().getTime() - Date.parse(bill.done_at) > LATE_FORM;
   return late ? b.lost(bill.number) : b.done(bill.number);
 }
 
@@ -586,7 +589,7 @@ export function holdNote(
 ): string {
   if (!order.actions.includes("extend")) return "";
   if (order.reserve_released) return t.orders.hold.released;
-  const late = order.reserved_until !== null && new Date(order.reserved_until) < new Date();
+  const late = order.reserved_until !== null && new Date(order.reserved_until) < now();
   return late && order.packed_at && !order.paid_at ? t.orders.hold.box : "";
 }
 

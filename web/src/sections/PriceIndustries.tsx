@@ -7,9 +7,10 @@ import { DOT, formatCount, formatMoment, says } from "../format";
 import { problemText, useAgain } from "../hooks";
 import { toggleId } from "../messages";
 import { t } from "../strings";
+import { same } from "../typed";
 import { offerUndo } from "../undo";
 import type { PriceHint, PriceHints, PriceIndustry, PriceProduct, PriceSetup } from "../types";
-import { ErrorLine, FaultLine, HeadAction, Modal, Reading, TextField } from "../ui";
+import { ErrorLine, FaultLine, HeadAction, LongText, Modal, Reading, TextField } from "../ui";
 import type { Fault } from "../ui";
 import PriceProductPicker from "./PriceProductPicker";
 
@@ -79,6 +80,8 @@ function IndustryEditor(props: {
   const [related, setRelated] = useState<number[]>(start?.related ?? []);
   const [products, setProducts] = useState<number[]>(start?.products ?? []);
   const [excluded, setExcluded] = useState<number[]>(start?.excluded ?? []);
+  const lists = { groups, related, products, excluded };
+  const [opened] = useState(lists);
   const [names, setNames] = useState<Record<number, string>>(props.setup.names);
   const [filter, setFilter] = useState("");
   const [error, setError] = useState("");
@@ -92,7 +95,7 @@ function IndustryEditor(props: {
     setBusy(true);
     try {
       const path = start ? `${API}/industries/${start.id}` : `${API}/industries`;
-      const body = { name, keywords, groups, related, products, excluded };
+      const body = { name, keywords, ...lists };
       props.onClose(await postJson<PriceSetup>(path, body, start?.updated_at));
     } catch (problem) {
       setError(problemText(problem));
@@ -120,14 +123,16 @@ function IndustryEditor(props: {
       title={start ? p.industryEdit : p.industryNew}
       wide
       sticky
+      unsaved={!same(lists, opened)}
       onClose={() => props.onClose(null)}
     >
       <form className="form card-form price-industry" onSubmit={save}>
         <TextField label={p.industryName} value={name} onChange={setName} required />
         <label className="field">
           {p.keywords}
-          <textarea
+          <LongText
             rows={3}
+            limit={2000}
             value={keywords}
             onChange={(event) => setKeywords(event.target.value)}
           />

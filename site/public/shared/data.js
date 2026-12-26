@@ -19,13 +19,34 @@
   const HITS = (c.hits || []).filter((id) => byId[id]);
   const plural = (n, f) => f[n % 10 === 1 && n % 100 !== 11 ? 0 : n % 10 >= 2 && n % 10 <= 4 && (n % 100 < 10 || n % 100 >= 20) ? 1 : 2];
   const pos = (n) => `${n} ${plural(n, ['позиция', 'позиции', 'позиций'])}`;
-  const num = (n) => Math.round(n).toLocaleString('ru-RU').replace(/\s/g, ' ');
-  const money = (n) => (n == null ? 'по запросу' : `${num(n)} ₸`);
-  const total = (p) => (p.price == null ? '—' : money(p.price * p.kg));
+  /* a price with tiyns keeps them: price × weight must give the total next to it */
+  const num = (n) => { const v = Math.round(n * 100) / 100, d = v % 1 ? 2 : 0; return v.toLocaleString('ru-RU', { minimumFractionDigits: d, maximumFractionDigits: d }).replace(/\s/g, '\u00a0'); };
+  const money = (n) => (n == null ? 'по запросу' : `${num(n)}\u00a0₸`);
+  /* the price per kg is a rounded share of the pack price: 333.33 × 3 is the pack for 1 000 */
+  const total = (p) => { if (p.price == null) return '—'; const v = p.price * p.kg, w = Math.round(v); return money(Math.abs(v - w) <= p.kg * .005 + 1e-6 ? w : v); };
   const fromPrice = (items) => {
     const prices = items.map((x) => x.price).filter((v) => v != null);
     return prices.length ? `${pos(items.length)}, от ${money(Math.min(...prices))} за кг` : pos(items.length);
   };
   const photo = (p, size) => (p && p.photo ? `${p.photo}-${size === 'l' ? 'l' : 's'}.webp` : '');
-  window.SITE = { content: c, layout: c.layout, preview: !!c.preview, texts: c.texts || {}, P, byId, cats, CATS, T, HITS, esc, pos, money, total, fromPrice, photo };
+  /* Поиск покупателя — правило CRM (web/src/format.ts, says и otherLayout): каждое слово в любом
+     порядке, «ё» и казахские буквы не важны, не та раскладка клавиатуры — тоже. */
+  const KAZAKH = 'әғқңөұүһіёi', RUSSIAN = 'агкноуухиеи';
+  const LATIN = "qwertyuiop[]asdfghjkl;'zxcvbnm,.`", CYRILLIC = 'йцукенгшщзхъфывапролджэячсмитьбюё';
+  const SHIFTED = { '{': '[', '}': ']', ':': ';', '"': "'", '<': ',', '>': '.', '~': '`' };
+  const fold = (v) => v.toLowerCase().replace(/[әғқңөұүһіёi]/g, (ch) => RUSSIAN[KAZAKH.indexOf(ch)]);
+  const otherLayout = (text) => {
+    const typed = text.toLowerCase(), latin = /[a-z]/.test(typed);
+    if (latin === /[а-яё]/.test(typed)) return '';
+    const [from, to] = latin ? [LATIN, CYRILLIC] : [CYRILLIC, LATIN];
+    const other = [...typed].map((k) => (latin ? SHIFTED[k] || k : k)).map((k) => to[from.indexOf(k)] || k).join('');
+    return (other.match(/[a-zа-яё]/g) || []).length >= 4 ? other : '';
+  };
+  const finds = (p, q) => {
+    const own = fold(`${p.name} ${p.note || ''}`);
+    const has = (text) => fold(text).split(/\s+/).filter(Boolean).every((word) => own.includes(word));
+    const other = otherLayout(q || '');
+    return has(q || '') || (other !== '' && has(other));
+  };
+  window.SITE = { content: c, layout: c.layout, preview: !!c.preview, texts: c.texts || {}, P, byId, cats, CATS, T, HITS, esc, pos, money, total, fromPrice, photo, finds };
 })();

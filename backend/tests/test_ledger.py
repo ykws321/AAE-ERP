@@ -10,7 +10,7 @@ from apps.catalog.models import Product
 from apps.clients import service as clients
 from apps.clients.models import Client
 from apps.ledger import service as ledger
-from apps.ledger.models import Counterparty, Purchase, Sale, SaleLine
+from apps.ledger.models import Counterparty, Purchase, PurchaseLine, Sale, SaleLine
 from apps.onec import service as onec
 from apps.onec.models import RawRecord
 from apps.reports import metrics as m
@@ -125,6 +125,91 @@ def full(client, key, run=RUN):  # noqa: F811
     answer = load(client, key, {**DATA, **BOOK}, run=run)
     assert answer.status_code == 200, answer.content
     return cafe[0], answer.json()
+
+
+def abroad(row, code, rate=None, times="1"):
+    """Документ 1С в валюте: ключ валюты, курс и кратность (D-353)."""
+    money = {"ВалютаДокумента_Key": code}
+    if rate is not None:
+        money |= {"КурсВзаиморасчетов": rate, "КратностьВзаиморасчетов": times}
+    return {**row, **money}
+
+
+def test_documents_in_another_currency_are_counted_in_tenge(client, key):  # noqa: F811
+    """Поставщик выставил 250 ₽ за кг: отчёт «Закуп» показывал 250 ₸ (D-353, T62, круг 126)."""
+    codes = {"rub": "643", "usd": "840", "kzt": "398"}
+    goods = [goods_line(1, "p-1", 10, 2800, 300)]
+    book = {
+        **BOOK,
+        "Catalog_Валюты": [{"Ref_Key": ref, "Code": code, "Description": ref}
+                           for ref, code in codes.items()],
+        PURCHASES: [
+            abroad(doc("buy-1", "2026-11-01", "party-3", 2800, goods=goods), "rub", 5.5),
+            # Курс стоит за 100 единиц валюты.
+            abroad(doc("buy-2", "2026-11-02", "party-3", 2800, goods=goods), "rub", 550, "100"),
+            # Договор в долларах, а документ в тенге: курс договора сумму документа не меняет.
+            abroad(doc("buy-3", "2026-11-03", "party-3", 2800, goods=goods), "kzt", 520),
+        ],
+        SALES: [abroad(doc("sale-1", "2026-11-10", "party-1", 20), "usd", 520), BOOK[SALES][1]],
+        RETURNS: [
+            abroad(doc("return-1", "2026-11-15", "party-1", 10,
+                       goods=[goods_line(1, "p-1", 1, 11.2, 1.2, Себестоимость=3500)]), "usd", 520)
+        ],
+    }  # fmt: skip
+    Client.objects.create(name="Проба кафе", name_key="проба кафе", bin=CAFE_BIN)
+    assert load(client, key, {**DATA, **book}).status_code == 200
+    rows = PurchaseLine.objects.order_by("purchase__day").values_list(
+        "price", "amount", "purchase__total"
+    )
+    assert list(rows) == [
+        (Decimal("1375.00"), Decimal("13750.00"), Decimal("15400.00")),
+        (Decimal("1375.00"), Decimal("13750.00"), Decimal("15400.00")),
+        (Decimal("250.00"), Decimal("2500.00"), Decimal("2800.00")),
+    ]  # fmt: skip
+    assert Sale.objects.get(onec_ref="sale-1").total == Decimal("10400.00")
+    # Строки продажи 1С держит в тенге сама (регистр), себестоимость возврата — тоже.
+    assert SaleLine.objects.get(sale__onec_ref="sale-1", line=1).revenue == Decimal("10000.00")
+    back = SaleLine.objects.get(sale__onec_ref="return-1")
+    assert (back.sale.total, back.revenue, back.vat, back.cost) == (
+        Decimal("5200.00"), Decimal("-5200.00"), Decimal("-624.00"),
+        Decimal("-3500.00"))  # fmt: skip
+
+
+def test_receipt_without_a_rate_has_no_price(client, key):  # noqa: F811
+    """Валюта есть, курса нет: цена в тенге неизвестна, а не равна рублям (D-353)."""
+    rub = {"Ref_Key": "rub", "Code": "643", "Description": "RUB"}
+    book = {**BOOK, "Catalog_Валюты": [rub]}
+    goods = [goods_line(1, "p-1", 10, 2800, 300)]
+    book[PURCHASES] = [
+        abroad(doc("buy-1", "2026-11-01", "party-3", 2800, goods=goods), "rub", 0),
+        BOOK[PURCHASES][1],
+    ]
+    assert load(client, key, {**DATA, **book}).status_code == 200
+    assert set(PurchaseLine.objects.values_list("purchase__onec_ref", flat=True)) == {"buy-2"}
+
+
+def test_sale_without_a_rate_takes_its_total_from_the_register(client, key):  # noqa: F811
+    """Курса нет: сумма документа — из регистра 1С, он в тенге. Ноль закрыл бы долг (D-353)."""
+    book = {
+        **BOOK,
+        "Catalog_Валюты": [{"Ref_Key": "usd", "Code": "840", "Description": "USD"}],
+        SALES: [
+            abroad(doc("sale-1", "2026-11-10", "party-1", 27), "usd", 0),
+            # Валюты нет в справочнике: курс документа есть — считаем по нему, а не «1 к 1».
+            abroad(doc("sale-2", "2026-11-12", "party-2", 10), "lost", 500),
+        ],
+        PURCHASES: [
+            abroad(doc("buy-1", "2026-11-01", "party-3", 2800,
+                       goods=[goods_line(1, "p-1", 10, 2800, 300)]), "lost"),
+            abroad(doc("buy-2", "2026-11-02", "party-3", 2800,
+                       goods=[goods_line(1, "p-1", 10, 2800, 300)]), ledger.EMPTY),
+        ],
+    }  # fmt: skip
+    assert load(client, key, {**DATA, **book}).status_code == 200
+    totals = dict(Sale.objects.filter(kind="sale").values_list("onec_ref", "total"))
+    assert totals == {"sale-1": Decimal("14200.00"), "sale-2": Decimal("5000.00")}
+    # Валюта неизвестна и курса нет: цены нет. Пустая ссылка 1С — валюту не указали, это тенге.
+    assert set(PurchaseLine.objects.values_list("purchase__onec_ref", flat=True)) == {"buy-2"}
 
 
 def test_finish_builds_sales_returns_and_purchases(client, key):  # noqa: F811

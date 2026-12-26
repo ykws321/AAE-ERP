@@ -2,6 +2,7 @@
 // отметка ложится в очередь браузера (localStorage). Очередь переживает перезагрузку страницы
 // и уходит на сервер, когда связь вернулась. Отгрузка в очередь не идёт: она меняет срок оплаты.
 import { ApiError } from "./api";
+import { now } from "./clock";
 
 export type MarkPath = "/packed" | "/missing";
 
@@ -106,18 +107,29 @@ function subject(mark: Pick<Mark, "order" | "path" | "body" | "who">): string {
 export function queue(
   store: Store,
   mark: Pick<Mark, "order" | "path" | "body" | "label" | "who">,
-  now: Date = new Date(),
+  at: Date = now(),
 ): Box {
   const box = readBox(store);
   const key = subject(mark);
-  const id = `${now.getTime()}-${Math.random().toString(36).slice(2, 8)}`;
+  const id = `${at.getTime()}-${Math.random().toString(36).slice(2, 8)}`;
   return writeBox(store, {
     marks: [
       ...box.marks.filter((item) => subject(item) !== key),
-      { ...mark, id, at: now.toISOString() },
+      { ...mark, id, at: at.toISOString() },
     ],
     rejected: box.rejected,
   });
+}
+
+// Легла ли отметка в очередь. Память браузера полна или закрыта — отметки нет, и человек обязан
+// это увидеть: «ждёт связи» было бы неправдой (T62, круг 133).
+export function keep(store: Store, mark: Parameters<typeof queue>[1]): boolean {
+  try {
+    queue(store, mark);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 export function pendingFor(box: Box, orderId: number, who: number): Mark[] {

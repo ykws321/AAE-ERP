@@ -5,13 +5,23 @@ import type { FormEvent } from "react";
 import { Plus, X } from "lucide-react";
 import { getJson, postJson } from "../api";
 import { problemText } from "../hooks";
-import { addLine, cardBody, cardDraft, cardFigures, emptyDraft } from "../pricecards";
+import {
+  addLine,
+  cardBody,
+  cardDraft,
+  cardFigures,
+  emptyDraft,
+  perItem,
+  smallQty,
+} from "../pricecards";
+import { inTenge } from "../prices";
 import { formatMetric } from "../reports";
 import { t } from "../strings";
 import type { CardDraft, PriceCard, PriceCards as Cards, PriceSetup } from "../types";
 import {
   Empty,
   ErrorLine,
+  ForeignTypes,
   GoneProduct,
   HeadAction,
   KeptOption,
@@ -59,6 +69,7 @@ function CardEditor(props: {
   const [busy, setBusy] = useState(false);
   const change = (next: Partial<CardDraft>) => setDraft((current) => ({ ...current, ...next }));
   const industries = props.setup.industries;
+  const kinds = props.setup.price_types.filter(inTenge); // себестоимость — в тенге (D-353)
   const lost = new Set(start?.lines.filter((line) => line.gone).map((line) => line.product_id));
 
   async function send(path: string, body: object, seen?: string) {
@@ -112,17 +123,14 @@ function CardEditor(props: {
               }
             >
               <option value="">{c.firstType}</option>
-              <KeptOption
-                value={draft.price_type_id}
-                among={props.setup.price_types}
-                name={start?.price_type}
-              />
-              {props.setup.price_types.map((kind) => (
+              <KeptOption value={draft.price_type_id} among={kinds} name={start?.price_type} />
+              {kinds.map((kind) => (
                 <option key={kind.id} value={kind.id}>
                   {kind.name}
                 </option>
               ))}
             </select>
+            <ForeignTypes rows={props.setup.foreign_types} />
           </label>
           <label className="field">
             {c.salePrice}
@@ -144,14 +152,28 @@ function CardEditor(props: {
             onChange={(other_share) => change({ other_share })}
             hint={c.otherHint}
           />
-          <NumberField
-            label={c.extraCost}
-            value={draft.extra_cost}
-            onChange={(extra_cost) => change({ extra_cost })}
-          />
         </div>
         <fieldset className="price-part">
           <legend>{c.products}</legend>
+          <div className="price-card-grid">
+            <label className="field">
+              {c.batch}
+              <input
+                type="number"
+                required
+                min={1}
+                max={100000}
+                value={draft.batch}
+                onChange={(event) => change({ batch: event.target.value })}
+              />
+              <small className="form-hint">{c.batchHint}</small>
+            </label>
+            <NumberField
+              label={c.extraCost}
+              value={draft.extra_cost}
+              onChange={(extra_cost) => change({ extra_cost })}
+            />
+          </div>
           {draft.lines.length === 0 && <p className="muted">{c.noLines}</p>}
           <ul className="price-card-lines">
             {draft.lines.map((line) => (
@@ -160,6 +182,9 @@ function CardEditor(props: {
                   {line.name || `№\u00a0${line.product_id}`}
                   {lost.has(line.product_id) && <GoneProduct />}
                   {line.was && <small className="late-line">{c.was(line.was)}</small>}
+                  {perItem(line, draft.batch) && (
+                    <small className="muted num">{c.perItem(perItem(line, draft.batch))}</small>
+                  )}
                 </span>
                 <input
                   inputMode="decimal"
@@ -235,6 +260,7 @@ function CardBlock(props: { card: PriceCard; canEdit: boolean; onEdit: () => voi
     card.industry || c.noIndustry,
     card.industry ? c.clients(card.clients) : "",
     c.perDayText(formatMetric("qty", card.units_per_day)),
+    (card.batch ?? 1) > 1 ? c.batchText(card.batch ?? 1) : "",
     formatMetric("money", card.sale_price),
     card.price_type ? c.priceTypeText(card.price_type) : "",
   ].filter(Boolean);
@@ -246,7 +272,9 @@ function CardBlock(props: { card: PriceCard; canEdit: boolean; onEdit: () => voi
           formatMetric("percent", card.other_share),
         )
       : "",
-    Number(card.extra_cost) > 0 ? c.extraText(formatMetric("money", card.extra_cost)) : "",
+    Number(card.extra_cost) > 0
+      ? c.extraText(formatMetric("money", card.unit_extra ?? card.extra_cost))
+      : "",
   ].filter(Boolean);
   return (
     <li className="price-card">
@@ -290,7 +318,7 @@ function CardBlock(props: { card: PriceCard; canEdit: boolean; onEdit: () => voi
               <tr key={line.product_id}>
                 <td>{line.name || `№\u00a0${line.product_id}`}</td>
                 <td className="num" data-label={cols.qty}>
-                  {formatQty(line.qty, line.unit)}
+                  {smallQty(line.unit_qty ?? line.qty, line.unit)}
                 </td>
                 <td className="num" data-label={cols.price}>
                   {line.unit_now

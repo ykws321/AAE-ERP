@@ -103,6 +103,7 @@ def test_documents_section_uploads_edits_and_archives(client, people, settings, 
     for body, code in (
         ({"title": "  "}, "file_title_required"),
         ({"valid_until": "завтра"}, "bad_date"),
+        ({"valid_until": "0202-01-05"}, "bad_date"),
         ({"product_ids": [999999]}, "not_found"),
         ({"kind": "secret"}, "bad_file_kind"),
     ):
@@ -156,7 +157,7 @@ def test_document_asks_for_a_new_one_before_it_expires(client, people):
 
     assert due() == (3, ["вышел", "сегодня", "скоро"])  # ближайший срок сверху
     assert due(q="вышел") == (1, ["вышел"])
-    assert client.get(f"{LIB}/due").json() == {"count": 3, "asked": 0}
+    assert client.get(f"{LIB}/due").json() == {"count": 3, "asked": 0, "bare": 0}
     marks = {row["title"]: (row["expired"], row["soon"]) for row in client.get(LIB).json()["items"]}
     assert marks == {
         "вышел": (True, False),
@@ -351,3 +352,28 @@ def test_examples_remember_library_files(world, clock, gw):
     assert example.files == [{"kind": "file", "name": "Прайс декабрь.pdf", "library": price.pk}]
     text = learning.examples_text([example])[0]
     assert f"файл «Прайс декабрь.pdf», файл базы №{price.pk}" in text
+
+
+def test_files_without_a_product_are_listed_until_someone_names_it(client, people):
+    """После загрузки пачкой сертификат без товара не виден в заказе, и CRM об этом молчала
+    (T62, круг 114). Прайсу и скану товар не нужен."""
+    chat.login(client, people["tech"])
+    ids = {
+        kind: put(client, f"{kind}.pdf", PDF + kind.encode(), kind=kind).json()["id"]
+        for kind in ("quality", "photo", "price", "scan", "other")
+    }
+
+    def bare(**query):
+        page = client.get(LIB, {"bare": "true", **query}).json()
+        assert page["total"] == len(page["items"])
+        return {row["id"] for row in page["items"]}
+
+    count = lambda: client.get(f"{LIB}/due").json()["bare"]  # noqa: E731
+    assert (bare(), count()) == ({ids["quality"], ids["photo"]}, 2)
+    assert bare(kind="photo") == {ids["photo"]} and bare(q="quality") == {ids["quality"]}
+    assert client.get(LIB).json()["total"] == 5
+
+    post_json(client, f"{LIB}/{ids['quality']}", {"product_ids": [product().pk]})
+    assert (bare(), count()) == ({ids["photo"]}, 1)
+    post_json(client, f"{LIB}/{ids['photo']}/archive", {"archived": True})
+    assert (bare(), count()) == (set(), 0)

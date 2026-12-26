@@ -159,7 +159,8 @@ test("прайс уходит выбранному человеку; у друг
   vi.useFakeTimers();
   net.people = [boss, { ...book, numbers: two }];
   const setup = { industries: [], price_types: [], groups: [] };
-  const props = { setup, title: "Прайс", spec: { industries: [] }, listId: null, priceDate: null };
+  const doc = { total: 7, hidden: 0, price_date: null };
+  const props = { setup, title: "Прайс", spec: { industries: [] }, listId: null, doc };
   const more = { onIndustries: () => undefined, onClose: () => undefined };
   await act(async () =>
     root.render(createElement(PriceSendWindow, { ...props, ...more } as never)),
@@ -245,6 +246,32 @@ test("основной телефон меняют 1 нажатием, а не �
       { phone: book.phone, name: "Бухгалтер" },
       { phone: boss.phone, name: "Директор" },
     ],
+    // Что форма видела: телефон, который за это время добавил коллега, запись не сотрёт (D-351).
+    contacts_was: [
+      { phone: boss.phone, name: "Директор" },
+      { phone: book.phone, name: "Бухгалтер" },
+    ],
+  });
+});
+
+// Форма сверяет правку с карточкой, которую открыл человек, а не с той, что пришла позже (D-351).
+test("карточка обновилась за открытой формой: уходит только то, что изменил человек", async () => {
+  const contacts = [{ ...boss, kind: "mobile" }];
+  const client = { id: 3, name: "Кафе", city: "Алматы", note: "", contacts } as unknown as Client;
+  const show = (card: Client) =>
+    act(async () =>
+      root.render(createElement(ClientForm, { client: card, onClose: () => undefined })),
+    );
+  await show(client);
+  await show({ ...client, city: "Астана", contacts: [...contacts, book] } as unknown as Client);
+  await set(document.querySelector<HTMLInputElement>("input[type=tel]")!, "8 701 111 00 09");
+  const save = document.querySelector<HTMLFormElement>("form")!;
+  await act(
+    async () => void save.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })),
+  );
+  expect(net.posts.at(-1)![1]).toEqual({
+    contacts: [{ phone: "8 701 111 00 09", name: "Директор" }],
+    contacts_was: [{ phone: boss.phone, name: "Директор" }],
   });
 });
 

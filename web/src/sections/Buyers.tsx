@@ -5,7 +5,7 @@ import { refusal, useLeft, useList } from "../hooks";
 import { nameText } from "../dialogName";
 import { t } from "../strings";
 import type { Buyer, BuyerPage, Client } from "../types";
-import { ErrorLine, FaultLine, Modal } from "../ui";
+import { ErrorLine, FaultLine, Modal, MoreButton } from "../ui";
 import type { Fault } from "../ui";
 import { UndoRow } from "../UndoBar";
 import { money } from "../orders";
@@ -162,9 +162,7 @@ export default function Buyers({ onClose }: { onClose: (changed: boolean) => voi
         ))}
       </ul>
       {list.items.length > 0 && list.items.length < (list.data?.total ?? 0) && (
-        <button className="ghost more" type="button" disabled={list.busy} onClick={list.more}>
-          {t.more}
-        </button>
+        <MoreButton busy={list.busy} failed={list.failed} onMore={list.more} />
       )}
       {picking && (
         <ClientPick

@@ -15,7 +15,9 @@ from apps.channels import service as channels
 from apps.deals import service as deals
 from apps.ledger import service as ledger
 from apps.onec import service as onec
+from apps.pricelists import service as pricelists
 from config import files
+from config.clock import Day
 from config.errors import ApiProblem
 
 from . import dedup, importer, service
@@ -364,6 +366,31 @@ def reopen_pair(request, pair_id: int):
     return {"ok": True}
 
 
+class UnfilledPage(Schema):
+    """Карточки без города или деятельности и слова для подсказки в полях (T62, круг 115)."""
+
+    total: int
+    cities: list[str]
+    activities: list[str]
+    items: list[ClientOut]
+
+
+@router.get("/unfilled", response=UnfilledPage)
+@require_section("clients")
+@require_action("clients.edit")
+def list_unfilled(request, limit: int = Query(20, ge=1, le=50), offset: int = Query(0, ge=0)):
+    """Менеджер заполняет своих клиентов, руководитель — всех."""
+    owner = None if has_action(request.user, "deals.all") else request.user.pk
+    rows, total = service.unfilled(owner, limit=limit, offset=offset)
+    facts = _facts(request.user, rows)
+    return {
+        "total": total,
+        "cities": service.cities(),
+        "activities": pricelists.industry_names(),
+        "items": [_client(request.user, row, facts) for row in rows],
+    }
+
+
 class BuyerCardOut(Schema):
     """Похожая карточка: почему похожа и сама карточка."""
 
@@ -473,6 +500,8 @@ class ClientIn(Schema):
     next_contact_on: str | None = None
     next_step: str | None = None
     contacts: list[ContactIn] | None = None
+    # Телефоны, которые видела форма: сервер меняет только разницу с ними (D-351).
+    contacts_was: list[ContactIn] | None = None
 
 
 class MergeOut(Schema):
@@ -568,8 +597,8 @@ def read_client(request, client_id: int):
 class ActIn(Schema):
     """Период акта сверки (A-031)."""
 
-    start: date
-    end: date
+    start: Day
+    end: Day
     buyer_id: int | None = None  # ТОО или ИП, когда у клиента 2 покупателя 1С (D-331)
 
 

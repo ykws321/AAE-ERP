@@ -36,6 +36,8 @@ class Policy(models.Model):
     )
     # Агент называет цену из каталога. Совет проекта: после 4 недель черновиков без ошибок.
     prices_on = models.BooleanField("агент называет цены", default=False)
+    # Тип цен для клиента без своих условий. Пусто — цену такому клиенту назовёт менеджер (D-347).
+    price_type_id = models.PositiveIntegerField(null=True, blank=True)
     updated_at = models.DateTimeField(auto_now=True)
     updated_by = models.ForeignKey(
         settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL, related_name="+"
@@ -65,7 +67,8 @@ class Draft(models.Model):
     reason = models.CharField("причина передачи", max_length=20, blank=True)
     text = models.TextField(blank=True)
     note = models.CharField("сводка для менеджера", max_length=500, blank=True)
-    instruction = models.CharField("правка менеджера", max_length=500, blank=True)
+    # Правку говорят голосом до 3 минут: это до 2 700 знаков (D-355).
+    instruction = models.CharField("правка менеджера", max_length=3000, blank=True)
     # Ответ, который сотрудник отправил на самом деле. Нужен для обучения агента.
     final_text = models.TextField(blank=True)
     # Файлы базы, которые агент предлагает приложить: [{"id": 12, "title": "Прайс"}] (S30).

@@ -46,6 +46,8 @@ BIN = re.compile(r"^[0-9]{12}$")
 PARTY = "Catalog_Контрагенты"
 SOLE_TRADER = "ИндивидуальныйПредпринимательАдвокатЧастныйНотариус"  # отметка «ИП» у физлица
 CONTRACTS = "Catalog_ДоговорыКонтрагентов"
+CURRENCIES = "Catalog_Валюты"
+TENGE = "398"  # код тенге в классификаторе валют
 # Виды договора, с которыми 1С проводит реализацию. Договор покупателя — первым.
 CONTRACT_KINDS = ("СПокупателем", "Прочее")
 # Поля договора образца, которые получает новый договор контрагента.
@@ -177,11 +179,19 @@ def build_sale(task: dict, *, sample: dict, contract: str, units: dict, rates: d
     head["Комментарий"] = f"{task.get('comment', '')} {marker(task['id'])}".strip()
     if responsible:
         head["Ответственный_Key"] = responsible
+    # Документ и договор в тенге: курс 1. Курс образца был бы ещё и вчерашним.
+    head.update({key: value for key, value in (("КурсВзаиморасчетов", 1),
+                                               ("КратностьВзаиморасчетов", "1"))
+                 if key in head})  # fmt: skip
     by_product = {row["Номенклатура_Key"]: row for row in sample.get("Товары", [])}
     first = (sample.get("Товары") or [None])[0]
     if first is None:
         raise Refused("no_sample", "В образце реализации нет строк товаров")
-    with_vat = bool(sample.get("СуммаВключаетНДС"))
+    # Сумма заказа — то, на что согласился клиент: НДС внутри неё, как бы ни был введён образец.
+    # «НДС сверху» дал бы счёт дороже заказа (D-354).
+    taxed = bool(sample.get("УчитыватьНДС", True))
+    if "СуммаВключаетНДС" in head:
+        head["СуммаВключаетНДС"] = taxed
     rows, total = [], Decimal(0)
     for number, line in enumerate(task["lines"], start=1):
         product = line["product"]
@@ -193,14 +203,14 @@ def build_sale(task: dict, *, sample: dict, contract: str, units: dict, rates: d
                 row[k] = product
         quantity, price = Decimal(line["quantity"]), Decimal(line["price"])
         amount = (quantity * price).quantize(CENT, rounding=ROUND_HALF_UP)
-        rate = Decimal(str(rates.get(row.get("СтавкаНДС_Key"), 0)))
-        vat = amount * rate / (100 + rate) if with_vat else amount * rate / 100
+        rate = Decimal(str(rates.get(row.get("СтавкаНДС_Key"), 0))) if taxed else Decimal(0)
+        vat = amount * rate / (100 + rate)
         row.update({"LineNumber": str(number), "Номенклатура_Key": product,
                     "ЕдиницаИзмерения_Key": units[product], "Количество": float(quantity),
                     "Коэффициент": 1, "Цена": money(price), "Сумма": money(amount),
                     "СуммаНДС": money(vat), "КлючСвязи": str(number)})  # fmt: skip
         rows.append(row)
-        total += amount if with_vat else amount + vat.quantize(CENT, rounding=ROUND_HALF_UP)
+        total += amount
     head["Товары"] = rows
     head["СуммаДокумента"] = money(total)
     return head
@@ -245,13 +255,26 @@ def pay_details(onec, organization: str) -> dict:
             "КодНазначенияПлатежа": last.get("КодНазначенияПлатежа") or ""}  # fmt: skip
 
 
-def _last_sale(onec, where: str) -> dict | None:
-    """Последняя проведённая реализация вида «Товары» с условием where."""
+def tenge_of(onec) -> str:
+    """Ссылка 1С на тенге. Образец и договор берём только в тенге: суммы заказа — в тенге, и по
+    образцу экспорта накладная на 14 200 ₸ стала бы накладной на 14 200 $ (D-353)."""
+    from agent import odata_path
+
+    data, _ = onec.get_json(odata_path(CURRENCIES, {"$format": "json", "$select": "Ref_Key,Code"}))
+    for row in data.get("value", []):
+        if str(row.get("Code") or "").strip() == TENGE:
+            return row["Ref_Key"]
+    raise Refused("no_sample", f"В справочнике валют 1С нет тенге: кода {TENGE}")
+
+
+def _last_sale(onec, where: str, tenge: str) -> dict | None:
+    """Последняя проведённая реализация вида «Товары» в тенге с условием where."""
     from agent import odata_path
 
     data, _ = onec.get_json(odata_path(SALE, {
         "$format": "json", "$top": "1", "$orderby": "Date desc",
         "$filter": f"Posted eq true and DeletionMark eq false and ВидОперации eq 'Товары'"
+                   f" and ВалютаДокумента_Key eq guid'{guid(tenge, 'Валюта')}'"
                    f"{where}"}))  # fmt: skip
     return data["value"][0] if data.get("value") else None
 
@@ -297,13 +320,14 @@ def write_document(onec, task: dict, *, now=None, log=print, guard=None) -> dict
     if missing:
         raise Refused("product_not_in_onec", f"Товаров заказа нет в 1С: {len(missing)}")
 
-    own, latest = (_last_sale(onec, where)
+    tenge = tenge_of(onec)
+    own, latest = (_last_sale(onec, where, tenge)
                    for where in (f" and Контрагент_Key eq guid'{client}'", ""))  # fmt: skip
     if latest is None:
-        raise Refused("no_sample", "В 1С нет проведённой реализации-образца")
+        raise Refused("no_sample", "В 1С нет проведённой реализации-образца в тенге")
     sample = with_vat_of(own, latest) if own else latest
 
-    contract = ensure_contract(onec, client, sample, task, log=log)
+    contract = ensure_contract(onec, client, sample, task, tenge, log=log)
 
     rate_keys = sorted({row.get("СтавкаНДС_Key") for row in sample.get("Товары", [])} - {None})
     rates = {}
@@ -380,19 +404,24 @@ def ensure_client(onec, task: dict, *, log=print) -> tuple[str, bool]:
     return created["Ref_Key"], True
 
 
-def ensure_contract(onec, client: str, sample: dict, task: dict, *, log=print) -> str:
-    """Договор документа: договор образца этого контрагента, иначе живой договор контрагента
-    вида из CONTRACT_KINDS, иначе новый договор по договору образца."""
+def ensure_contract(onec, client: str, sample: dict, task: dict, tenge: str, *, log=print) -> str:
+    """Договор документа в тенге: договор образца этого контрагента, иначе живой договор
+    контрагента вида из CONTRACT_KINDS, иначе новый договор по договору образца.
+
+    Курс образца не 1 — его договор в валюте: такой документу не подходит (D-353)."""
     from agent import odata_path
 
-    if sample.get("Контрагент_Key") == client and sample.get("ДоговорКонтрагента_Key"):
+    plain = Decimal(str(sample.get("КурсВзаиморасчетов") or 1)) == 1
+    if plain and sample.get("Контрагент_Key") == client and sample.get("ДоговорКонтрагента_Key"):
         return sample["ДоговорКонтрагента_Key"]
     data, _ = onec.get_json(odata_path(CONTRACTS, {
-        "$format": "json", "$select": "Ref_Key,ВидДоговора,DeletionMark,IsFolder",
+        "$format": "json",
+        "$select": "Ref_Key,ВидДоговора,DeletionMark,IsFolder,ВалютаВзаиморасчетов_Key",
         "$filter": f"Owner_Key eq guid'{client}' and DeletionMark eq false"}))  # fmt: skip
     usable = [row for row in data.get("value", [])
               if row.get("ВидДоговора") in CONTRACT_KINDS and not row.get("DeletionMark")
-              and not row.get("IsFolder")]  # fmt: skip
+              and not row.get("IsFolder")
+              and (row.get("ВалютаВзаиморасчетов_Key") or EMPTY) in (tenge, EMPTY)]  # fmt: skip
     if usable:
         usable.sort(key=lambda row: (CONTRACT_KINDS.index(row["ВидДоговора"]), row["Ref_Key"]))
         return usable[0]["Ref_Key"]
@@ -405,6 +434,8 @@ def ensure_contract(onec, client: str, sample: dict, task: dict, *, log=print) -
     if not rows:
         raise Refused("no_contract", "У контрагента в 1С нет договора, образца договора нет")
     body = {key: rows[0][key] for key in CONTRACT_COPY if key in rows[0]}
+    if "ВалютаВзаиморасчетов_Key" in body:
+        body["ВалютаВзаиморасчетов_Key"] = tenge
     body.update({"Owner_Key": client, "Description": CONTRACT_NAME,
                  "Комментарий": f"Создан CRM {marker(task['id'])}"})  # fmt: skip
     created = onec.post_json(odata_path(CONTRACTS, {"$format": "json"}), body)

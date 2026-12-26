@@ -124,5 +124,9 @@ describe("проверка оплат", () => {
       `Оплата 1С №\u00a01 от 07.12.2026\u00a0· ${money("62000.00")}\u00a0· Банк`,
     );
     expect(onecPayText({ ...pay, kind: "cash", currency: "398" })).toMatch(/\u00a0· Касса$/);
+    // 62 000 $ стояли как 62 000 ₸ (D-353). Валюту не указали — тенге; не узнали — не тенге.
+    expect(onecPayText({ ...pay, currency: "840" })).toContain("62\u00a0000\u00a0$");
+    expect(onecPayText({ ...pay, currency: "" })).toContain("62\u00a0000\u00a0₸");
+    expect(onecPayText({ ...pay, currency: "?" })).toContain("62\u00a0000\u00a0?");
   });
 });

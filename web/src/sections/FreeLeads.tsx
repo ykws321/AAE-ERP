@@ -7,7 +7,7 @@ import { refusal } from "../hooks";
 import { useKept } from "../place";
 import { t } from "../strings";
 import type { Day, DealFull } from "../types";
-import { FaultLine, ListMore, SectionLink } from "../ui";
+import { FaultLine, ListMore, PeopleOptions, SectionLink } from "../ui";
 import type { Fault } from "../ui";
 import { NOBODY, TransferWindow } from "./TransferWindow";
 
@@ -20,6 +20,9 @@ export function FreeLeads(props: {
   day: Day;
   size: number;
   onMore: () => void;
+  // Отказ чтения дня: следующие лиды не пришли.
+  error: string;
+  onRetry: () => void;
   onOpen: (deal: number) => void;
   onChanged: () => void;
   // Кому отдали последнюю сделку и чью переписку он не видит: строка сделки уже ушла.
@@ -27,7 +30,7 @@ export function FreeLeads(props: {
   onBlind: (note: string) => void;
 }) {
   const { day, blind } = props;
-  const meta = useDealsMeta();
+  const meta = useDealsMeta(day);
   const [every, setEvery] = useKept("day.free", false);
   const [handing, setHanding] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -90,11 +93,7 @@ export function FreeLeads(props: {
               onChange={(event) => void give(deal.id, Number(event.target.value))}
             >
               <option value="">{t.day.freeTo}</option>
-              {(meta?.people ?? []).map((person) => (
-                <option key={person.id} value={person.id}>
-                  {person.name}
-                </option>
-              ))}
+              <PeopleOptions people={meta?.people ?? []} />
             </select>
             <FaultLine fault={fault} at={String(deal.id)} onFresh={props.onChanged} />
           </li>
@@ -106,7 +105,14 @@ export function FreeLeads(props: {
         </button>
       )}
       {every && (
-        <ListMore shown={day.free.length} total={total} size={props.size} onMore={props.onMore} />
+        <ListMore
+          shown={day.free.length}
+          total={total}
+          size={props.size}
+          onMore={props.onMore}
+          error={props.error}
+          onRetry={props.onRetry}
+        />
       )}
       {total > 1 && (
         <button className="ghost compact" type="button" onClick={() => setHanding(true)}>

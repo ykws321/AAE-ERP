@@ -7,6 +7,7 @@
 import io
 import re
 import threading
+import unicodedata
 from datetime import date
 from decimal import Decimal
 from pathlib import Path
@@ -66,23 +67,46 @@ def safe_name(title: str, fallback: str) -> str:
     return " ".join(clean.split())[:120] or fallback
 
 
+def drawn(value) -> str:
+    """Текст, который шрифт PDF умеет нарисовать. Эмодзи из имени WhatsApp печатались в бумаге
+    клиента пустыми квадратами (T62, круг 111). Фигурная буква «𝓐» становится обычной. Буква,
+    которой в шрифте нет, остаётся: по квадрату видно, что слово напечатано не целиком."""
+    text, font = str(value), _font("Sans-Bold").face.charToGlyph
+    if all(ord(sign) in font for sign in text):
+        return text
+    plain = (sign if ord(sign) in font else unicodedata.normalize("NFKC", sign) for sign in text)
+    kept = (sign for sign in "".join(plain)
+            if ord(sign) in font or sign.isspace() or sign.isalnum())  # fmt: skip
+    # Перенос строки в заметке остаётся, двойной пробел на месте эмодзи — нет.
+    clean = "\n".join(re.sub(r"[ \t]+", " ", line).strip() for line in "".join(kept).split("\n"))
+    return clean or text  # имя из одних эмодзи: пустая строка «Клиент» хуже квадрата
+
+
 def esc(value) -> str:
-    """Текст для абзаца PDF: знаки < > & не ломают разметку."""
-    return str(value).replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+    """Текст для абзаца PDF: знаки < > & не ломают разметку, строки заметки не слипаются."""
+    text = drawn(value).replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+    return "<br/>".join(text.splitlines())
 
 
-def styles() -> dict:
-    """Шрифты и стили абзацев PDF. Шрифт система регистрирует 1 раз."""
-    from reportlab.lib import colors
-    from reportlab.lib.styles import ParagraphStyle
+def _font(name: str):
+    """Шрифт PDF. Система регистрирует оба шрифта 1 раз."""
     from reportlab.pdfbase import pdfmetrics
     from reportlab.pdfbase.ttfonts import TTFont
 
     # Запросы идут потоками (D-241): шрифт, заменённый посреди чужого файла, испортил бы его буквы.
     with FONT_LOCK:
-        for name, file in (("Sans", "DejaVuSans.ttf"), ("Sans-Bold", "DejaVuSans-Bold.ttf")):
-            if name not in pdfmetrics.getRegisteredFontNames():
-                pdfmetrics.registerFont(TTFont(name, str(FONTS / file)))
+        for own, file in (("Sans", "DejaVuSans.ttf"), ("Sans-Bold", "DejaVuSans-Bold.ttf")):
+            if own not in pdfmetrics.getRegisteredFontNames():
+                pdfmetrics.registerFont(TTFont(own, str(FONTS / file)))
+    return pdfmetrics.getFont(name)
+
+
+def styles() -> dict:
+    """Стили абзацев PDF и их шрифты."""
+    from reportlab.lib import colors
+    from reportlab.lib.styles import ParagraphStyle
+
+    _font("Sans")
     ink = colors.HexColor("#1d2329")
     soft = colors.HexColor("#5a626c")
     text = ParagraphStyle("text", fontName="Sans", fontSize=8.5, leading=10.5, textColor=ink)
@@ -217,7 +241,7 @@ def document(title: str, story: list, *, footer: str, wide: bool = False) -> byt
     from reportlab.pdfgen.canvas import Canvas
     from reportlab.platypus import SimpleDocTemplate
 
-    look = styles()
+    look, title = styles(), drawn(title)
     size = landscape(A4) if wide else A4
 
     class Numbered(Canvas):

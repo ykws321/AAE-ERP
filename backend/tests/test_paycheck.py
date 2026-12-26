@@ -649,7 +649,7 @@ def test_everything_came_back_closes_the_order_without_a_payment(client, people,
     before = payments.counts(boss)
     assert (before["new"], before["due"], before["waiting"]) == (2, 1, 1)
 
-    back("back-near", party, "499.98", "sale-near")  # 2 тиына остались — вернули не всё
+    back("back-near", party, "498.50", "sale-near")  # 1,50 ₸ остались — вернули не всё
     gone = back("back-all", party, "700", "sale-all")
     exchange()
     order_row = Order.objects.get(pk=row.pk)
@@ -831,3 +831,97 @@ def test_payment_naming_a_paid_order_does_not_pay_another(people, cafe):  # noqa
     row = Check.objects.get(order_id=late.pk)
     assert (row.state, row.onec_paid, row.hint) == ("unpaid", Decimal(0), "")
     assert order_service.debt(cafe.pk)["debt"] == Decimal(9000)
+
+
+def test_waybill_with_an_unknown_sum_does_not_close_the_order(people, cafe):  # noqa: F811
+    """Накладная 1С без суммы (валюта без курса): 1 000 ₸ закрыли бы заказ на 10 000 (D-353)."""
+    party = ledger_party(cafe)
+    row = order(cafe, people["manager"], "10000", deferral=5)
+    done(row, "sale-z")
+    sale("sale-z", party, "0")
+    paid("pay-z", party, "1000", sales=[("sale-z", "1000")])
+    assert payments.sync()["auto_paid"] == 0
+    saved = Order.objects.get(pk=row.pk)
+    assert (saved.paid_at, saved.left_sum) == (None, Decimal(9000))
+    assert order_service.debt(cafe.pk)["debt"] == Decimal(9000)
+    # Накладная без заказа CRM: сумма неизвестна, отметку ставит человек.
+    sale("sale-y", party, "0")
+    paid("pay-y", party, "500", sales=[("sale-y", "500")])
+    assert payments.sync()["auto_paid"] == 0
+
+
+# Круг 131 (D-357): тиынами не платят. 117 000,40 ₸ оплатили как 117 000 ₸ — это весь долг.
+@pytest.mark.parametrize(("sum_", "closed"), [
+    ("117000", True), ("117001", True), ("116999.41", True), ("116999.40", False), ("60000", False),
+])  # fmt: skip
+def test_less_than_a_tenge_is_not_a_debt(people, cafe, sum_, closed):  # noqa: F811
+    row, party = order(cafe, people["manager"], "117000.40"), ledger_party(cafe)
+    done(row, "sale-1")
+    sale("sale-1", party, "117000.40")
+    paid("pay-1", party, sum_, sales=[("sale-1", sum_)])
+    assert payments.sync()["auto_paid"] == int(closed)
+    row.refresh_from_db()
+    assert (row.paid_at is not None, row.stage == Stage.CLOSED) == (closed, closed)
+    assert order_service.debt(cafe.pk)["debt"] == (
+        0 if closed else Decimal("117000.40") - Decimal(sum_)
+    )
+
+
+def test_a_removed_mark_does_not_return_over_the_tiyns(people, cafe, cashier):  # noqa: F811
+    row, party = order(cafe, people["manager"], "117000.40"), ledger_party(cafe)
+    done(row, "sale-1")
+    sale("sale-1", party, "117000.40")
+    paid("pay-1", party, "117000", sales=[("sale-1", "117000")])
+    payments.sync()
+    check = Check.objects.get(key=f"o:{row.pk}")
+    payments.mark(cashier, check.pk, state="unpaid")
+    assert payments.sync()["auto_paid"] == 0
+    row.refresh_from_db()
+    # Деньги пришли все: остаток 0,40 ₸ долгом не назван, клиенту он не уйдёт.
+    assert (row.paid_at, row.left_sum) == (None, None)
+
+
+def test_payment_by_the_sum_forgives_the_tiyns(people, cafe):  # noqa: F811
+    near = order(cafe, people["manager"], "500.40")
+    party = ledger_party(cafe)
+    paid("pay-1", party, "500")
+    payments.sync()
+    assert Check.objects.get(key=f"o:{near.pk}").hint == "PAY-1"
+    # Есть заказ ровно на эту сумму — оплата его, а не похожего.
+    exact = order(cafe, people["manager"], "500")
+    payments.sync()
+    hints = [Check.objects.get(key=f"o:{row.pk}").hint for row in (near, exact)]
+    assert hints == ["", "PAY-1"]
+
+
+def test_goods_that_came_back_but_for_the_tiyns_leave_nothing_to_pay(people, cafe):  # noqa: F811
+    row, party = order(cafe, people["manager"], "300.40"), ledger_party(cafe)
+    done(row, "sale-1")
+    sale("sale-1", party, "300.40")
+    back("back-1", party, "300", "sale-1")
+    payments.sync()
+    row.refresh_from_db()
+    assert row.stage == Stage.CLOSED and row.paid_at is None
+    check = payments.order_payment(people["accountant"], row.pk)["check"]
+    assert check["nothing_due"] is True  # и отмечать нечего
+
+
+def test_one_payment_for_all_orders_forgives_the_tiyns_too():
+    day = timezone.localdate()
+
+    def target(key, total):
+        return {"key": key, "client_id": 1, "party": "", "total": Decimal(total), "day": day,
+                "returned": Decimal(0), "open": True, "sale_refs": set(),
+                "order_id": key}  # fmt: skip
+
+    def got(total, purpose=""):
+        return {"client_id": 1, "client": "", "total": Decimal(total), "day": day, "sales": [],
+                "sale_sums": {}, "purpose": purpose, "currency": "398"}  # fmt: skip
+
+    both = [got("800")]  # 500,40 + 300,20 = 800,60
+    payments.link(both, [target(1, "500.40"), target(2, "300.20")])
+    assert (both[0]["match"], sorted(both[0]["part"])) == ("amount", [1, 2])
+    # За заказ 1 остались тиыны: оплата заказа 2 — только его.
+    pays = [got("500", "CRM №1"), got("300")]
+    payments.link(pays, [target(1, "500.40"), target(2, "300")])
+    assert [sorted(pay["part"]) for pay in pays] == [[1], [2]]

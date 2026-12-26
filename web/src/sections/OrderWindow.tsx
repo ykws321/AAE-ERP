@@ -1,4 +1,5 @@
 import { Fragment, useCallback, useContext, useEffect, useRef, useState } from "react";
+import type { ReactNode } from "react";
 import {
   Ban,
   Check,
@@ -40,10 +41,10 @@ import {
 import { fileLook, opensInTab } from "../links";
 import {
   isNoLink,
+  keep,
   OUTBOX_EVENT,
   pendingFor,
   QUEUED,
-  queue,
   readBox,
   waits,
   withMarks,
@@ -119,8 +120,11 @@ import {
   ActionBar,
   ErrorLine,
   FaultLine,
+  FilePick,
+  ForeignTypes,
   GoneProduct,
   KeptOption,
+  LongText,
   Modal,
   MoneyInput,
   OnecLate,
@@ -620,6 +624,7 @@ function DraftEditor(props: {
               </option>
             ))}
           </select>
+          <ForeignTypes rows={props.setup.foreign_types} />
         </label>
         <label className="field">
           <span>{o.deferral}</span>
@@ -891,9 +896,9 @@ function DraftEditor(props: {
       </p>
       <label className="field">
         <span>{o.note}</span>
-        <textarea
+        <LongText
           rows={2}
-          maxLength={500}
+          limit={500}
           value={fields.note}
           onChange={(event) => setField("note", event.target.value)}
         />
@@ -921,6 +926,7 @@ function Lines(props: {
   // Склад отмечает строку: товара нет / товар есть.
   onMissing?: (line: OrderLine) => void;
   onFound?: (line: OrderLine) => void;
+  refused: (line: OrderLine) => ReactNode;
   // Кто ведёт заказ: отгрузить меньше (D-304).
   onReduce?: (line: OrderLine) => void;
 }) {
@@ -1031,6 +1037,7 @@ function Lines(props: {
                 )}
               </span>
             )}
+            {props.refused(row)}
           </li>
         ))}
       </ul>
@@ -1262,7 +1269,10 @@ export default function OrderWindow(props: {
 }) {
   const [order, setOrder] = useState<Order | null>(null);
   const [setup, setSetup] = useState<OrdersSetup | null>(null);
-  const [error, setError] = useState("");
+  // Ошибка помнит место своей кнопки: внизу окна полоса с ошибкой росла и закрывала кнопку, которую
+  // надо нажать ещё раз (T62, круг 110). Без места ошибка стоит в полосе действий.
+  const [{ error, at: place }, setFailed] = useState({ error: "", at: "" });
+  const setError = useCallback((text: string, at = "") => setFailed({ error: text, at }), []);
   const [again, retry] = useAgain(setError);
   const [busy, setBusy] = useState(false);
   const [dialog, setDialog] = useState<Dialog>(null);
@@ -1282,10 +1292,13 @@ export default function OrderWindow(props: {
   }, []);
   // Закрытие ждёт последнее сохранение. Ошибку человек уже видел — окно закрывается сразу.
   const beforeClose = async () => unsaved !== "" || flushRef.current();
-  const onSaved = useCallback((saved: Order) => {
-    setOrder(saved);
-    setError("");
-  }, []);
+  const onSaved = useCallback(
+    (saved: Order) => {
+      setOrder(saved);
+      setError("");
+    },
+    [setError],
+  );
   const onWaits = useCallback(
     (change: (rows: ClientWait[]) => ClientWait[]) =>
       setOrder((now) => now && { ...now, waits: change(now.waits ?? []) }),
@@ -1306,7 +1319,7 @@ export default function OrderWindow(props: {
       setDialog(null);
       setError(why);
     },
-    [adopt],
+    [setError, adopt],
   );
   // Отметки склада этого заказа, которые ждут связи (S64).
   const [pending, setPending] = useState<Mark[]>([]);
@@ -1352,7 +1365,7 @@ export default function OrderWindow(props: {
     return () => {
       active = false;
     };
-  }, [props.orderId, reload, again, adopt]);
+  }, [props.orderId, reload, again, adopt, setError]);
   // Черновик человек правит: ему меняем проверку и имя, строки остаются его.
   useCardClosed(() => {
     getJson<Order>(`${API}/${props.orderId}`)
@@ -1383,7 +1396,7 @@ export default function OrderWindow(props: {
     };
   }, [waiting, props.orderId, adopt]);
 
-  async function run(path: string, body: object = {}) {
+  async function run(path: string, body: object = {}, at = "") {
     setBusy(true);
     setError("");
     setNotice("");
@@ -1394,14 +1407,10 @@ export default function OrderWindow(props: {
     } catch (problem) {
       const store = storage();
       // Нет связи на складе: «Собран» и «Товара нет» ждут связи в очереди браузера (S64).
-      if (order && store && isNoLink(problem) && QUEUED.includes(path)) {
-        const mark = { path: path as MarkPath, body: body as MarkBody };
-        queue(store, {
-          order: props.orderId,
-          ...mark,
-          label: markLabel(order, mark.path, mark.body),
-          who: props.me.id,
-        });
+      const mark = { path: path as MarkPath, body: body as MarkBody };
+      const offline = order && store && isNoLink(problem) && QUEUED.includes(path);
+      const label = offline ? markLabel(order, mark.path, mark.body) : "";
+      if (offline && keep(store, { order: props.orderId, ...mark, label, who: props.me.id })) {
         setDialog(null);
         setNotice(box.queued);
       } else {
@@ -1418,7 +1427,7 @@ export default function OrderWindow(props: {
           const now = await read().catch(() => order);
           if (now) adopt(now);
           setError(blockText(now?.checks ?? []));
-        } else setError(problemText(problem));
+        } else setError(problemText(problem), at);
       }
     } finally {
       setBusy(false);
@@ -1433,11 +1442,11 @@ export default function OrderWindow(props: {
   }, [answered, props.orderId]);
 
   // Просьба о документе в черновике: сначала уходит набранное, ответ сервера — заказ целиком.
-  async function runSaved(path: string, body?: object) {
+  async function runSaved(path: string, body?: object, at?: string) {
     setBusy(true);
     const saved = await flushRef.current();
     setBusy(false);
-    if (saved) await run(path, body);
+    if (saved) await run(path, body, at);
   }
 
   // Новое действие начинается с чистого листа: ошибка прошлого к нему не относится.
@@ -1476,6 +1485,8 @@ export default function OrderWindow(props: {
       setBusy(false);
     }
   }
+
+  const refused = (at: string) => (place === at && error ? <ErrorLine text={error} acted /> : null);
 
   const title = order
     ? `${o.title(order.id)}\u00a0· ${nameText(order.client_name)}`
@@ -1564,7 +1575,8 @@ export default function OrderWindow(props: {
                 order={order}
                 busy={busy}
                 canWork={can("send")}
-                onRun={(path, body) => void runSaved(path, body)}
+                onRun={(path, body) => void runSaved(path, body, "quality")}
+                refused={refused("quality")}
                 onSend={() => ask("quality")}
               />
             </aside>
@@ -1607,11 +1619,12 @@ export default function OrderWindow(props: {
                   <p>
                     <b>{holdNote(order)}</b>
                   </p>
+                  {refused("hold")}
                   <button
                     className="ghost compact"
                     type="button"
                     disabled={busy}
-                    onClick={() => void run("/reserve")}
+                    onClick={() => void run("/reserve", {}, "hold")}
                   >
                     {o.actions.extend}
                   </button>
@@ -1660,9 +1673,15 @@ export default function OrderWindow(props: {
                   }
                   onFound={
                     can("missing")
-                      ? (line) => void run("/missing", { line_id: line.id, missing: false })
+                      ? (line) =>
+                          void run(
+                            "/missing",
+                            { line_id: line.id, missing: false },
+                            `line${line.id}`,
+                          )
                       : undefined
                   }
+                  refused={(line) => refused(`line${line.id}`)}
                 />
               )}
               {claims && <OrderClaims order={order} turn={claimTurn} onOpen={setClaimOpen} />}
@@ -1695,7 +1714,7 @@ export default function OrderWindow(props: {
             order={marked}
             busy={busy}
             // Ошибка окна действия видна в нём самом, а не под затемнением (T62).
-            fault={(!dialog && error) || (can("edit") ? unsaved : "")}
+            fault={(!dialog && !place && error) || (can("edit") ? unsaved : "")}
             onRun={run}
             onDialog={ask}
             onSubmit={submit}
@@ -2007,9 +2026,9 @@ function ActionWindow(props: {
             )}
             <label className="field">
               <span>{o.decideNote}</span>
-              <textarea
+              <LongText
                 rows={3}
-                maxLength={500}
+                limit={500}
                 value={note}
                 onChange={(e) => setNote(e.target.value)}
               />
@@ -2056,8 +2075,9 @@ function ActionWindow(props: {
             </label>
             <label className="field">
               <span>{o.cancelNote}</span>
-              <input
-                maxLength={255}
+              <LongText
+                line
+                limit={255}
                 value={note}
                 onChange={(event) => setNote(event.target.value)}
               />
@@ -2097,11 +2117,7 @@ function ActionWindow(props: {
             </label>
             <label className="field">
               <span>{o.uploadFile}</span>
-              <input
-                type="file"
-                accept=".pdf,.jpg,.jpeg,.png,.doc,.docx,.xls,.xlsx"
-                onChange={(event) => setFile(event.target.files?.[0] ?? null)}
-              />
+              <FilePick accept=".pdf,.jpg,.jpeg,.png,.doc,.docx,.xls,.xlsx" onPick={setFile} />
             </label>
             {failed}
             <div className="actions">
@@ -2137,9 +2153,9 @@ function ActionWindow(props: {
             </label>
             <label className="field">
               <span>{o.sendCaption}</span>
-              <textarea
+              <LongText
                 rows={3}
-                maxLength={1000}
+                limit={1000}
                 value={note}
                 onChange={(e) => setNote(e.target.value)}
               />
@@ -2180,9 +2196,9 @@ function ActionWindow(props: {
             <p className="muted">{o.missingHint}</p>
             <label className="field">
               <span>{o.missingNote}</span>
-              <textarea
+              <LongText
                 rows={2}
-                maxLength={200}
+                limit={200}
                 value={note}
                 onChange={(e) => setNote(e.target.value)}
               />
@@ -2234,9 +2250,9 @@ function ActionWindow(props: {
             <p className="muted">{o.shipHint}</p>
             <label className="field">
               <span>{o.shipNote}</span>
-              <textarea
+              <LongText
                 rows={2}
-                maxLength={500}
+                limit={500}
                 value={note}
                 onChange={(e) => setNote(e.target.value)}
               />

@@ -7,6 +7,7 @@ import { validLine } from "../library";
 import { fileLook } from "../links";
 import { t } from "../strings";
 import type { Addressee, Order, QualityFile } from "../types";
+import { LongText } from "../ui";
 import RecipientField from "./RecipientField";
 
 const q = t.orders.quality;
@@ -41,6 +42,7 @@ export default function OrderQuality(props: {
   canWork: boolean;
   onRun: (path: string, body?: object) => void;
   onSend: () => void;
+  refused?: ReactNode;
 }) {
   const { order, busy, canWork, onRun } = props;
   const seen = order.quality;
@@ -101,6 +103,7 @@ export default function OrderQuality(props: {
       {missing.length > 0 && (
         <p className="quality-line muted">{q.missing(q.names(missing.map((r) => r.name)))}</p>
       )}
+      {props.refused}
       {canWork && (missing.length > 0 || seen.files.some((file) => !file.expired)) && (
         <div className="quality-steps">
           {missing.length > 0 && (
@@ -169,9 +172,9 @@ export function QualityForm(props: {
       {files.length > MAX_FILES && <p className="form-hint">{q.limit(MAX_FILES)}</p>}
       <label className="field">
         <span>{t.orders.sendCaption}</span>
-        <textarea
+        <LongText
           rows={3}
-          maxLength={1000}
+          limit={1000}
           value={note}
           onChange={(event) => setNote(event.target.value)}
         />

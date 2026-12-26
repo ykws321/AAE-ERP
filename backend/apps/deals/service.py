@@ -2,7 +2,7 @@
 
 from collections import Counter
 from datetime import date, datetime, time, timedelta
-from decimal import Decimal, InvalidOperation
+from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 
 from django.contrib.auth import get_user_model
 from django.db import IntegrityError, transaction
@@ -47,7 +47,11 @@ named(
 User = get_user_model()
 # Роли, за которыми закрепляют сделку.
 OWNER_ROLES = (Role.MANAGER, Role.TEAM_LEAD, Role.SALES_HEAD)
+BUSINESS = "production"  # «Тип производства»: тот же ответ, что «Деятельность» в карточке клиента
 LIST_LIMIT = 50
+TASK_MAX = 200  # знаков в названии задачи
+TASK_DAYS = 730  # срок задачи человек ставит от сегодня и не дальше 2 лет
+RETURN_DAYS = 180  # «заказ будет» и «отложить» — не дальше полугода
 # Компания написала первой: столько дней ждём ответа клиента, потом решает менеджер (D-259).
 CLIENT_DAYS = 3
 # Клиент отказался и пишет снова: раньше этого срока «жаль, спасибо» — ещё не новый лид (D-313).
@@ -157,6 +161,8 @@ def _owner_for(actor, owner_id: int | None):
     owner = User.objects.filter(pk=owner_id, is_active=True, role__in=OWNER_ROLES).first()
     if owner is None:
         raise ApiProblem(422, "bad_owner")
+    if owner.pk in away():
+        raise ApiProblem(422, "owner_away")  # новый лид ждал бы конца отпуска (T62, круг 121)
     return owner
 
 
@@ -283,19 +289,28 @@ def _enter_new(deal: Deal, actor):
     deal.save(update_fields=["stage", "stage_at", "client_turn", "due_at"])
 
 
+def facts_of(deal: Deal) -> dict:
+    """Квалификация для экрана. «Тип производства» и «Деятельность» клиента — 1 ответ: то, что
+    карточка уже знает, второй раз не спрашиваем (T62, круг 115)."""
+    if deal.funnel != "new_client" or deal.facts.get(BUSINESS) or not deal.client.activity:
+        return dict(deal.facts)
+    return {**deal.facts, BUSINESS: deal.client.activity}
+
+
 def set_facts(user, deal_id: int, facts: dict, *, request=None) -> Deal:
     """Поля квалификации. В запросе только те поля, которые человек меняет."""
     with transaction.atomic():
         deal = get_deal(user, deal_id, lock=True)
         _open(deal)
-        changed = []
+        # Прежний ответ этой сделки. Слово из карточки сюда не входит: его написал человек.
+        changed, was, told = [], facts_of(deal), deal.facts.get(BUSINESS, "")
         for name in funnels.FACTS:
             if name not in facts:
                 continue
             text = " ".join(str(facts[name] or "").split())
             if len(text) > 255:
                 raise ApiProblem(422, "too_long")
-            if deal.facts.get(name, "") != text:
+            if was.get(name, "") != text:
                 deal.facts[name] = text
                 changed.append(name)
         if changed:
@@ -303,6 +318,10 @@ def set_facts(user, deal_id: int, facts: dict, *, request=None) -> Deal:
     if changed:
         record("deals.facts_changed", actor=user, request=request, obj=deal,
                data={"fields": changed})  # fmt: skip
+    # Карточку меняет только тот, кому можно её править: права роли РОП настраивает сам (S97).
+    if BUSINESS in changed and has_action(user, "clients.edit"):
+        clients.learn_activity(deal.client_id, deal.facts[BUSINESS], was=told,
+                               actor=user, request=request)  # fmt: skip
     return deal
 
 
@@ -310,7 +329,8 @@ def missing(deal: Deal) -> list[str]:
     """Чего не хватает, чтобы уйти с этапа «Квалификация»: поля квалификации и город клиента."""
     if deal.result != Deal.Result.OPEN or (deal.funnel, deal.stage) != funnels.FACTS_STAGE:
         return []
-    empty = [name for name in funnels.FACTS if not deal.facts.get(name)]
+    known = facts_of(deal)
+    empty = [name for name in funnels.FACTS if not known.get(name)]
     return empty if deal.client.city else [*empty, "city"]
 
 
@@ -797,7 +817,13 @@ def _parse_due(value) -> datetime:
         due = datetime.fromisoformat(str(value))
     except ValueError:
         raise ApiProblem(422, "bad_date") from None
-    return timezone.make_aware(due) if timezone.is_naive(due) else due
+    clock.real_day(due.date())
+    due = timezone.make_aware(due) if timezone.is_naive(due) else due
+    # Срок «вчера» — описка: в январе год часто остаётся прошлым, и дело сразу просрочено.
+    today = clock.day_start()
+    if not today <= due < today + timedelta(days=TASK_DAYS):
+        raise ApiProblem(422, "bad_due")
+    return due
 
 
 def add_task(user, deal_id: int, title: str, due_at, *, request=None) -> Task:
@@ -833,6 +859,15 @@ def _doer(*people, to_head: bool = False):
     return head or working or next((one for one in people if one is not None), None)
 
 
+def short_title(text: str) -> str:
+    """Название задачи, которую ставит CRM. Длинный текст кончается многоточием на целом слове:
+    менеджер видит, что это не всё (D-352)."""
+    text = " ".join(text.split())
+    if len(text) <= TASK_MAX:
+        return text
+    return text[:TASK_MAX].rsplit(" ", 1)[0][: TASK_MAX - 1].rstrip() + "…"
+
+
 def agent_task(
     client_id: int | None, title: str, *, minutes: int = 30, to_head=False, fallback=None
 ) -> Task | None:
@@ -851,7 +886,7 @@ def agent_task(
     if deal is None:
         return None
     assignee = _doer(deal.owner, fallback, to_head=to_head)
-    task = Task.objects.create(deal=deal, assignee=assignee, title=" ".join(title.split())[:200],
+    task = Task.objects.create(deal=deal, assignee=assignee, title=short_title(title),
                                due_at=timezone.now() + timedelta(minutes=minutes))  # fmt: skip
     record("deals.task_added", obj=deal, data={"task": task.pk, "by": "agent"})
     return task
@@ -1489,7 +1524,7 @@ def lead_ids(client_ids) -> set[int]:
 def lead_facts(client_id: int | None) -> dict:
     """Этап и поля квалификации открытой сделки клиента в воронке «Новый клиент». Для агента."""
     deal = _open_leads().filter(client_id=client_id).first() if client_id else None
-    return {"stage": deal.stage, **deal.facts} if deal else {}
+    return {"stage": deal.stage, **facts_of(deal)} if deal else {}
 
 
 def timeline(deal: Deal) -> list:
@@ -1602,10 +1637,10 @@ def _clean_rhythm(data: dict) -> dict:
             if (
                 not factor.is_finite()
                 or not low <= factor <= high
-                or factor != factor.quantize(Decimal("0.1"))
+                or factor != factor.quantize(Decimal("0.1"), ROUND_HALF_UP)
             ):
                 raise ApiProblem(422, "bad_setting")
-            clean[name] = str(factor.quantize(Decimal("0.1")))
+            clean[name] = str(factor.quantize(Decimal("0.1"), ROUND_HALF_UP))
         elif name in RHYTHM_LIMITS:
             low, high = RHYTHM_LIMITS[name]
             if isinstance(value, bool) or not isinstance(value, int) or not low <= value <= high:
@@ -1614,6 +1649,9 @@ def _clean_rhythm(data: dict) -> dict:
         else:
             raise ApiProblem(422, "bad_setting")
     if clean["min_days"] > clean["max_days"]:
+        raise ApiProblem(422, "bad_setting")
+    # «Потерян» раньше порога риска: сигнала «под риском» не будет, и вернуть клиента некому (T62).
+    if clean["lost_days"] <= max(clean["max_days"], clean["new_days"]):
         raise ApiProblem(422, "bad_setting")
     return clean
 
@@ -1787,13 +1825,9 @@ def order_placed(client_id: int, *, by: str = "order") -> Deal | None:
 
 
 def _day(value) -> date:
-    try:
-        day = date.fromisoformat(str(value))
-    except ValueError:
-        raise ApiProblem(422, "bad_date") from None
-    today = timezone.localdate()
-    if not today <= day <= today + timedelta(days=180):
-        raise ApiProblem(422, "bad_date")
+    day, today = clock.read_day(value), timezone.localdate()
+    if not today <= day <= today + timedelta(days=RETURN_DAYS):
+        raise ApiProblem(422, "bad_return_date")
     return day
 
 
@@ -2119,7 +2153,7 @@ def chain_task(deal_id: int, title: str, *, to_head: bool = False) -> int | None
     if deal is None:
         return None
     assignee = _doer(deal.owner, to_head=to_head)
-    task = Task.objects.create(deal=deal, assignee=assignee, title=" ".join(title.split())[:200],
+    task = Task.objects.create(deal=deal, assignee=assignee, title=short_title(title),
                                due_at=timezone.now() + timedelta(days=1))  # fmt: skip
     record("deals.task_added", obj=deal, data={"task": task.pk, "by": "chain"})
     return task.pk

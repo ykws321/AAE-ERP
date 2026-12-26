@@ -45,7 +45,7 @@ from config import files
 from config.bases import Base
 from config.edits import need_seen, stamp
 from config.errors import ApiProblem
-from config.text import all_words, money_text, note_text, one_line, record_number
+from config.text import all_words, cents, either, money_text, note_text, one_line, record_number
 
 from . import render
 from .models import File, Line, Order, OrderSetting, Terms
@@ -300,6 +300,16 @@ def terms_of(client_id: int) -> Terms | None:
     return rows.filter(client_id=client_id).first()
 
 
+def price_types_of(client_ids: list[int]) -> dict[int, dict]:
+    """Тип цен из условий клиентов: по нему заказ берёт цены. Тип убрали из 1С — клиента тут нет."""
+    live = {kind.pk: kind for kind in catalog.price_types()}
+    rows = Terms.objects.filter(client_id__in=client_ids, price_type_id__in=live)
+    return {
+        client: {"id": kind, "name": live[kind].label}
+        for client, kind in rows.values_list("client_id", "price_type_id")
+    }
+
+
 def clients_with_terms():
     """Клиенты, которым РОП утвердил условия: подзапрос номеров."""
     return Terms.objects.values("client_id")
@@ -312,9 +322,9 @@ def _decimal(value, *, places: Decimal, low: Decimal, high: Decimal, code: str) 
         raise ApiProblem(422, code) from None
     if not number.is_finite() or number < low or number > high:
         raise ApiProblem(422, code)
-    if number != number.quantize(places):
+    if number != number.quantize(places, ROUND_HALF_UP) or (places == CENT and not cents(number)):
         raise ApiProblem(422, code)
-    return number.quantize(places)
+    return number.quantize(places, ROUND_HALF_UP)
 
 
 def parse_quantity(value) -> Decimal:
@@ -1956,6 +1966,7 @@ def send(user, order_id: int, *, file_id: int | None = None, caption: str = "",
 
     Документ 1С на этапе «Документы» переводит заказ дальше: документы у клиента.
     """
+    caption = channels.caption_text(caption)
     with transaction.atomic():
         order = get_order(user, order_id, lock=True)
         _need_work(user, order)
@@ -2106,6 +2117,7 @@ def send_quality(user, order_id: int, *, file_ids: list[int], caption: str = "",
                  contact_id: int | None = None, channel_id: int | None = None,
                  request=None) -> Order:  # fmt: skip
     """Документы о качестве клиенту в его диалог. Заказ стоит на том же этапе."""
+    caption = channels.caption_text(caption)
     with transaction.atomic():
         order = _quality_order(user, order_id)
         papers = library.quality(order.lines.values_list("product_id", flat=True))
@@ -2580,8 +2592,14 @@ def _like(text: str, user) -> Q:
     """Заказ по тому, что видно в его строке: клиент, номер, менеджер, адрес доставки, сумма или
     остаток долга. И по телефону клиента — тому, кому открыты клиенты: склад не видит ни
     телефонов, ни сумм и подобрать их поиском не может."""
-    found = clients.named(text, "client__") | staff_named(text, "owner__")
-    found |= all_words("ship_to", text)
+    found = either(
+        text,
+        lambda said: (
+            clients.named(said, "client__")
+            | staff_named(said, "owner__")
+            | all_words("ship_to", said)
+        ),
+    )
     amount = money_text(text) if sees_prices(user) else None
     if amount:  # «пришло 423 550, чей это заказ?» (T62, круг 100)
         found |= Q(total=amount) | Q(left_sum=amount)
@@ -2893,7 +2911,7 @@ def terms_view(terms: Terms | None) -> dict | None:
         return None
     return {
         "price_type_id": terms.price_type_id,
-        "price_type": terms.price_type.name if terms.price_type else "",
+        "price_type": terms.price_type.label if terms.price_type else "",
         "deferral_days": terms.deferral_days,
         "credit_limit": terms.credit_limit,
         "docs": terms.docs,
@@ -3224,8 +3242,8 @@ def view(user, order: Order) -> dict:
         "client_city": order.client.city,
         "owner_id": order.owner_id,
         "price_type_id": order.price_type_id,
-        "price_type": order.price_type.name if order.price_type else "",
-        "currency": order.price_type.currency if order.price_type else "",
+        "price_type": order.price_type.label if order.price_type else "",
+        "currency": "KZT",  # заказ всегда в тенге (D-353): и со своей ценой без типа цен
         "deferral_days": order.deferral_days,
         "note": order.note,
         # В поводах проверки и в заметках — лимит, долг и скидка словами: склад их не видит.
@@ -3313,7 +3331,7 @@ def _paper(order: Order) -> dict:
         "manager": person(order.owner),
         "docs": order.docs,
         "deferral_days": order.deferral_days,
-        "currency": order.price_type.currency if order.price_type else "",
+        "currency": "KZT",  # заказ всегда в тенге (D-353): и со своей ценой без типа цен
         "note": order.note,
         "ship_on": order.ship_on,
         "ship_way": order.ship_way,
@@ -3326,9 +3344,10 @@ def _paper(order: Order) -> dict:
 def setup(user) -> dict:
     return {
         "price_types": [
-            {"id": kind.pk, "name": kind.name, "currency": kind.currency}
+            {"id": kind.pk, "name": kind.label, "currency": kind.currency}
             for kind in catalog.price_types()
         ],
+        "foreign_types": catalog.foreign_types(),
         "synced_at": catalog.synced_at(),
         "can_work": has_action(user, "orders.work"),
         "can_all": has_action(user, "orders.all"),
@@ -3656,7 +3675,8 @@ def personal_prices(client_id: int, now=None) -> dict | None:
     mine = priced(mine_ids, PERSONAL_MINE)
     taken = {row["product_id"] for row in mine} | set(mine_ids)
     others = [pk for pk, _ in popular.most_common() if pk not in taken]
-    return {"mine": mine, "recommended": priced(others, PERSONAL_RECOMMEND)}
+    return {"mine": mine, "recommended": priced(others, PERSONAL_RECOMMEND),
+            "with_vat": terms.price_type.with_vat}  # fmt: skip
 
 
 def client_groups(days: int) -> dict[int, set[str]]:

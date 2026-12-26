@@ -27,7 +27,7 @@ from apps.deals import service as deals
 from apps.orders import service as orders
 from config import files
 from config.errors import ApiProblem
-from config.text import note_text, one_line, record_number
+from config.text import either, note_text, one_line, record_number
 from config.undo import need_undo
 
 from .models import Claim, ClaimPhoto
@@ -340,7 +340,10 @@ def _view(rows, view: str):
 def _like(text: str, user) -> Q:
     """Претензия по тому, что видно в её строке: номер, клиент, товар. И по телефону клиента —
     тому, кому открыты клиенты: склад и технолог телефонов не видят (как в заказах)."""
-    found = clients.named(text, "deal__client__") | catalog.titled(text, "product__")
+    found = either(
+        text,
+        lambda said: clients.named(said, "deal__client__") | catalog.titled(said, "product__"),
+    )
     number = record_number(text)
     if number:
         found |= Q(pk=int(number))

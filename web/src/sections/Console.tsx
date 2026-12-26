@@ -4,7 +4,7 @@ import { askFirst } from "../ask";
 import { getJson, postJson } from "../api";
 import { backupBadge, backupLine, backupProblem } from "../backups";
 import { DOT, clockOptions, formatMoment, formatStamp } from "../format";
-import { problemText, useAgain } from "../hooks";
+import { problemText, useAgain, useTypedText } from "../hooks";
 import { t } from "../strings";
 import type {
   AgentPolicy,
@@ -18,6 +18,9 @@ import type {
 import {
   ErrorLine,
   FaultLine,
+  ForeignTypes,
+  KeptOption,
+  LongText,
   Modal,
   PasswordField,
   Reading,
@@ -84,8 +87,9 @@ function WorkHours(props: { policy: AgentPolicy; onSaved: (policy: AgentPolicy) 
   const [to, setTo] = useState(policy.work_to);
   const [days, setDays] = useState(policy.work_days);
   const [wait, setWait] = useState(String(policy.wait_minutes));
-  const [handoff, setHandoff] = useState(policy.handoff_text);
+  const [handoff, setHandoff] = useTypedText("agent.handoff", policy.handoff_text);
   const [prices, setPrices] = useState(policy.prices_on);
+  const [kind, setKind] = useState(String(policy.price_type_id ?? ""));
   const [error, setError] = useState("");
   const [note, setNote] = useState("");
   const [busy, setBusy] = useState(false);
@@ -106,8 +110,10 @@ function WorkHours(props: { policy: AgentPolicy; onSaved: (policy: AgentPolicy) 
         wait_minutes: Number(wait),
         handoff_text: handoff,
         prices_on: prices,
+        price_type_id: kind ? Number(kind) : null,
       };
       props.onSaved(await postJson<AgentPolicy>("/api/v1/agent/hours", body));
+      setHandoff(null);
       setError("");
       setNote(t.agent.saved);
     } catch (problem) {
@@ -168,9 +174,9 @@ function WorkHours(props: { policy: AgentPolicy; onSaved: (policy: AgentPolicy) 
       <p className="form-hint">{t.agent.waitHint}</p>
       <label className="field">
         {t.agent.handoffText}
-        <textarea
+        <LongText
           rows={2}
-          maxLength={300}
+          limit={300}
           value={handoff}
           onChange={(event) => setHandoff(event.target.value)}
         />
@@ -185,6 +191,25 @@ function WorkHours(props: { policy: AgentPolicy; onSaved: (policy: AgentPolicy) 
         {t.agent.prices}
       </label>
       <p className="form-hint">{t.agent.pricesHint}</p>
+      {prices && (
+        <>
+          <label className="field">
+            {t.agent.priceType}
+            <select value={kind} onChange={(event) => setKind(event.target.value)}>
+              <option value="">{t.agent.priceTypeNone}</option>
+              {/* Тип убрали из 1С: раньше список показывал «не выбран» (T62, круг 121). */}
+              <KeptOption value={kind ? Number(kind) : null} among={policy.price_types ?? []} />
+              {(policy.price_types ?? []).map((row) => (
+                <option key={row.id} value={row.id}>
+                  {row.name}
+                </option>
+              ))}
+            </select>
+            <ForeignTypes rows={policy.foreign_types} bare={policy.bare_types} />
+          </label>
+          <p className="form-hint">{t.agent.priceTypeHint}</p>
+        </>
+      )}
       {error && <ErrorLine text={error} />}
       <div className="actions">
         <button className="primary compact" type="submit" disabled={busy}>
@@ -200,7 +225,7 @@ function WorkHours(props: { policy: AgentPolicy; onSaved: (policy: AgentPolicy) 
 function AgentBlock({ turn }: { turn: number }) {
   const [policy, setPolicy] = useState<AgentPolicy | null>(null);
   const [on, setOn] = useState(false);
-  const [intro, setIntro] = useState("");
+  const [intro, setIntro] = useTypedText("agent.intro", policy?.intro ?? "");
   const [model, setModel] = useState("");
   const [effort, setEffort] = useState("");
   const [limit, setLimit] = useState("");
@@ -212,7 +237,6 @@ function AgentBlock({ turn }: { turn: number }) {
   function fill(data: AgentPolicy) {
     setPolicy(data);
     setOn(data.drafts_on);
-    setIntro(data.intro);
     setModel(data.model);
     setEffort(data.effort);
     setLimit(String(data.daily_limit));
@@ -235,6 +259,7 @@ function AgentBlock({ turn }: { turn: number }) {
     try {
       const body = { drafts_on: on, intro, model, effort, daily_limit: Number(limit) || 0 };
       fill(await postJson<AgentPolicy>("/api/v1/agent/policy", body));
+      setIntro(null);
       setError("");
       setNote(t.agent.saved);
     } catch (problem) {

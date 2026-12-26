@@ -1,13 +1,14 @@
 """Файл компаний для поиска (S78): выгрузка 2ГИС (Excel) или CSV. Только чтение строк."""
 
-import csv
-import io
 import re
 from decimal import Decimal, InvalidOperation
+
+from config import tables
 
 # Те же пределы и коды ошибок, что у загрузки клиентов из Excel: 1 текст ошибки на экране.
 MAX_FILE = 10 * 1024 * 1024
 MAX_ROWS = 20000
+HEAD_ROWS = 10  # заголовок ищем в стольких первых строках листа
 
 # Заголовок файла → поле. Колонки выгрузки 2ГИС и простые названия.
 HEADERS = {
@@ -103,19 +104,22 @@ def _row(head: list[str], values) -> dict | None:
 
 
 def _table(rows) -> list[dict] | None:
-    """Строки 1 листа: первая строка — заголовки. Лист без колонки «Название» — None."""
+    """Строки 1 листа. Заголовок — среди первых строк: над ним бывает название выгрузки.
+    Лист без колонки «Название» — None."""
     head = None
     found = []
-    for values in rows:
+    for at, values in enumerate(rows):
         if head is None:
-            head = [HEADERS.get(_text(value).lower(), "") for value in values]
-            if "name" not in head:
+            names = [HEADERS.get(_text(value).lower(), "") for value in values]
+            if "name" in names:
+                head = names
+            elif at + 1 >= HEAD_ROWS:
                 return None
             continue
         row = _row(head, values)
         if row is not None:
             found.append(row)
-    return found
+    return found if head else None
 
 
 def read(name: str, data: bytes) -> list[dict]:
@@ -124,26 +128,14 @@ def read(name: str, data: bytes) -> list[dict]:
         raise FileError("file_too_large")
     lower = name.lower()
     if lower.endswith(".csv"):
-        text = data.decode("utf-8-sig", errors="replace")
-        try:
-            dialect = csv.Sniffer().sniff(text[:4096], delimiters=",;\t")
-        except csv.Error:
-            raise FileError("bad_file") from None
-        tables = [_table(csv.reader(io.StringIO(text), dialect))]
+        sheets = [_table(tables.comma(data))]
     elif lower.endswith(".xlsx"):
-        from openpyxl import load_workbook
-
-        try:
-            book = load_workbook(io.BytesIO(data), read_only=True, data_only=True)
-        except Exception:  # noqa: BLE001 — повреждённый файл: 1 понятная ошибка
-            raise FileError("bad_file") from None
-        tables = [_table(sheet.iter_rows(values_only=True)) for sheet in book.worksheets]
-        book.close()
+        sheets = [_table(rows) for _name, rows in tables.excel(data)]
     else:
         raise FileError("bad_file_type")
-    if all(table is None for table in tables):
+    if all(table is None for table in sheets):
         raise FileError("prospect_no_name")
-    rows = [row for table in tables if table for row in table]
+    rows = [row for table in sheets if table for row in table]
     if not rows:
         raise FileError("empty_file")
     if len(rows) > MAX_ROWS:

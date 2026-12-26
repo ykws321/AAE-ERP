@@ -177,6 +177,7 @@ export function SummaryBlock({ turn }: { turn: number }) {
                     {DOT}
                     {recipientLine(row)}
                   </small>
+                  {row.active && row.sees === false && <small>{s.unseen}</small>}
                 </div>
                 <button
                   className="ghost compact"
@@ -244,6 +245,9 @@ export function SummaryBlock({ turn }: { turn: number }) {
                 />
               </label>
               <div className="summary-numbers">
+                {state.people.find((one) => String(one.id) === person)?.sees === false && (
+                  <p className="form-hint">{s.unseen}</p>
+                )}
                 <span>{s.numbers}</span>
                 <MetricPicks
                   all={all}

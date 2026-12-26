@@ -94,7 +94,14 @@ export type ImportData = {
   rows: ImportRow[];
 };
 
-export type Price = { type: string; value: string; currency: string; period: string };
+export type Price = {
+  type: string;
+  value: string;
+  currency: string;
+  period: string;
+  // Отметка 1С «Цена включает НДС» (D-354). Ответа нет — о НДС CRM не говорит.
+  with_vat?: boolean;
+};
 
 export type Product = {
   id: number;
@@ -156,6 +163,12 @@ export type Buyer = {
   cards: { reason: string; client: Client }[];
 };
 export type BuyerPage = { total: number; items: Buyer[] };
+export type UnfilledPage = {
+  total: number;
+  cities: string[];
+  activities: string[];
+  items: Client[];
+};
 export type PairPage = { total: number; items: Pair[] };
 
 export type GroupItem = {
@@ -191,7 +204,8 @@ export type DealsMeta = {
   facts: string[];
   reasons: string[];
   sources: string[];
-  people: { id: number; name: string; role: string }[];
+  // away — в отпуске: работу ведёт другой (D-302).
+  people: { id: number; name: string; role: string; away?: boolean }[];
 };
 
 export type TaskItem = {
@@ -407,6 +421,9 @@ export type RoleDay = {
     drafts: number;
     paused: number;
     lessons: number;
+    // Клиенты без ответа: агент не смог, человек диалог не открыл. Причина — код ошибки.
+    failed?: number;
+    failed_reason?: string;
   } | null;
   missing: { product_id: number; name: string; clients: number; lines: number }[] | null;
   missing_days: number | null;
@@ -694,12 +711,20 @@ export type AgentPolicy = {
   wait_minutes: number;
   handoff_text: string;
   prices_on: boolean;
+  // Тип цен для клиента без условий (D-347): пусто — цену назовёт менеджер.
+  price_type_id?: number | null;
+  price_types?: { id: number; name: string }[];
+  foreign_types?: PriceKind[]; // не в тенге (D-353)
+  // Типы цен без НДС: такую цену называет менеджер (D-354).
+  bare_types?: string[];
 };
 
 export type AgentState = {
   stopped: boolean;
   stopped_at: string | null;
   stopped_by: string;
+  // Почему работающие запуски молчат: нет ключа модели, кончился лимит.
+  blocked?: string;
   learn: number;
   draft: number;
   auto: number;
@@ -823,6 +848,8 @@ export type AgentRun = {
   dialog_id: number;
   who: string;
   client_text: string;
+  // Вид сообщения клиента: у фото и голосового текста нет.
+  client_kind?: string;
   text: string;
   note: string;
   human_text: string;
@@ -1002,6 +1029,7 @@ export interface BackupState {
   last_ok_name: string;
   size: number;
   copies: number;
+  oldest_on?: string | null;
   keep: number;
   disk: { free: number; total: number; low: boolean } | null;
 }
@@ -1040,6 +1068,7 @@ export interface PriceSetup {
   industries: PriceIndustry[];
   groups: { name: string; count: number }[];
   price_types: PriceKind[];
+  foreign_types?: PriceKind[]; // не в тенге: техкарта их не берёт (D-353)
   names: Record<number, string>;
   synced_at: string | null;
   can_edit: boolean;
@@ -1054,6 +1083,7 @@ export interface PriceCardLine {
   name: string;
   unit: string;
   qty: string;
+  unit_qty?: string;
   price: string | null;
   cost: string | null;
   month_qty: string;
@@ -1072,6 +1102,8 @@ export interface PriceCard {
   sale_price: string;
   units_per_day: string;
   other_share: string;
+  // На сколько изделий рецепт: расход строк и extra_cost — на весь рецепт, unit_… — на 1 изделие.
+  batch?: number;
   extra_cost: string;
   price_type_id: number | null;
   price_type: string | null;
@@ -1079,6 +1111,7 @@ export interface PriceCard {
   lines: PriceCardLine[];
   missing: number;
   unit_cost: string;
+  unit_extra?: string;
   unit_other: string;
   unit_margin: string;
   margin_share: string;
@@ -1095,13 +1128,14 @@ export interface PriceCards {
   can_edit: boolean;
 }
 
-// Поля окна техкарты: числа — текст поля, строки — товар с расходом на 1 изделие.
+// Поля окна техкарты: числа — текст поля, строки — товар с расходом на весь рецепт.
 export interface CardDraft {
   name: string;
   industry_id: number | null;
   sale_price: string;
   units_per_day: string;
   other_share: string;
+  batch: string;
   extra_cost: string;
   price_type_id: number | null;
   lines: { product_id: number; name: string; unit: string; qty: string; was?: string }[];
@@ -1178,12 +1212,19 @@ export interface PriceHistory {
   items: PriceSending[];
 }
 
+export interface PriceKindName {
+  id: number;
+  name: string;
+}
+
 export interface PriceClient {
   id: number;
   name: string;
   city: string;
   activity: string;
   industries: number[];
+  // Тип цен из условий клиента: по нему CRM считает его заказ.
+  price_type?: PriceKindName | null;
 }
 
 export interface PriceProduct {
@@ -1621,6 +1662,8 @@ export interface SummaryRecipient {
   user_id: number;
   name: string;
   active: boolean;
+  // Видит ли человек числа компании в CRM. Прежний сервер поля не отдаёт.
+  sees?: boolean;
   phone: string;
   metrics: string[];
   sent_on: string | null;
@@ -1632,12 +1675,19 @@ export interface SummaryState {
   on: boolean;
   channel_id: number | null;
   channels: { id: number; title: string; working: boolean }[];
-  people: { id: number; name: string }[];
+  people: { id: number; name: string; sees?: boolean }[];
   metrics: string[];
   max: number;
   recipients: SummaryRecipient[];
   // Сводка за вчера по частям: пример в форме. Старый ответ сервера его не знает.
-  sample?: { head: string; lines: Record<string, string>; foot: string };
+  // behind: строка об остановке обмена, from_onec: числа, к которым она относится.
+  sample?: {
+    head: string;
+    lines: Record<string, string>;
+    foot: string;
+    behind?: string;
+    from_onec?: string[];
+  };
 }
 
 export interface TelegramOwn {
@@ -1660,6 +1710,13 @@ export interface PlanView {
   lines: PlanLine[];
   // Цели прошлого месяца: ими начинают новый план (T62, круг 77).
   before: PlanLine[];
+  // Утверждённые цели, пока правка ждёт директора; правки нет — null (D-346).
+  approved_lines?: PlanLine[] | null;
+  // Итог прошлого месяца по людям и группам (T62, круг 119).
+  last?: {
+    month: string;
+    rows: { owner_id: number | null; group: string; shipped_sum: string; new_clients: number }[];
+  };
   people: { id: number; name: string; active?: boolean }[];
   groups: string[];
   updated_by: string;
@@ -1739,6 +1796,8 @@ export interface BonusGrids {
   people: { id: number; name: string; active?: boolean }[];
   can_edit: boolean;
   can_activate: boolean;
+  // Человек видит только сетку в работе и свои правила в ней.
+  own?: boolean;
 }
 
 export interface BonusPart {
@@ -1751,6 +1810,8 @@ export interface BonusPart {
 
 export interface BonusTest {
   months: string[];
+  // Месяцы без плана: правило с порогом плана даёт в них 0.
+  no_plan?: string[];
   rows: {
     month: string;
     owner_id: number;
@@ -1804,6 +1865,7 @@ export interface OrderCounts {
 
 export interface OrdersSetup {
   price_types: { id: number; name: string; currency: string }[];
+  foreign_types?: PriceKind[]; // не в тенге: заказ их не берёт (D-353)
   synced_at: string | null;
   can_work: boolean;
   can_all: boolean;

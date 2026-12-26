@@ -57,7 +57,13 @@ const reads: Record<string, unknown> = {
   "/agent/launches": {
     ...{ items: [launch], readiness: [], cross: [], channels: [], own: [], can_edit: true },
   },
-  "/agent/runs": { total: 2, items: [run(1, null), run(2, { title: "Ответ", number: 2 })] },
+  "/agent/runs": {
+    ...{ total: 2 },
+    items: [
+      run(1, null),
+      { ...run(2, { title: "Ответ", number: 2 }), client_text: "", client_kind: "voice" },
+    ],
+  },
   "/agent/skills": { items: [skill], tasks: [], can_edit: true, can_activate: true },
   "/agent/skills/3": skill,
   "/campaigns/setup": { segments: ["all"], channels: [], groups: [], stop_line: "" },
@@ -133,6 +139,9 @@ test("агент: «Выключить» запуск и «Критичная о
   await asks(t.agentPage.turnOff, t.agentPage.turnOffAsk, "/agent/launches/1/state");
   await act(async () => root.render(null));
   await show(Agent, { me }, "journal");
+  // Круг 120: у голосового и фото текста нет — стоит вид сообщения, а не пустая строка.
+  const said = [...document.querySelectorAll(".agent-run dd:first-of-type")];
+  expect(said.map((item) => item.textContent)).toEqual(["Есть мак?", t.messageKinds.voice]);
   const { critical, differs } = t.agentReviews;
   await asks(critical, t.agentPage.criticalAsk, "/agent/runs/1/review");
   await asks(critical, t.agentPage.criticalProbeAsk, "/agent/runs/2/review", 1);
@@ -159,6 +168,26 @@ test("номера: отключение называет, что отключа
   await asks(t.chat.mailLogout, mailLogoutAsk, "/chat/channels/2/logout");
   await asks(t.chat.instagramLogout, instagramLogoutAsk, "/chat/channels/3/logout");
   await asks(pauseLift, pauseLiftAsk, "/chat/channels/4/pause");
+});
+
+// Круг 120: запуск «Работает», а ключа нет или кончился лимит. Раздел молчал.
+test("агент: шапка говорит, почему работающие запуски молчат", async () => {
+  const { default: Agent } = await import("./sections/Agent");
+  const usual = reads["/agent/state"] as object;
+  const line = async (more: object) => {
+    reads["/agent/state"] = { ...usual, ...more };
+    await act(async () => root.render(null));
+    await show(Agent, { me }, "launches");
+    return document.querySelector(".alert-line")?.textContent ?? "";
+  };
+  for (const blocked of ["agent_limit", "ai_key_missing"])
+    expect(await line({ blocked })).toBe(`${t.agentPage.silent} ${t.errors[blocked]}`);
+  expect(await line({ blocked: "" })).toBe("");
+  // Запусков нет или агент остановлен: причина ни при чём.
+  expect(await line({ blocked: "agent_limit", draft: 0 })).toBe("");
+  const stopped = { stopped: true, stopped_at: AT, stopped_by: "" };
+  expect(await line({ blocked: "agent_limit", ...stopped })).not.toContain(t.agentPage.silent);
+  reads["/agent/state"] = usual;
 });
 
 test("кампания: «Запустить» называет свежее число получателей, «Убрать черновик» спрашивает", async () => {

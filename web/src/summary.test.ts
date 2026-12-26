@@ -41,4 +41,17 @@ describe("sampleText", () => {
       "Сводка за 23.12.2026\nОтгружено: 0 ₸\nПлан: не задан\nПодробно",
     );
   });
+
+  it("обмен с 1С стоит: строка об этом есть, только если выбраны числа из 1С", () => {
+    const lines = { shipped: "Отгружено: 0 ₸", leads: "Новые лиды: 3" };
+    const sample = { head: "Сводка", lines, foot: "Подробно", behind: "Обмен стоит" };
+    const now = { ...sample, from_onec: ["shipped", "paid"] };
+    expect(sampleText(now, ["shipped", "leads"])).toBe(
+      "Сводка\nОтгружено: 0 ₸\nНовые лиды: 3\nОбмен стоит\nПодробно",
+    );
+    expect(sampleText(now, ["leads"])).toBe("Сводка\nНовые лиды: 3\nПодробно");
+    expect(sampleText({ ...now, behind: "" }, ["shipped"])).toBe(
+      "Сводка\nОтгружено: 0 ₸\nПодробно",
+    );
+  });
 });

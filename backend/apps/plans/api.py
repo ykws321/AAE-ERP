@@ -8,6 +8,7 @@ from ninja import Router, Schema
 
 from apps.accounts.permissions import require_action, require_section
 from apps.reports import service as reports
+from config.clock import Day, read_day
 from config.errors import ApiProblem
 
 from . import service
@@ -34,6 +35,7 @@ class GridsOut(Schema):
     people: list[dict[str, Any]]
     can_edit: bool
     can_activate: bool
+    own: bool  # только сетка в работе и свои правила в ней
 
 
 class GridIn(Schema):
@@ -42,13 +44,13 @@ class GridIn(Schema):
 
 
 class ActivateIn(Schema):
-    since: date
+    since: Day
 
 
 class SimulateIn(Schema):
     rules: list[Any]
-    month_from: date
-    month_to: date
+    month_from: Day
+    month_to: Day
 
 
 class SimRow(Schema):
@@ -70,6 +72,7 @@ class SimPerson(Schema):
 
 class SimulateOut(Schema):
     months: list[date]
+    no_plan: list[date]  # месяцы без плана, когда у правила есть порог плана: оно даёт 0
     rows: list[SimRow]
     people: list[SimPerson]
     total: dict[str, Decimal]
@@ -82,12 +85,28 @@ class LineIO(Schema):
     target: Decimal
 
 
+class LastRow(Schema):
+    owner_id: int | None = None
+    group: str = ""
+    shipped_sum: Decimal
+    new_clients: int = 0
+
+
+class LastOut(Schema):
+    month: date
+    rows: list[LastRow]
+
+
 class PlanOut(Schema):
     month: date
     status: str
     lines: list[LineIO]
     # Цели прошлого месяца: ими начинают новый план (T62, круг 77).
     before: list[LineIO]
+    # Утверждённые цели, пока правка ждёт директора: до его решения считают по ним (D-346).
+    approved_lines: list[LineIO] | None
+    # Итог прошлого месяца: по нему ставят и утверждают цель (T62, круг 119).
+    last: LastOut
     people: list[dict[str, Any]]
     groups: list[str]
     updated_by: str
@@ -102,10 +121,14 @@ class PlanIn(Schema):
     lines: list[dict[str, Any]]
 
 
+def _shown(view: dict) -> dict:
+    return {**view, "last": reports.month_result(service.previous_month(view["month"]))}
+
+
 def _month(text: str) -> date:
     try:
-        return date.fromisoformat(text)
-    except ValueError:
+        return read_day(text)
+    except ApiProblem:
         raise ApiProblem(422, "bad_month") from None
 
 
@@ -164,18 +187,18 @@ def simulate(request, body: SimulateIn):
 @require_section("reports")
 @require_action("plans.view")
 def plan(request, month: str):
-    return service.plan_view(request.user, _month(month))
+    return _shown(service.plan_view(request.user, _month(month)))
 
 
 @router.post("/{month}", response=PlanOut)
 @require_section("reports")
 @require_action("plans.edit")
 def save_plan(request, month: str, body: PlanIn):
-    return service.save_plan(request.user, _month(month), body.lines, request=request)
+    return _shown(service.save_plan(request.user, _month(month), body.lines, request=request))
 
 
 @router.post("/{month}/approve", response=PlanOut)
 @require_section("reports")
 @require_action("plans.approve")
 def approve(request, month: str):
-    return service.approve(request.user, _month(month), request=request)
+    return _shown(service.approve(request.user, _month(month), request=request))

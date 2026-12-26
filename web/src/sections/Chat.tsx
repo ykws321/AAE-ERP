@@ -63,7 +63,7 @@ import type {
   ChatStart,
 } from "../types";
 import { draftText, keepDraft } from "../typed";
-import { Empty, ErrorLine, ListMore, PageTitle, Reading } from "../ui";
+import { Empty, ErrorLine, KeptOption, ListMore, PageTitle, Reading } from "../ui";
 import { AlertsHint } from "./AlertsPart";
 import Composer from "./Composer";
 import DraftPanel from "./DraftPanel";
@@ -1094,6 +1094,10 @@ export default function Chat({ me, start = FROM_MENU }: { me: Me; start?: ChatSt
   const [error, setError] = useState("");
   const [turn, setTurn] = useState(0);
   const reload = useCallback(() => setTurn((value) => value + 1), []);
+  const retry = () => {
+    setError("");
+    reload();
+  };
   // На телефоне диалог и карточка клиента закрывают список: «Назад» снимает их по 1 (D-201).
   const phone = usePhone();
   const alone = phone && view === "dialogs" && open !== null;
@@ -1145,15 +1149,20 @@ export default function Chat({ me, start = FROM_MENU }: { me: Me; start?: ChatSt
     };
   }, [channel, query, kind, size, turn, tellUnread]);
 
-  // Черновики агента включает владелец платформы в консоли.
+  // Черновики агента включает владелец платформы в консоли. «Чаты» открыты весь день, поэтому
+  // экран узнаёт об этом сам, а не после обновления страницы (T62, круг 123).
   const [draftsOn, setDraftsOn] = useState(false);
   useEffect(() => {
     let active = true;
-    getJson<AgentPolicy>("/api/v1/agent/policy")
-      .then((policy) => active && setDraftsOn(policy.drafts_on))
-      .catch(() => undefined);
+    const load = () =>
+      getJson<AgentPolicy>("/api/v1/agent/policy")
+        .then((policy) => active && setDraftsOn(policy.drafts_on))
+        .catch(() => undefined); // нет связи — стоит прежнее, об ошибке скажет список диалогов
+    void load();
+    const timer = window.setInterval(() => void load(), CHANNELS_EVERY);
     return () => {
       active = false;
+      window.clearInterval(timer);
     };
   }, []);
 
@@ -1238,6 +1247,10 @@ export default function Chat({ me, start = FROM_MENU }: { me: Me; start?: ChatSt
                   onChange={(event) => setChannel(event.target.value)}
                 >
                   <option value="">{t.chat.allNumbers}</option>
+                  {/* Номер отбора закрыли: список пуст, а отбор показывал «Все номера» (T62). */}
+                  {channels && (
+                    <KeptOption value={Number(channel) || null} among={channels.items} />
+                  )}
                   {(channels?.items ?? []).map((item) => (
                     <option key={item.id} value={item.id}>
                       {item.title}
@@ -1258,7 +1271,7 @@ export default function Chat({ me, start = FROM_MENU }: { me: Me; start?: ChatSt
               </div>
             )}
             {!me.viewed && !noNumbers && <AlertsHint who={me.id} />}
-            {error && <ErrorLine text={error} onRetry={reload} />}
+            {error && <ErrorLine text={error} onRetry={retry} />}
             {/* Тихий список читался как «никто не пишет», а у номера не было связи (T62). */}
             {channels?.items.map(
               (item) =>
@@ -1332,7 +1345,12 @@ export default function Chat({ me, start = FROM_MENU }: { me: Me; start?: ChatSt
                 ))}
                 {dialogs.length < total && (
                   <li className="chat-rest">
-                    <ListMore shown={dialogs.length} total={total} size={size} onMore={more} />
+                    <ListMore
+                      {...{ total, size, error }}
+                      shown={dialogs.length}
+                      onMore={more}
+                      onRetry={retry}
+                    />
                   </li>
                 )}
               </ul>

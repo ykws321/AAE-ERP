@@ -32,6 +32,7 @@ import {
   ErrorLine,
   ListMore,
   Modal,
+  MoreButton,
   NoteLine,
   Reading,
   SectionHead,
@@ -235,9 +236,7 @@ function ListTab(props: {
       )}
       {list.items.length > 0 && <Rows items={list.items} onOpen={props.onOpen} />}
       {list.data && list.items.length < list.data.total && (
-        <button className="ghost more" type="button" disabled={list.busy} onClick={list.more}>
-          {t.more}
-        </button>
+        <MoreButton busy={list.busy} failed={list.failed} onMore={list.more} />
       )}
     </>
   );
@@ -292,6 +291,8 @@ function BoardTab(props: { turn: number; onOpen: (id: number) => void }) {
                     total={page.total}
                     size={size}
                     onMore={more}
+                    error={error}
+                    onRetry={retry}
                   />
                 </>
               ),

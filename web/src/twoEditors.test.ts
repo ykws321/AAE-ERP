@@ -130,6 +130,7 @@ test("плана ещё нет: запись говорит об этом", asyn
   reads["/plans/2026-12-01"] = plan(null);
   answers["/plans/2026-12-01"] = plan("v1");
   await openPlan();
+  await put("500", "900");
   await click(button(t.plans.save));
   expect(sent()).toEqual([["/plans/2026-12-01", "none"]]);
 });

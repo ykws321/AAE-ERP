@@ -200,9 +200,9 @@ def test_manager_closes_a_signal_with_1_of_3_results(client, staff, signal):
     for body, code in (
         ({"outcome": "maybe"}, "bad_outcome"),
         ({"outcome": "will_order"}, "bad_date"),
-        ({"outcome": "will_order", "on": "2020-01-01"}, "bad_date"),
+        ({"outcome": "will_order", "on": "2020-01-01"}, "bad_return_date"),
         ({"outcome": "postpone", "on": (timezone.localdate() + timedelta(days=181)).isoformat()},
-         "bad_date"),
+         "bad_return_date"),
         ({"outcome": "left"}, "bad_reason"),
     ):  # fmt: skip
         assert post_json(client, url, body).json() == {"error": code}, body
@@ -369,6 +369,10 @@ def test_sales_head_changes_a_stage_deadline_and_the_rhythm(client, staff, at_no
         {"rhythm": {"factor": "много"}},
         {"rhythm": {"min_days": 0}},
         {"rhythm": {"min_days": 50, "max_days": 40}},
+        # «Потерян» не раньше порога: иначе сигнала «под риском» не будет (T62, круг 121).
+        {"rhythm": {"lost_days": 90}},
+        {"rhythm": {"max_days": 180}},
+        {"rhythm": {"new_days": 100, "lost_days": 100}},
         {"rhythm": {"window": 2}},
         {"rhythm": {"color": 1}},
     ):
@@ -381,7 +385,7 @@ def test_sales_head_changes_a_stage_deadline_and_the_rhythm(client, staff, at_no
     assert not queued.exists()
     body = {"stages": [{"funnel": "new_client", "stage": "new", "minutes": 30},
                        {"funnel": "new_client", "stage": "terms", "minutes": None}],
-            "rhythm": {"factor": "2.0", "new_days": 45}}  # fmt: skip
+            "rhythm": {"factor": "2.0", "new_days": 45, "lost_days": 91}}  # fmt: skip
     view = post_json(client, f"{DEALS}/settings", body).json()
     first = next(
         row for row in view["stages"] if (row["funnel"], row["stage"]) == ("new_client", "new")
@@ -412,7 +416,7 @@ def test_sales_head_changes_a_stage_deadline_and_the_rhythm(client, staff, at_no
             "rhythm": {"factor": "1.5"}}  # fmt: skip
     post_json(client, f"{DEALS}/settings", body)
     assert set(Setting.objects.values_list("key", flat=True)) == {
-        "stage:new_client:terms", "rhythm:new_days"
+        "stage:new_client:terms", "rhythm:new_days", "rhythm:lost_days"
     }  # fmt: skip
 
 

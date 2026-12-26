@@ -26,7 +26,7 @@ export function dayViews(day: Day | null, orders: number): ViewItem[] {
 
 // Куда ведёт плитка дня: раздел и представление, где лежит её число (T62). Раньше плитка
 // открывала раздел с начала: «Претензии ждут решения» показывала «Принята».
-const TILE_PLACES: Record<string, [section: string, view: string]> = {
+const TILE_PLACES: Record<string, [section: string, view: string, action?: string]> = {
   shipped_sum: ["reports", "sales"],
   month_before: ["reports", "sales"],
   forecast: ["reports", "forecast"],
@@ -42,6 +42,7 @@ const TILE_PLACES: Record<string, [section: string, view: string]> = {
   sent: ["agent", "journal"],
   handoffs: ["agent", "journal"],
   drafts: ["agent", "journal"],
+  agent_failed: ["agent", "journal"],
   agent_paused: ["agent", "launches"],
   agent_lessons: ["agent", "learning"],
   grids: ["reports", "grids"],
@@ -49,6 +50,8 @@ const TILE_PLACES: Record<string, [section: string, view: string]> = {
   // окна «Клиентов», «no_…» — отбор «Товаров».
   pairs_open: ["clients", "pairs"],
   buyers_loose: ["clients", "buyers"],
+  // «Рынок»: у кого нет сегмента, тому не хватает деятельности (T62, круг 115).
+  segmented_share: ["clients", "unfilled", "clients.edit"],
   extra_codes: ["catalog_queue", "codes"],
   no_pack: ["products", "no_pack"],
   no_group: ["products", "no_group"],
@@ -63,10 +66,15 @@ export function planMonth(view: string | null): string | null {
   return found && `${found[1]}-${found[2]}-01`;
 }
 
-// Раздела нет в меню сотрудника (S97) — плитка только показывает число.
-export function tilePlace(key: string, menu: string[]): [string, string] | null {
-  const place = TILE_PLACES[key];
-  return place && menu.includes(place[0]) ? place : null;
+// Раздела нет в меню сотрудника (S97) или нет права на шаг — плитка только показывает число.
+export function tilePlace(
+  key: string,
+  menu: string[],
+  actions: string[] = [],
+): [string, string] | null {
+  const [section, view, action] = TILE_PLACES[key] ?? [];
+  if (!section || !view || !menu.includes(section)) return null;
+  return action && !actions.includes(action) ? null : [section, view];
 }
 
 // Плитки, где ждут решения этого человека: на телефоне они стоят первыми (T62, круг 104).
@@ -80,6 +88,7 @@ export function tilesThatWait(day: RoleDay): string[] {
     ["plan", asked?.plan],
     ["grids", asked?.grids],
     ["plan_missing", day.plan_missing],
+    ["agent_failed", agent?.failed],
     ["agent_paused", agent?.paused],
     ["agent_lessons", agent?.lessons],
   ];

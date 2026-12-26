@@ -66,7 +66,10 @@ const file = {
 };
 const site = {
   ...{ url: "https://a.kz", key_set: true, price_type_id: null, price_types: [], problems: [] },
-  draft: { layout: "palette", contacts: {}, company: {}, texts: {}, cats: [], products: [] },
+  draft: {
+    ...{ layout: "palette", contacts: { phone: "+7 727 000 00 00" }, company: {}, texts: {} },
+    ...{ cats: [], products: [] },
+  },
   ...{ unpublished: [] as string[], draft_at: null, draft_by: "", draft_by_agent: false },
   ...{ version: null, versions: [{ id: 1, number: 1, at: AT, by: "", note: "" }], pushed_at: null },
   ...{ push_error: "", leads_at: null, leads_error: "", can_publish: true, can_settings: true },

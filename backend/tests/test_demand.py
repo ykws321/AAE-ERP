@@ -35,6 +35,50 @@ def stock(shop):  # noqa: F811
     return {**shop, "sugar": sugar}
 
 
+def test_two_people_edit_substitutes_and_none_are_lost(client, people, stock):  # noqa: F811
+    """Окно открыто с утра, коллега за это время добавил замену: запись её не стирает (D-351)."""
+    glaze, salt, sugar = stock["glaze"], stock["salt"], stock["sugar"]
+    cocoa, gone = item("Проба какао", "P-10"), item("Проба соль 2", "P-11")
+    url = f"{PRODUCTS}/{glaze.pk}/substitutes"
+    chat.login(client, people["head"])
+    glaze.substitutes.set([salt, gone])
+    glaze.substitutes.add(sugar)  # коллега, пока окно было открыто
+    seen = [salt.pk, gone.pk]
+    answer = post_json(client, url, {"ids": [salt.pk, cocoa.pk], "was": seen})
+    assert [row["name"] for row in answer.json()] == ["Проба какао", "Проба сахар", "Проба соль"]
+    log = AuditLog.objects.get(action="catalog.substitutes_set")
+    assert log.data["after"] == sorted([salt.pk, sugar.pk, cocoa.pk])
+    # Предел считается по итогу: 3 стоят, 8 новых — уже 11.
+    many = [item(f"Проба {n}", f"M-{n}").pk for n in range(8)]
+    body = {"ids": [salt.pk, *many], "was": [salt.pk]}
+    assert post_json(client, url, body).json() == {"error": "too_many_substitutes"}
+    assert glaze.substitutes.count() == 3
+
+
+def test_substitute_switched_off_in_onec_comes_back(client, people, stock):  # noqa: F811
+    """Замену временно отключили в 1С: окно её не показывает, а запись не стирает (D-351)."""
+    glaze, salt, sugar = stock["glaze"], stock["salt"], stock["sugar"]
+    off = item("Проба какао", "P-10", is_active=False)
+    glaze.substitutes.set([salt, off])
+    chat.login(client, people["head"])
+    url = f"{PRODUCTS}/{glaze.pk}/substitutes"
+    answer = post_json(client, url, {"ids": [salt.pk, sugar.pk], "was": [salt.pk]})
+    assert [row["name"] for row in answer.json()] == ["Проба сахар", "Проба соль"]
+    # Соль отключили, пока окно было открыто: список с ней записывается, а не отказывает.
+    type(salt).objects.filter(pk=salt.pk).update(is_active=False)
+    seen = [salt.pk, sugar.pk]
+    assert post_json(client, url, {"ids": [salt.pk], "was": seen}).json() == []
+    # Невидимые замены не занимают место: 10 новых встают.
+    many = [item(f"Проба {n}", f"M-{n}").pk for n in range(10)]
+    assert len(post_json(client, url, {"ids": many, "was": []}).json()) == 10
+    type(salt).objects.filter(pk__in=[salt.pk, off.pk]).update(is_active=True)
+    assert {salt, off} <= set(glaze.substitutes.all())
+    # Новой заменой отключённый товар не станет.
+    type(salt).objects.filter(pk=off.pk).update(is_active=False)
+    answer = post_json(client, f"{PRODUCTS}/{sugar.pk}/substitutes", {"ids": [off.pk], "was": []})
+    assert answer.json() == {"error": "bad_substitute"}
+
+
 def test_short_line_shows_substitutes_with_free_stock(client, people, kinds, stock, cafe):  # noqa: F811
     glaze, salt, sugar = stock["glaze"], stock["salt"], stock["sugar"]
     url = f"{PRODUCTS}/{glaze.pk}/substitutes"

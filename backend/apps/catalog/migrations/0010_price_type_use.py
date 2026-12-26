@@ -16,7 +16,7 @@ def mark(apps, schema_editor):
 
 
 class Migration(migrations.Migration):
-    dependencies = [("catalog", "0008_product_first_seen")]
+    dependencies = [("catalog", "0009_price_type_with_vat")]
 
     operations = [
         migrations.AddField(

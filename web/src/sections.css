@@ -97,6 +97,15 @@
   background: none;
   border: 0;
 }
+/* Длинная ссылка-кнопка в 2 строки идёт с левого края, как текст над ней (круг 135). */
+.alert-line .link {
+  text-align: left;
+}
+/* Телефон, почту и адрес выделяют мышью и копируют. Вне окна браузер не начинает выделение на
+   ссылке, пока ей этого не разрешили (T62, круг 113). */
+a.link[draggable="false"] {
+  user-select: text;
+}
 @media (hover: hover) {
   .link:hover {
     text-decoration-color: currentcolor;
@@ -339,6 +348,16 @@ p.muted.hint {
 .day-grid > * {
   margin-bottom: 24px;
   break-inside: avoid;
+}
+/* Строки списка держит линия: на широком экране число и кнопка стоят далеко от имени (T62, круг 110). */
+.day-grid .task-list > li + li {
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
+}
+@media (min-width: 1900px) {
+  .day-grid {
+    columns: 3;
+  }
 }
 /* Отступ последнего блока столбцы съедают: строка «Пусто: …» держит его сама. */
 .day-grid:has(> *) + p {
@@ -824,6 +843,10 @@ p.muted.pair-note {
   font-size: var(--t-s);
   color: var(--ink-2);
 }
+/* Строка окна «Заполнить карточки»: форма внутри рамки списка. */
+.form.unfilled {
+  margin-bottom: 0;
+}
 .side.buyer-card {
   flex-direction: row;
   align-items: center;
@@ -1158,6 +1181,36 @@ input[type="search"]::-webkit-search-cancel-button {
     grid-auto-flow: column;
   }
 }
+/* Типов цен больше 4: цены — список в 1 столбце, у каждой своё имя типа (T62, круг 126). */
+@container (min-width: 820px) {
+  .rows.products.listed .rows-head,
+  .rows.products.listed .row {
+    grid-auto-columns: minmax(90px, 1fr) minmax(108px, 1fr) minmax(220px, 1.6fr);
+  }
+  .rows.products.listed:not(:has(.cell-stock)) .rows-head,
+  .rows.products.listed:not(:has(.cell-stock)) .row {
+    grid-auto-columns: minmax(220px, 1fr);
+  }
+}
+.rows.products .cell-prices {
+  padding-left: 14px;
+  text-align: right;
+  white-space: normal;
+}
+.rows.products .price-line {
+  display: flex;
+  gap: 12px;
+  align-items: baseline;
+  justify-content: space-between;
+}
+.rows.products .price-line small {
+  text-align: left;
+  white-space: normal;
+}
+.rows.products .price-line .num {
+  flex: none;
+  white-space: nowrap;
+}
 .rows.products .name-facts {
   display: none;
 }
@@ -1192,7 +1245,12 @@ input[type="search"]::-webkit-search-cancel-button {
     justify-content: space-between;
     text-align: left;
   }
+  .rows.products .cell-prices {
+    grid-column: 1 / -1;
+    padding-left: 0;
+  }
   /* Пустая цена в карточке товара — строка без смысла: её нет (T62). */
+  .rows.products .cell-prices:not(:has(.price-line)),
   .rows.products .cell-price.none {
     display: none;
   }
@@ -1283,6 +1341,10 @@ input[type="search"]::-webkit-search-cancel-button {
 /* Роль, сотрудник и действие журнала — слова: переносятся целиком. Числа и телефоны — 1 строка. */
 .rows .row > :is(.cell-role, .audit-actor, .audit-action, .audit-object) {
   white-space: normal;
+}
+/* Имени у учётной записи нет — вместо него почта. Она без пробелов: рвётся по знаку, а не срезается. */
+.rows .row > .audit-actor {
+  overflow-wrap: anywhere;
 }
 .more {
   display: block;
@@ -1711,6 +1773,16 @@ p.note {
   gap: 10px;
   justify-content: flex-end;
   padding-top: 8px;
+}
+/* Ошибка кнопки стоит своей строкой над рядом: внутри ряда она сжимала «Клиенту сообщили» в 2
+   строки (T62, круг 129). */
+.actions:has(> p.error) {
+  flex-wrap: wrap;
+}
+.actions > p.error {
+  flex: 1 1 100%;
+  order: -1;
+  max-width: none;
 }
 /* Кнопки 1 ряда одной высоты: верхний отступ главной кнопки растягивал соседнюю. */
 .actions > .primary {
@@ -3789,7 +3861,8 @@ p.qr-done {
   border: 2px dashed var(--accent);
   border-radius: var(--r-m);
 }
-/* Счётчик знаков у поля ответа: виден с 80 % предела, за пределом — красный. */
+/* Счётчик знаков у поля ответа и у текста с пределом: виден с 80 % предела, за ним — красный. */
+.text-limit,
 .composer-limit {
   display: flex;
   gap: 12px;
@@ -3798,9 +3871,15 @@ p.qr-done {
   font-size: var(--t-s);
   color: var(--ink-2);
 }
+.text-limit.over,
 .composer-limit.over {
   justify-content: space-between;
   color: var(--danger);
+}
+.text-limit .num,
+.composer-limit .num {
+  flex: none;
+  white-space: nowrap;
 }
 .composer-row {
   display: flex;
@@ -4697,6 +4776,15 @@ fieldset.plain {
 .file-products {
   display: grid;
   gap: 8px;
+}
+/* Фото в карточке файла: видно, какой это товар, а поля формы остаются на экране. */
+.file-photo {
+  justify-self: start;
+  max-width: 100%;
+  max-height: 200px;
+  object-fit: contain;
+  border: 1px solid var(--line);
+  border-radius: var(--r-s);
 }
 .chips {
   display: flex;
@@ -5743,8 +5831,9 @@ div.order-note small {
 div.order-note > button {
   margin-top: 8px;
 }
-/* Подсказки этапа нет: запись не прилипает к ленте шагов. */
-.order-steps + .order-note {
+/* Подсказки этапа нет или она красная, без отступа: запись не прилипает к строке выше. */
+.order-steps + .order-note,
+.late-line + .order-note {
   margin-top: 12px;
 }
 /* Когда и куда везти (T75): значок, день с местом, «Изменить» у края. */
@@ -6175,6 +6264,12 @@ p.order-debt .muted {
     flex: none;
   }
 }
+/* Телефон: по 1 полю в строке. «Плановая (без НДС)» в половине экрана теряла «НДС» (D-354). */
+@media (max-width: 599px) {
+  .order-fields {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
 
 /* Ритм и воронка «Возврат клиента» (S24): сигналы, результат, настройки воронок. */
 .signal-list {
@@ -6221,6 +6316,10 @@ p.order-debt .muted {
 .settings-row.rhythm-row {
   grid-template-columns: minmax(0, 1fr) 96px;
 }
+/* Настройка для чтения: название слева, значение справа. */
+.settings-row.read {
+  grid-template-columns: minmax(0, 1fr) auto;
+}
 /* План месяца (S53): сумма в 9 цифр видна целиком. */
 .settings-row.plan-row {
   grid-template-columns: minmax(0, 1fr) 132px 88px;
@@ -6242,6 +6341,23 @@ p.order-debt .muted {
 }
 .settings-row.plan-group {
   grid-template-columns: minmax(0, 1fr) 132px;
+}
+/* Итог прошлого месяца и утверждённая цель: строка во всю ширину под полями. */
+.settings-row .plan-facts {
+  grid-column: 1 / -1;
+  overflow-wrap: anywhere;
+}
+.plan-total .plan-facts {
+  display: block;
+  font-size: var(--t-s);
+  font-weight: 400;
+  color: var(--ink-2);
+}
+/* Цель изменили: утверждённая стоит заметно, по ней директор видит правку. */
+.settings-row .plan-was,
+.plan-total .plan-was {
+  font-weight: 600;
+  color: var(--ink);
 }
 /* Группы из плана в каталоге больше нет: пометка под названием. */
 .settings-row .plan-gone {
@@ -6766,6 +6882,9 @@ button.stat-tile > span:first-child::after {
     font-weight: 600;
     text-align: left;
   }
+  .report-table.cards td.blank {
+    display: none;
+  }
   .report-table.cards td:first-child::before {
     content: none;
   }
@@ -7216,6 +7335,10 @@ small.late,
   align-items: center;
   justify-content: space-between;
 }
+/* Длинный срок сетки переносится сам, а не сталкивает кнопки на новую строку. */
+.bonus-grids li > div:first-child {
+  flex: 1 1 240px;
+}
 .bonus-grids b + .badge {
   margin-left: 8px;
 }
@@ -7246,6 +7369,13 @@ small.late,
 .bonus-grids .bonus-actions,
 .bonus-rule-head {
   margin: 0;
+}
+/* Правило словами и пояснения под полями: строки 1 списком, без пустот между ними. */
+.bonus-rule > * + p {
+  margin: 10px 0 0;
+}
+.bonus-rule > :is(h3, p) + p {
+  margin: 4px 0 0;
 }
 .bonus-rule-head {
   display: flex;
@@ -7308,6 +7438,11 @@ small.late,
   }
   .bonus-months td:last-child {
     font-weight: 400;
+  }
+  /* Подпись в 2 строки не сдвигает своё число: числа строки стоят на 1 уровне. */
+  .bonus-test td[data-label],
+  .card-lines td[data-label] {
+    align-self: end;
   }
   .bonus-test td[data-label]::before,
   .card-lines td[data-label]::before {
@@ -7873,6 +8008,10 @@ select:not([multiple]):not([size]) {
 .site-warn {
   font-weight: 600;
   color: var(--warn);
+}
+/* 2 предупреждения подряд не сливаются в 1 абзац (T62, круг 120). */
+.site-warn + .site-warn {
+  margin-top: 4px;
 }
 .site-problems {
   padding: 12px 14px;
@@ -8628,6 +8767,62 @@ select:not([multiple]):not([size]) {
     )
     > :is(.primary, .ghost):not(.icon-only, .tight, .slim)
     svg {
+    display: none;
+  }
+}
+
+/* Крупный шрифт в настройках Android: Chrome увеличивает страницу, и телефон в 360 px становится
+   экраном в 277–313 px. Слово, срок и кнопка видны целиком (T62, круг 135). */
+@media (max-width: 319px) {
+  /* «Действует до 24.04…» теряло год. Перенос — между словами, «Черновик» остаётся словом. */
+  .badge {
+    white-space: normal;
+    overflow-wrap: break-word;
+    border-radius: var(--r-m);
+  }
+  .modal-head {
+    padding-left: 16px;
+  }
+  .modal-head h2 {
+    font-size: var(--t-l);
+  }
+  .order-card-top {
+    flex-wrap: wrap;
+  }
+  /* «Назначить» встаёт под именем лида: рядом строка выходила за край на 27 px. */
+  .free-leads .task-list li {
+    flex-wrap: wrap;
+  }
+  .free-leads .give-to {
+    flex: 1 1 100%;
+  }
+  /* Город рядом отрезал у номера последнюю цифру: он встаёт строкой ниже. */
+  .rows.clients .cell-phone {
+    grid-column: 1 / -1;
+  }
+  .rows.clients .cell-city {
+    grid-row: 3;
+    grid-column: 1 / -1;
+    text-align: left;
+  }
+  .rows.clients .cell-city:empty {
+    display: none;
+  }
+  /* Почта сотрудника без пробелов: рвётся по знаку, а не срезается. */
+  .rows .cell-name,
+  .rows.people .row small {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  /* 2 кнопки с подписью в ряд: «Опубликовать» выходила за свой край. Главная встаёт своей строкой. */
+  .section-head .head-actions:has(> .primary):has(> .ghost:not(.icon-only)) {
+    flex-wrap: wrap;
+  }
+  .section-head .head-actions:has(> .primary):has(> .ghost:not(.icon-only)) > .primary {
+    flex: 1 1 100%;
+  }
+  /* «Мои / Все» и «Новый лид» в 1 ряду: подпись важнее значка. */
+  .head-actions > .switch ~ .primary.compact svg {
     display: none;
   }
 }

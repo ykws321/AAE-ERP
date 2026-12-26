@@ -9,6 +9,7 @@ from ninja import Query, Router, Schema
 
 from apps.accounts.permissions import require_action, require_section
 from apps.printing import service as printing
+from config.clock import Day
 
 from . import service
 
@@ -24,8 +25,8 @@ class SetupOut(Schema):
 
 
 class PanelFilter(Schema):
-    day_from: date | None = None
-    day_to: date | None = None
+    day_from: Day | None = None
+    day_to: Day | None = None
     docs: str = ""
 
 
@@ -66,8 +67,8 @@ def make_analysis(request):
 
 
 class FileIn(Schema):
-    day_from: date | None = None
-    day_to: date | None = None
+    day_from: Day | None = None
+    day_to: Day | None = None
     docs: str = ""
     labels: dict[str, Any] = {}
 

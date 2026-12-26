@@ -9,7 +9,7 @@ import { t } from "../strings";
 import type { AgentDraft, FileRef } from "../types";
 import { MAX_SECONDS, canRecord, clockText, useRecorder, voiceFileName } from "../voice";
 import type { Recorded } from "../voice";
-import { ErrorLine } from "../ui";
+import { ErrorLine, LongText } from "../ui";
 
 type Box = { draft: AgentDraft | null };
 type Spoken = Box & { instruction: string };
@@ -193,10 +193,10 @@ export default function DraftPanel(props: {
             <form className="draft-redo" onSubmit={sendRedo}>
               <label className="field">
                 {t.agent.instruction}
-                <input
-                  type="text"
+                <LongText
+                  line
                   value={instruction}
-                  maxLength={500}
+                  limit={3000}
                   placeholder={t.agent.instructionHint}
                   onChange={(event) => setInstruction(event.target.value)}
                 />

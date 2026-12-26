@@ -7,7 +7,7 @@ import { problemText } from "../hooks";
 import { t } from "../strings";
 import type { Client, DealFull } from "../types";
 import { nameText } from "../dialogName";
-import { ErrorLine, Modal, TextField } from "../ui";
+import { ErrorLine, Modal, PeopleOptions, TextField } from "../ui";
 
 // Новый лид или новая сделка клиента. С клиентом форма не спрашивает название и телефон.
 export default function LeadForm(props: {
@@ -104,11 +104,7 @@ export default function LeadForm(props: {
             {t.deals.owner}
             <select value={owner} onChange={(event) => setOwner(event.target.value)}>
               <option value="">{t.deals.me}</option>
-              {(meta?.people ?? []).map((person) => (
-                <option key={person.id} value={person.id}>
-                  {person.name}
-                </option>
-              ))}
+              <PeopleOptions people={meta?.people ?? []} />
             </select>
           </label>
         )}

@@ -49,6 +49,8 @@ class DueOut(Schema):
     count: int
     # Документы о качестве, которых ждут клиенты (D-310).
     asked: int = 0
+    # Сертификаты и фото без товара (T62, круг 114).
+    bare: int = 0
 
 
 class AskOut(Schema):
@@ -73,6 +75,8 @@ class FileIn(Schema):
     note: str | None = Field(None, max_length=2000)
     valid_until: str | None = None
     product_ids: list[int] | None = Field(None, max_length=200)
+    # Товары, которые видела форма: сервер меняет только разницу с ними (D-351).
+    products_was: list[int] | None = Field(None, max_length=200)
 
 
 class ArchiveIn(Schema):
@@ -103,8 +107,9 @@ def file_out(item) -> dict:
 @router.get("", response=FilePage)
 @require_section("documents")
 def list_files(request, q: str = "", kind: str = "", archived: bool = False,
-               due: bool = False, offset: int = 0):  # fmt: skip
-    rows, total = service.search(q, kind, archived=archived, due=due, offset=max(offset, 0))
+               due: bool = False, bare: bool = False, offset: int = 0):  # fmt: skip
+    rows, total = service.search(q, kind, archived=archived, due=due, bare=bare,
+                                 offset=max(offset, 0))  # fmt: skip
     return {"total": total, "items": [file_out(row) for row in rows]}
 
 
@@ -113,7 +118,8 @@ def list_files(request, q: str = "", kind: str = "", archived: bool = False,
 @require_action("library.edit")
 def due(request):
     """Скольким документам нужна замена: число в меню у того, кто ведёт базу файлов."""
-    return {"count": service.due_count(), "asked": service.wanted_count()}
+    return {"count": service.due_count(), "asked": service.wanted_count(),
+            "bare": service.bare_count()}  # fmt: skip
 
 
 @router.get("/wanted", response=list[WantedOut])

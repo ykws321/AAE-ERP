@@ -4,6 +4,7 @@ import { Plus, Search, X } from "lucide-react";
 import { askFirst } from "../ask";
 import { getJson, postJson } from "../api";
 import type { Me } from "../api";
+import { now } from "../clock";
 import { DOT, cleanNumber, formatDate, formatPack, momentFact } from "../format";
 import {
   afterMove,
@@ -25,6 +26,7 @@ import {
   ErrorLine,
   FaultLine,
   ListMore,
+  LongText,
   Modal,
   NoteLine,
   Reading,
@@ -50,7 +52,7 @@ type View = (typeof VIEWS)[number];
 const WAITING = ["requested", "issued"];
 
 const feedbackLate = (row: SampleRequest) =>
-  !row.deal_closed && !!row.feedback_due && new Date(row.feedback_due) < new Date();
+  !row.deal_closed && !!row.feedback_due && new Date(row.feedback_due) < now();
 
 // До какого дня менеджер узнаёт отзыв. День прошёл — красным.
 function Feedback({ row }: { row: SampleRequest }) {
@@ -334,7 +336,12 @@ export function SampleWindow(props: {
                   >
                     <label className="field">
                       {s.techHint}
-                      <textarea rows={3} value={tech} onChange={(e) => setTech(e.target.value)} />
+                      <LongText
+                        rows={3}
+                        limit={1000}
+                        value={tech}
+                        onChange={(e) => setTech(e.target.value)}
+                      />
                     </label>
                     <FaultLine fault={fault} at="tech" />
                     <div className="actions">
@@ -448,7 +455,13 @@ export function SampleForm(props: { dealId: number; onClose: (changed: boolean) 
   const picked = new Set(lines.map((line) => line.product.id));
   const offer = search.rows.filter((row) => !picked.has(row.id));
   return (
-    <Modal title={s.newTitle} onClose={() => props.onClose(false)} wide sticky>
+    <Modal
+      title={s.newTitle}
+      onClose={() => props.onClose(false)}
+      wide
+      sticky
+      unsaved={lines.length > 0}
+    >
       <form className="form" onSubmit={send}>
         <b>{s.goods}</b>
         {lines.length > 0 && (
@@ -548,6 +561,10 @@ export default function Samples({ me }: { me: Me }) {
   );
 
   const [size, more] = useSize(view);
+  const retry = () => {
+    setError("");
+    setTurn((value) => value + 1);
+  };
   const load = useCallback(() => getJson<SamplePage>(API, { view, limit: size }), [view, size]);
 
   // Ответ старого запроса не перекрывает новый: номер запроса растёт.
@@ -565,7 +582,7 @@ export default function Samples({ me }: { me: Me }) {
   return (
     <>
       <SectionHead hint={s.hints[view]} />
-      {error && <ErrorLine text={error} onRetry={() => setTurn((value) => value + 1)} />}
+      {error && <ErrorLine text={error} onRetry={retry} />}
       {!shown && !error && <p className="muted loading">{t.loading}</p>}
       {shown && shown.items.length === 0 && <Empty title={s.empty[view]} />}
       {shown && shown.items.length > 0 && (
@@ -576,7 +593,13 @@ export default function Samples({ me }: { me: Me }) {
         </div>
       )}
       {shown && (
-        <ListMore shown={shown.items.length} total={shown.total} size={size} onMore={more} />
+        <ListMore
+          {...{ size, error }}
+          shown={shown.items.length}
+          total={shown.total}
+          onMore={more}
+          onRetry={retry}
+        />
       )}
       {open !== null && (
         <SampleWindow

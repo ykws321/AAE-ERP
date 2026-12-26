@@ -197,6 +197,43 @@ test("нет документов у 2 товаров: 1 нажатие прос
   expect(sent("/quality/drop")).toHaveLength(1);
 });
 
+// Ошибка вставала в нижнюю полосу, полоса росла и закрывала кнопку (T62, круг 110).
+test("просьба не ушла: ошибка стоит у этой кнопки, а не в полосе действий", async () => {
+  await openOrder(papers({ none: [none(11)] }));
+  net.refuse = new ApiError(500, "server");
+  await press(q.ask);
+  expect(document.querySelectorAll("[role=alert]")).toHaveLength(1);
+  const line = document.querySelector(".order-quality [role=alert]")!;
+  expect(line.nextElementSibling!.contains(button(q.ask)!)).toBe(true);
+  // Следующее нажатие начинается с чистого листа.
+  net.refuse = null;
+  await press(q.ask);
+  expect(document.querySelector("[role=alert]")).toBeNull();
+});
+
+test("«Товар есть» и «Продлить резерв»: ошибка стоит у нажатой кнопки", async () => {
+  const line = (id: number) => ({
+    ...{ id, product_id: id, name: `Товар ${id}`, unit: "кг", quantity: "5.000", packs: null },
+    ...{ price: "1.00", amount: "5.00", free: null, missing: true, manual: false },
+  });
+  await openOrder(null, {
+    actions: ["missing", "extend"],
+    reserve_released: true,
+    lines_items: [line(1), line(2)],
+  });
+  net.refuse = new ApiError(500, "server");
+  const rows = () => [...document.querySelectorAll(".order-lines > li")];
+  const found = rows()[1].querySelectorAll("button");
+  await act(async () => found[found.length - 1].click());
+  expect(sent("/missing")[0][1]).toEqual({ line_id: 2, missing: false });
+  expect(document.querySelectorAll("[role=alert]")).toHaveLength(1);
+  expect(rows()[1].querySelector("[role=alert]")).not.toBeNull();
+  await press(t.orders.actions.extend);
+  expect(document.querySelectorAll("[role=alert]")).toHaveLength(1);
+  const hold = document.querySelector(".order-note [role=alert]")!;
+  expect(hold.nextElementSibling!.textContent).toBe(t.orders.actions.extend);
+});
+
 test("ответ «не будет» стоит с причиной, новая просьба — только об этом товаре", async () => {
   await openOrder(papers({ none: [none(11), none(12, "refused", "Нет у поставщика")] }));
   expect(text(".order-quality")).toContain(q.refused("Товар 12", "Нет у поставщика"));
@@ -261,7 +298,9 @@ async function openAsks(actions: string[]) {
   const start = createElement(StartView.Provider, { value: "wanted" }, page);
   const slot = createElement(ViewsSlot.Provider, { value: keepViews }, start);
   await act(async () =>
-    root.render(createElement(Waits.Provider, { value: { claims: 0, files: 1, papers: 2 } }, slot)),
+    root.render(
+      createElement(Waits.Provider, { value: { claims: 0, files: 1, papers: 2, bare: 0 } }, slot),
+    ),
   );
 }
 

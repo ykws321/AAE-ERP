@@ -101,7 +101,10 @@ describe("ввод количества и цены", () => {
     );
     expect(lineAmount(line({ price: "950" }))).toBe("49400.00");
     expect(lineAmount(line({ list_price: null }))).toBeNull();
-    expect(lineAmount(line({ price: "9,999" }))).toBeNull();
+    expect(lineAmount(line({ price: "0,999" }))).toBeNull();
+    // У цены 2 знака после запятой: 3 цифры — это разряды (T62, круг 110).
+    expect(lineAmount(line({ price: "9,999" }))).toBe("519948.00");
+    expect(lineAmount(line({ price: "12.500 тг" }))).toBe("650000.00");
     expect(orderSum([line(), line({ mode: "quantity", amount: "1", list_price: null })])).toBe(
       "52000.00",
     );
@@ -115,6 +118,8 @@ describe("ввод количества и цены", () => {
   });
 
   it("собирает строку для сервера", () => {
+    expect(lineBody(line({ price: "12.500" })).price).toBe("12500");
+    expect(lineBody(line({ mode: "quantity", amount: "1.500" })).quantity).toBe("1.500");
     expect(lineBody(line({ price: "950,5" }))).toEqual({
       product_id: 1,
       unit: "кг",

@@ -1,4 +1,5 @@
 // Вид чисел, дат и телефонов на экране. Функции не меняют данные.
+import { now } from "./clock";
 
 // Разделитель полей строки. Пробел перед точкой неразрывный: точка не начинает новую строку.
 export const DOT = "\u00a0· ";
@@ -14,10 +15,18 @@ export function formatPhone(phone: string): string {
 // «+» у количества «1 000» в заказе ставил 1 (T62). Сумму вставляют из экрана, чата и Excel вместе
 // со знаком: «12 500 ₸», «12 500 тг», «15 %». Знак в конце числа не ошибка.
 export function cleanNumber(text: string | undefined): string {
-  return (text ?? "")
-    .replace(/\s/g, "")
-    .replace(/^(\d.*?)(?:₸|тг\.?|тенге|kzt|%)$/i, "$1")
-    .replace(",", ".");
+  return bare(text).replace(",", ".");
+}
+
+const bare = (text: string | undefined) =>
+  (text ?? "").replace(/\s/g, "").replace(/^(\d.*?)(?:₸|тг\.?|тенге|kzt|%)$/i, "$1");
+
+// Сумма: после точки у неё не больше 2 цифр. 3 цифры — это разряды: «500.000 тг» — 500 тысяч, а
+// лимит клиента и цена на сайте записывали 500 ₸ (T62, круг 110). У количества точка — дробь:
+// «1.500» кг — полтора, для него cleanNumber.
+export function cleanMoney(text: string | undefined): string {
+  const sum = /^([1-9]\d{0,2}(?:([.,])\d{3})(?:\2\d{3})*)((?!\2)[.,]\d{1,2})?$/.exec(bare(text));
+  return sum ? sum[1].replaceAll(sum[2], "") + (sum[3] ?? "").replace(",", ".") : cleanNumber(text);
 }
 
 // Часы CRM — часы компании: Казахстан, UTC+5 без перевода. Часы устройства не годятся: старый
@@ -27,9 +36,18 @@ const COMPANY_MS = 5 * 3_600_000;
 const companyClock = (moment: Date) => new Date(moment.getTime() + COMPANY_MS);
 
 // Сегодня в компании: YYYY-MM-DD.
-export function today(now: Date = new Date()): string {
-  return companyClock(now).toISOString().slice(0, 10);
+export function today(moment: Date = now()): string {
+  return companyClock(moment).toISOString().slice(0, 10);
 }
+
+// Границы даты, которую вводит человек; те же держит сервер (config/clock.py). С ними браузер
+// берёт в год 4 цифры, а не 6.
+export const DAY_FIRST = "2000-01-01";
+export const DAY_LAST = "2099-12-31";
+
+// Дата набрана целиком. По пути к «2026» поле отдаёт годы 0002, 0020 и 0202 (T62, круг 111).
+export const wholeDay = (day: string): boolean =>
+  day.length === 10 && day >= DAY_FIRST && day <= DAY_LAST;
 
 // День YYYY-MM-DD через days дней от day.
 export function shiftDay(day: string, days: number): string {
@@ -57,22 +75,22 @@ export function formatStamp(moment: string | null): string {
 
 // Момент ISO → «30.11 18:45», а не этого года — «30.11.2024 18:45». CRM хранит заказы и переписку
 // годами: заказ за январь 2024 года выглядел как январский заказ этого года (T62, круг 66).
-export function formatMoment(moment: string | null, now: Date = new Date()): string {
+export function formatMoment(moment: string | null, at: Date = now()): string {
   const stamp = formatStamp(moment);
-  const year = `.${today(now).slice(0, 4)}\u00a0`;
+  const year = `.${today(at).slice(0, 4)}\u00a0`;
   return stamp.replace(year, "\u00a0");
 }
 
 // Момент для узкого списка: «22.12 16:36», а не этого года — «22.12.2026» без времени, той же
 // ширины. С годом и временем в списке диалогов номер клиента терял конец (T62, круг 66).
-export function formatShort(moment: string | null, now?: Date): string {
-  const [day, time] = formatMoment(moment, now).split("\u00a0");
+export function formatShort(moment: string | null, at?: Date): string {
+  const [day, time] = formatMoment(moment, at).split("\u00a0");
   return day.length > 5 || !time ? day : `${day}\u00a0${time}`;
 }
 
 // «Принята: 22.12 16:36»: дата стоит на 1 строке со своей подписью. Нет момента — пустая строка.
-export function momentFact(label: string, moment: string | null, now?: Date): string {
-  const text = formatMoment(moment, now);
+export function momentFact(label: string, moment: string | null, at?: Date): string {
+  const text = formatMoment(moment, at);
   return text && `${label}:\u00a0${text}`;
 }
 
@@ -87,8 +105,8 @@ export function fromLocalInput(text: string): string {
 }
 
 // Срок новой задачи: завтра в это же время. Вечером и ночью — завтра в 10:00: в 3 часа ночи задачу не делают.
-export function nextDue(now: Date): Date {
-  const clock = companyClock(now);
+export function nextDue(moment: Date): Date {
+  const clock = companyClock(moment);
   const late = clock.getUTCHours() < 9 || clock.getUTCHours() >= 18;
   if (late) clock.setUTCHours(10, 0);
   clock.setUTCDate(clock.getUTCDate() + 1);
@@ -106,7 +124,7 @@ export function formatMoney(value: string): string {
 // Введённая сумма с группами разрядов: «5000000» → «5 000 000». Недописанный или чужой текст
 // остаётся как есть.
 export function groupSum(text: string): string {
-  const match = /^(\d+)([.,]\d*)?$/.exec(text.replace(/\s/g, ""));
+  const match = /^(\d+)(\.\d*)?$/.exec(cleanMoney(text));
   return match ? formatMoney(match[1]) + (match[2] ?? "").replace(".", ",") : text;
 }
 
@@ -181,6 +199,12 @@ export function monthName(month: string): string {
   });
 }
 
+// «Ноябрь» — подпись строки, где год ясен из окна.
+export function monthWord(month: string): string {
+  const word = monthName(month).split(" ")[0];
+  return word[0].toUpperCase() + word.slice(1);
+}
+
 // Дробное число по-русски: 2.456 и 1 знак → «2,5», 12 → «12». Нет числа — «—».
 export function formatDecimal(value: number | null | undefined, digits = 1): string {
   if (value === null || value === undefined || Number.isNaN(value)) return "—";
@@ -205,11 +229,36 @@ const RUSSIAN = "агкноуухиеи";
 export const fold = (text: string) =>
   text.toLowerCase().replace(/[әғқңөұүһіёi]/g, (letter) => RUSSIAN[KAZAKH.indexOf(letter)]);
 
+// Набрали не в той раскладке: «vfrf» — это «мака», «ЫФМФЕ» — «savat» (D-356). Вышло меньше 4 букв
+// или буквы обоих видов — пустая строка: «gel» нашёл бы «пуд». То же правило держит сервер:
+// backend/config/text.py, other_layout.
+const LATIN = "qwertyuiop[]asdfghjkl;'zxcvbnm,.`";
+const CYRILLIC = "йцукенгшщзхъфывапролджэячсмитьбюё";
+const SHIFTED: Record<string, string> = {
+  ...{ "{": "[", "}": "]", ":": ";", '"': "'", "<": ",", ">": ".", "~": "`" },
+};
+export function otherLayout(text: string): string {
+  const typed = text.toLowerCase();
+  const latin = /[a-z]/.test(typed);
+  if (latin === /[а-яё]/.test(typed)) return "";
+  const [from, to] = latin ? [LATIN, CYRILLIC] : [CYRILLIC, LATIN];
+  const other = [...typed]
+    .map((key) => (latin ? (SHIFTED[key] ?? key) : key))
+    .map((key) => to[from.indexOf(key)] ?? key)
+    .join("");
+  return (other.match(/[a-zа-яё]/g) ?? []).length >= 4 ? other : "";
+}
+
 // Поиск на экране: в value есть каждое слово запроса, в любом порядке. Пустой запрос подходит всем.
 export function says(value: string, text: string): boolean {
   const own = fold(value);
-  const words = fold(text).split(/\s+/).filter(Boolean);
-  return words.every((word) => own.includes(word));
+  const has = (query: string) =>
+    fold(query)
+      .split(/\s+/)
+      .filter(Boolean)
+      .every((word) => own.includes(word));
+  const other = otherLayout(text);
+  return has(text) || (other !== "" && has(other));
 }
 
 // Имя и фамилия сотрудника. Имени нет — пустая строка.

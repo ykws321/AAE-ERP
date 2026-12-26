@@ -4,7 +4,8 @@
 1. Индустрии прайса и, по выбору, смежные индустрии.
 2. Товары, которые подходят хотя бы 1 индустрии: рубрика 1С, слово в названии, товар вручную.
 3. Фильтр по рубрикам, товары «добавить» и «убрать» этого прайса.
-4. Цены выбранных типов из 1С. Товар без цены прайс по выбору скрывает.
+4. Цены выбранных типов из 1С. Товар без цены прайс по выбору скрывает; товар, добавленный
+   вручную, остаётся со словами «по запросу» (D-345).
 Цены система не меняет. Скидку прайса задаёт РОП или директор (limits.md, пункт 6).
 """
 
@@ -23,11 +24,13 @@ from apps.catalog import service as catalog
 from apps.channels import service as channels
 from apps.clients import service as clients
 from apps.jobs import service as jobs
+from apps.orders import service as orders
 from apps.printing import service as printing
 from config import files
 from config.edits import need_seen
 from config.errors import ApiProblem
-from config.text import alphabet, number_text
+from config.numbers import percent
+from config.text import alphabet, cents, number_text
 from config.undo import need_undo
 
 from . import render
@@ -44,7 +47,6 @@ SORTS = ("group", "name")
 FORMATS = ("pdf", "xlsx")
 MAX_TITLE = 160
 MAX_NOTE = 500
-MAX_CAPTION = 1000
 MAX_INDUSTRIES = 20
 MAX_GROUPS = 300
 MAX_PRICE_TYPES = 3
@@ -79,16 +81,20 @@ def stems(text: str) -> list[str]:
     return [key for key in (catalog.name_key(part) for part in str(text).split(",")) if key]
 
 
-def matches(words: list[str], key: str) -> bool:
-    """Слово без пробела — начало любого слова текста. Слово с пробелом — часть текста целиком."""
-    if not key:
-        return False
+def hits(words: list[str], key: str) -> list[str]:
+    """Какие слова индустрии есть в тексте. Слово без пробела — начало любого слова текста.
+    Слово с пробелом — часть текста целиком."""
     parts = key.split()
     padded = f" {key} "
-    return any(
-        f" {word}" in padded if " " in word else any(part.startswith(word) for part in parts)
+    return [
+        word
         for word in words
-    )
+        if (f" {word}" in padded if " " in word else any(part.startswith(word) for part in parts))
+    ]
+
+
+def matches(words: list[str], key: str) -> bool:
+    return bool(hits(words, key))
 
 
 def _industry_rule(industry: Industry) -> dict:
@@ -178,7 +184,7 @@ def clean_spec(raw, *, user, base: dict | None = None) -> dict:
     if set(added) - catalog.known_ids(added):
         raise ApiProblem(422, "product_not_found")
     price_types = _ids(spec["price_types"], MAX_PRICE_TYPES, "too_many_price_types")
-    known_types = {item.pk for item in catalog.price_types()}
+    known_types = {item.pk for item in catalog.price_types(foreign=True)}
     if not price_types:
         raise ApiProblem(422, "price_type_required")
     if set(price_types) - known_types:
@@ -230,11 +236,15 @@ def _price(value: Decimal, discount: Decimal) -> Decimal:
     return (value * (Decimal(100) - discount) / Decimal(100)).quantize(CENT, ROUND_HALF_UP)
 
 
+def _same_currency(one: str, other: str) -> bool:
+    return one == other or (one in catalog.TENGE and other in catalog.TENGE)
+
+
 def build(spec: dict) -> dict:
     """Строки прайса по проверенному составу. Цены — последние цены 1С выбранных типов."""
     industries = _chosen_industries(spec)
     rules = [_industry_rule(industry) for industry in industries]
-    types = {item.pk: item for item in catalog.price_types()}
+    types = {item.pk: item for item in catalog.price_types(foreign=True)}
     price_types = [types[pk] for pk in spec["price_types"] if pk in types]
     discount = Decimal(spec["discount"])
     groups = set(spec["groups"])
@@ -264,10 +274,14 @@ def build(spec: dict) -> dict:
         prices = []
         for kind in price_types:
             row = product["prices"].get(kind.pk)
+            # Знак валюты в прайсе — у типа цен. Цена в другой валюте под ним была бы неверной.
+            if row is not None and not _same_currency(row["currency"], kind.currency):
+                row = None
             prices.append(None if row is None else _price(row["value"], discount))
             if row is not None and (newest is None or row["period"] > newest):
                 newest = row["period"]
-        if spec["hide_empty"] and all(value is None for value in prices):
+        # Добавленный вручную остаётся: человек нажал «Добавить», а товара в прайсе не было (D-345).
+        if spec["hide_empty"] and why != "added" and all(value is None for value in prices):
             hidden += 1
             continue
         items.append(
@@ -308,7 +322,7 @@ def build(spec: dict) -> dict:
         "hidden": hidden,
         "price_date": newest,
         "price_types": [
-            {"id": kind.pk, "name": kind.name, "currency": kind.currency} for kind in price_types
+            {"id": kind.pk, "name": kind.label, "currency": kind.currency} for kind in price_types
         ],
         "industries": [industry.name for industry in industries],
         "discount": spec["discount"],
@@ -354,9 +368,10 @@ def setup(user) -> dict:
             for name, count in sorted(counts.items(), key=lambda row: alphabet(row[0]))
         ],
         "price_types": [
-            {"id": kind.pk, "name": kind.name, "currency": kind.currency}
-            for kind in catalog.price_types()
+            {"id": kind.pk, "name": kind.label, "currency": kind.currency}
+            for kind in catalog.price_types(foreign=True)
         ],
+        "foreign_types": catalog.foreign_types(),
         "names": catalog.product_names(named),
         "synced_at": catalog.synced_at(),
         "can_edit": has_action(user, "prices.edit"),
@@ -385,6 +400,7 @@ def find_products(query: str) -> list[dict]:
 def find_clients(query: str) -> list[dict]:
     """Клиенты для отправки прайса с подсказкой индустрии по полю «деятельность»."""
     rows, _ = clients.search_clients(query, limit=clients.PICK_ROWS)
+    kinds = orders.price_types_of([row.pk for row in rows])
     return [
         {
             "id": row.pk,
@@ -392,9 +408,16 @@ def find_clients(query: str) -> list[dict]:
             "city": row.city,
             "activity": row.activity,
             "industries": suggest_industries(f"{row.activity} {row.name}"),
+            "price_type": kinds.get(row.pk),
         }
         for row in rows
     ]
+
+
+def dialog_price_type(user, dialog_id: int) -> dict | None:
+    """Тип цен из условий клиента этого диалога (D-345). Условий нет — пусто."""
+    client_id = channels.get_dialog(user, dialog_id).client_id
+    return orders.price_types_of([client_id]).get(client_id) if client_id else None
 
 
 # ---------- Файл прайса ----------
@@ -623,9 +646,7 @@ def send(user, *, raw_spec, title, fmt, client_id: int | None = None,
     spec = clean_spec(raw_spec, user=user, base=template.spec if template else None)
     title = _title(title)
     fmt = _format(fmt)
-    caption = str(caption or "").strip()
-    if len(caption) > MAX_CAPTION:
-        raise ApiProblem(422, "too_long")
+    caption = channels.caption_text(caption)
     if dialog_id is None and client_id is None:
         raise ApiProblem(422, "recipient_required")
     doc, data, name = make_file(user, spec=spec, title=title, fmt=fmt)
@@ -902,16 +923,37 @@ def reopen_hint(user, *, group: str, request=None) -> dict:
     return hints_view()
 
 
+def _segment(rules: list[tuple[str, str, list[str]]], text) -> str:
+    """Индустрия текста. Первой идёт та, что названа целиком, затем — у кого совпало больше букв,
+    затем — чьё слово стоит в её списке раньше: «кондитер» есть и у производства, и у домашних."""
+    key = catalog.name_key(str(text or ""))
+    best, segment = None, ""
+    for name, own, words in rules:
+        found = hits(words, key)
+        if key and own == key:
+            return name
+        if found:
+            rank = (sum(len(word) for word in found), -words.index(found[0]))
+            if best is None or rank > best:
+                best, segment = rank, name
+    return segment
+
+
 def client_segments(rows) -> dict[int, str]:
-    """Сегмент клиента (S60): первая по названию индустрия, чьё слово есть в деятельности или
-    названии клиента. Нет такой индустрии — пустая строка."""
+    """Сегмент клиента (S60): индустрия, чьи слова есть в его деятельности, а без неё — в названии.
+    Нет такой индустрии — пустая строка."""
     live = Industry.objects.filter(archived_at=None).order_by("name")
-    rules = [(industry.name, stems(industry.keywords)) for industry in live]
-    found = {}
-    for row in rows:
-        key = catalog.name_key(f"{row.get('activity') or ''} {row.get('name') or ''}")
-        found[row["id"]] = next((name for name, words in rules if matches(words, key)), "")
-    return found
+    rules = [(row.name, catalog.name_key(row.name), stems(row.keywords)) for row in live]
+    return {
+        row["id"]: _segment(rules, row.get("activity")) or _segment(rules, row.get("name"))
+        for row in rows
+    }
+
+
+def industry_names() -> list[str]:
+    """Индустрии для подсказки в поле «Деятельность»: имя из списка всегда даёт свой сегмент."""
+    return list(Industry.objects.filter(archived_at=None).order_by("name")
+                .values_list("name", flat=True))  # fmt: skip
 
 
 # ---------- Экономика клиента: техкарты (S61, D-107) ----------
@@ -922,15 +964,23 @@ MAX_CARD_LINES = 30
 MAX_CARD_NAME = 120
 MAX_CARD_MONEY = Decimal("100000000")
 MAX_CARD_UNITS = Decimal("1000000")
+MAX_BATCH = 100_000  # изделий в 1 рецепте
 QTY = Decimal("0.001")
+# Расход в рецепте — до 1 мг: специй на булочку идёт 0,4 г. До граммов CRM округляла молча, и
+# 1,4 г в себестоимости стали 1 г (T62, круг 116).
+RECIPE_QTY = Decimal("0.000001")
 
 
-def _card_number(value, *, high: Decimal, positive: bool, step: Decimal = CENT) -> Decimal:
+def _card_number(
+    value, *, high: Decimal, positive: bool, step: Decimal = CENT, money: bool = False
+) -> Decimal:
     try:
         number = Decimal(str(value).replace(",", ".").replace(" ", ""))
     except InvalidOperation, ValueError:
         raise ApiProblem(422, "bad_card_number") from None
     if not number.is_finite() or number < 0 or number > high or (positive and number == 0):
+        raise ApiProblem(422, "bad_card_number")
+    if money and not cents(number):
         raise ApiProblem(422, "bad_card_number")
     number = number.quantize(step, rounding=ROUND_HALF_UP)
     if positive and number == 0:
@@ -943,8 +993,8 @@ def _whole(value) -> bool:
 
 
 def clean_card(data: dict) -> dict:
-    """Проверка техкарты: название, цена изделия, выпуск в день, прочие расходы, сырьё не от нас,
-    тип цен 1С, индустрия и строки наших товаров с расходом на 1 изделие."""
+    """Проверка техкарты: название, цена изделия, выпуск в день, прочие расходы, на сколько изделий
+    рецепт, сырьё не от нас, тип цен 1С, индустрия и строки наших товаров с расходом на рецепт."""
     name = " ".join(str(data.get("name") or "").split())
     if not name:
         raise ApiProblem(422, "card_name_required")
@@ -952,7 +1002,9 @@ def clean_card(data: dict) -> dict:
         raise ApiProblem(422, "too_long")
     clean = {
         "name": name,
-        "sale_price": _card_number(data.get("sale_price"), high=MAX_CARD_MONEY, positive=True),
+        "sale_price": _card_number(
+            data.get("sale_price"), high=MAX_CARD_MONEY, positive=True, money=True
+        ),
         "units_per_day": _card_number(
             data.get("units_per_day"), high=MAX_CARD_UNITS, positive=True
         ),
@@ -960,9 +1012,13 @@ def clean_card(data: dict) -> dict:
             data.get("other_share") or 0, high=Decimal(100), positive=False
         ),
         "extra_cost": _card_number(
-            data.get("extra_cost") or 0, high=MAX_CARD_MONEY, positive=False
+            data.get("extra_cost") or 0, high=MAX_CARD_MONEY, positive=False, money=True
         ),
     }
+    batch = data.get("batch", 1)
+    if not _whole(batch) or not 1 <= batch <= MAX_BATCH:
+        raise ApiProblem(422, "bad_card_number")
+    clean["batch"] = batch
     price_type_id = data.get("price_type_id")
     if price_type_id is not None:
         if not _whole(price_type_id) or catalog.get_price_type(price_type_id) is None:
@@ -984,8 +1040,8 @@ def clean_card(data: dict) -> dict:
     for item in raw:
         if not isinstance(item, dict) or not _whole(item.get("product_id")):
             raise ApiProblem(422, "bad_card_number")
-        qty = _card_number(item.get("qty"), high=MAX_CARD_UNITS, positive=True, step=QTY)
-        lines.append({"product_id": item["product_id"], "qty": str(qty),
+        qty = _card_number(item.get("qty"), high=MAX_CARD_UNITS, positive=True, step=RECIPE_QTY)
+        lines.append({"product_id": item["product_id"], "qty": f"{qty.normalize():f}",
                       "unit": str(item.get("unit") or "")[:20]})  # fmt: skip
     ids = [line["product_id"] for line in lines]
     if len(set(ids)) != len(ids):
@@ -1011,16 +1067,18 @@ def _card_type(card: TechCard):
 
 
 def card_economics(card: TechCard, products: dict, kind) -> dict:
-    """Экономика изделия клиента. Себестоимость 1 изделия = Σ расход × цена 1С + сырьё не от
-    нас. Маржа = цена − себестоимость − прочие расходы. Месяц = выпуск в день × 30,4. Строка без
-    цены 1С в себестоимость не входит и помечена: итог тогда неполный."""
+    """Экономика изделия клиента. Себестоимость 1 изделия = (Σ расход × цена 1С + сырьё не от
+    нас) ÷ изделий в рецепте. Маржа = цена − себестоимость − прочие расходы. Месяц = выпуск в
+    день × 30,4. Строка без цены 1С в себестоимость не входит и помечена: итог тогда неполный."""
     per_month = card.units_per_day * MONTH_DAYS
-    cost = card.extra_cost
+    extra = (Decimal(card.extra_cost) / card.batch).quantize(CENT, ROUND_HALF_UP)
+    cost = extra
     ours = Decimal(0)
     missing = 0
     lines = []
     for line in card.lines:
-        qty = Decimal(line["qty"])
+        recipe = Decimal(line["qty"])
+        qty = recipe / card.batch
         product = products.get(line["product_id"])
         price, (divisor, unit) = None, (Decimal(1), "")
         if product is not None:
@@ -1047,7 +1105,8 @@ def card_economics(card: TechCard, products: dict, kind) -> dict:
                 "gone": product is None,
                 "unit": was if moved else unit,
                 "unit_now": unit if moved else None,
-                "qty": qty,
+                "qty": recipe,
+                "unit_qty": qty.quantize(RECIPE_QTY, ROUND_HALF_UP),
                 "price": None if price is None else price.quantize(CENT, ROUND_HALF_UP),
                 "cost": line_cost,
                 "month_qty": (qty * per_month).quantize(QTY, ROUND_HALF_UP),
@@ -1057,13 +1116,14 @@ def card_economics(card: TechCard, products: dict, kind) -> dict:
     other = (card.sale_price * card.other_share / 100).quantize(CENT, ROUND_HALF_UP)
     margin = card.sale_price - cost - other
     return {
-        "price_type": None if kind is None else kind.name,
+        "price_type": None if kind is None else kind.label,
         "lines": lines,
         "missing": missing,
         "unit_cost": cost,
+        "unit_extra": extra,
         "unit_other": other,
         "unit_margin": margin,
-        "margin_share": (margin * 100 / card.sale_price).quantize(Decimal("0.1"), ROUND_HALF_UP),
+        "margin_share": percent(margin, card.sale_price),
         "month_units": per_month.quantize(QTY, ROUND_HALF_UP),
         "month_revenue": (card.sale_price * per_month).quantize(CENT, ROUND_HALF_UP),
         "month_profit": (margin * per_month).quantize(CENT, ROUND_HALF_UP),
@@ -1094,6 +1154,7 @@ def card_view(card: TechCard, products: dict, kind, counts: dict[str, int]) -> d
         "sale_price": card.sale_price,
         "units_per_day": card.units_per_day,
         "other_share": card.other_share,
+        "batch": card.batch,
         "extra_cost": card.extra_cost,
         "price_type_id": card.price_type_id,
         "updated_at": card.updated_at,

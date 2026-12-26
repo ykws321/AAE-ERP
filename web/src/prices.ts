@@ -1,11 +1,20 @@
 // Раздел «Прайс» (S34): чистые функции экрана. Сервер собирает прайс, экран показывает его.
-import { cleanNumber, formatMoney } from "./format";
+import { cleanNumber, formatDate, formatMoney, quoted } from "./format";
 import { t } from "./strings";
-import type { PriceKind, PriceRow, PriceSetup, PriceSpec } from "./types";
+import type {
+  PriceKind,
+  PricePreview,
+  PriceRow,
+  PriceSetup,
+  PriceSpec,
+  PriceTemplate,
+} from "./types";
 
 export const PRICE_COLUMNS = ["code", "article", "pack", "unit", "period"];
 export const MAX_PRICE_TYPES = 3;
 const MARKS: Record<string, string> = { KZT: "₸", RUB: "₽", USD: "$", EUR: "€" };
+// Документ 1С называет валюту кодом классификатора, тип цен — буквами.
+const CODES: Record<string, string> = { "": "KZT", 398: "KZT", 643: "RUB", 840: "USD", 978: "EUR" };
 
 // Состав прайса по умолчанию: первый тип цен 1С, фасовка и единица, товары без цены скрыты.
 export function emptySpec(setup: PriceSetup | null): PriceSpec {
@@ -45,6 +54,44 @@ export function specFrom(
   };
 }
 
+// Сборка прайса, которую человек ещё не сохранил: другой раздел её не стирает (D-345).
+type PriceBuild = {
+  title: string;
+  spec: PriceSpec;
+  // Скидка так, как её ввели.
+  discount: string;
+};
+export type PriceDraft = PriceBuild & {
+  listId: number | null;
+  // Версия шаблона, с которой началась сборка (D-236).
+  seen?: string;
+  // Что из этой сборки уже ушло клиенту.
+  sent?: PriceBuild;
+};
+
+// Сборка с начала: шаблон или пустой прайс.
+export function freshDraft(setup: PriceSetup, template: PriceTemplate | null): PriceDraft {
+  const spec = template ? specFrom(template.spec, setup, template.gone_products) : emptySpec(setup);
+  return {
+    listId: template?.id ?? null,
+    title: template?.title ?? t.prices.defaultTitle,
+    spec,
+    discount: Number(spec.discount) === 0 ? "" : spec.discount,
+    seen: template?.updated_at,
+  };
+}
+
+// Человек что-то поменял. Сервер пишет скидку «0.00» и обрезает примечание: это не правка.
+export function isTouched(draft: PriceBuild, fresh: PriceBuild): boolean {
+  const key = ({ title, spec, discount }: PriceBuild) =>
+    JSON.stringify([
+      title.trim(),
+      Number(discountValue(discount)),
+      { ...emptySpec(null), ...spec, note: spec.note.trim(), discount: "" },
+    ]);
+  return key(draft) !== key(fresh);
+}
+
 // Сколько частей шаблона экран убрал: человек проверяет прайс до отправки. Нечего сказать — "".
 export function droppedText(
   saved: Partial<PriceSpec>,
@@ -64,6 +111,22 @@ export function droppedText(
 export function moneyIn(value: string, currency: string): string {
   const mark = MARKS[currency] ?? currency;
   return mark ? `${formatMoney(value)}\u00a0${mark}` : formatMoney(value);
+}
+
+// Сумма оплаты 1С: 90 $ окно заказа показывало как 90 ₸ (D-353).
+export function moneyOf(value: string, code: string): string {
+  return moneyIn(value, CODES[code] ?? code);
+}
+
+export function inTenge(kind: PriceKind): boolean {
+  return kind.currency === "KZT" || kind.currency === "";
+}
+
+// Типы цен не в тенге: заказ, сайт, техкарта и агент их не берут (D-353). «Импорт» ($).
+export function foreignText(rows: PriceKind[] | undefined): string {
+  if (!rows || rows.length === 0) return "";
+  const names = rows.map((row) => `${quoted(row.name)} (${MARKS[row.currency] ?? row.currency})`);
+  return t.foreignTypes(names.join(", "));
 }
 
 // Цена строки: «12 500 ₸» или «по запросу».
@@ -96,6 +159,19 @@ export function sections(rows: PriceRow[], sort: string): { name: string; rows: 
 export function toggleType(ids: number[], id: number): number[] {
   if (ids.includes(id)) return ids.length > 1 ? ids.filter((item) => item !== id) : ids;
   return ids.length >= MAX_PRICE_TYPES ? ids : [...ids, id];
+}
+
+// Галочку типа цен сейчас не сменить: выбран единственный тип или уже 3. Клик по ней молчал (T62).
+export function typeLocked(ids: number[], id: number): boolean {
+  return ids.includes(id) ? ids.length === 1 : ids.length >= MAX_PRICE_TYPES;
+}
+
+// Что уйдёт клиенту: «Товаров: 7 · без цены скрыто: 12 · Цены на 20.12.2026».
+export function previewFacts(doc: PricePreview): string[] {
+  return [
+    t.prices.summary(doc.total, doc.hidden),
+    doc.price_date ? t.prices.priceDate(formatDate(doc.price_date)) : "",
+  ].filter(Boolean);
 }
 
 // Колонки в порядке файла.

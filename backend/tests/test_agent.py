@@ -97,7 +97,9 @@ def test_drafts_are_off_until_the_platform_owner_turns_them_on(client, world, mo
     assert start == {"drafts_on": False, "intro": "", "model": "claude-sonnet-5-5",
                      "effort": "medium", "daily_limit": 200, "key_set": False, "calls_today": 0,
                      "work_from": "09:00", "work_to": "18:00", "work_days": "12345",
-                     "wait_minutes": 3, "prices_on": False,
+                     "wait_minutes": 3, "prices_on": False, "price_type_id": None,
+                     "price_types": [], "foreign_types": [],
+                     "bare_types": [],
                      "handoff_text": "Спасибо! Передаю ваш вопрос менеджеру. "
                                      "Он ответит вам в рабочее время."}  # fmt: skip
     off = post_json(client, url(world))
@@ -372,7 +374,7 @@ def test_manager_asks_the_agent_to_redo_the_draft(client, ready, model):
     assert "# Правка менеджера" not in model.calls[0]["user"]
     assert Draft.objects.get(pk=first["id"]).status == "dropped"
     assert AuditLog.objects.filter(action="agent.draft_made").latest("id").data["redo"] is True
-    long = post_json(client, url(ready), {"instruction": "х" * 501})
+    long = post_json(client, url(ready), {"instruction": "х" * 3001})
     assert (long.status_code, long.json()) == (422, {"error": "too_long"})
 
     assert post_json(client, url(ready) + "/drop").json() == {"draft": None}

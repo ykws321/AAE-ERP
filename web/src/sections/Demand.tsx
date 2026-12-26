@@ -7,6 +7,7 @@ import { pickProducts, problemText, refusal, useAgain, useSearch, PICK } from ".
 import { MenuCodes, OpenDialog, OpenSection } from "../nav";
 import { useKept } from "../place";
 import { t } from "../strings";
+import { same } from "../typed";
 import type {
   OrderLine,
   OrderSubstitute,
@@ -25,6 +26,7 @@ import {
   Empty,
   ErrorLine,
   FaultLine,
+  LongText,
   Modal,
   PageHint,
   Reading,
@@ -527,7 +529,10 @@ export function SubstitutesWindow(props: {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
 
-  const taken = new Set([props.product.id, ...rows.map((row) => row.id)]);
+  const ids = rows.map((row) => row.id);
+  // Список при открытии: правку сверяем с тем, что человек видел.
+  const [was] = useState(ids);
+  const taken = new Set([props.product.id, ...ids]);
   const offer = search.rows.filter((row) => !taken.has(row.id));
 
   async function save() {
@@ -536,9 +541,8 @@ export function SubstitutesWindow(props: {
     try {
       const saved = await postJson<ProductRef[]>(
         `/api/v1/products/${props.product.id}/substitutes`,
-        {
-          ids: rows.map((row) => row.id),
-        },
+        // was — список, который видело окно: замену, которую добавил коллега, запись не сотрёт.
+        { ids, was },
       );
       props.onSaved(saved);
     } catch (problem) {
@@ -548,7 +552,7 @@ export function SubstitutesWindow(props: {
   }
 
   return (
-    <Modal title={d.title(props.product.name)} onClose={props.onClose}>
+    <Modal title={d.title(props.product.name)} onClose={props.onClose} unsaved={!same(ids, was)}>
       <div className="form card-form">
         <p className="form-hint">{d.hint}</p>
         {rows.length === 0 ? (
@@ -765,9 +769,9 @@ function PurchaseWindow(props: { row: PurchaseTask; onClose: () => void; onDone:
         <p className="form-hint">{made ? d.purchaseEditHint : d.purchaseHint}</p>
         <label className="field">
           <span>{d.purchaseNote}</span>
-          <textarea
+          <LongText
             rows={2}
-            maxLength={200}
+            limit={200}
             value={note}
             onChange={(event) => setNote(event.target.value)}
           />
@@ -944,9 +948,9 @@ function SupplyWindow(props: {
         <p className="form-hint">{no ? d.supplyNoHint : d.supplyHint}</p>
         <label className="field">
           <span>{no ? d.supplyReason : d.supplyNote}</span>
-          <textarea
+          <LongText
             rows={2}
-            maxLength={200}
+            limit={200}
             required={no}
             value={note}
             onChange={(event) => setNote(event.target.value)}

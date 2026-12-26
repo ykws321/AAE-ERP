@@ -2,7 +2,7 @@
 // молча: окно спрашивает. «Отмена» не спрашивает: человек уже сказал, что запись не нужна.
 // Недописанный ответ клиенту ждёт в своём диалоге, пока открыта вкладка.
 
-// Поля, где человек печатает. Поиск, списки и флажки не в счёт: их выбор повторяют за секунду.
+// Поля, где человек печатает. Поиск, 1 выбор и 1 флажок не в счёт: их повторяют за секунду.
 // Пароль не в счёт: браузер подставляет его сам.
 const TYPED = ["text", "tel", "email", "number", "date", "url"];
 type Field = HTMLInputElement | HTMLTextAreaElement;
@@ -24,17 +24,27 @@ export function noteField(box: Element | null, target: EventTarget | null): void
   windows.set(box, seen);
 }
 
+// Список, который собирают нажатиями: замены, образцы, товары прайса (D-351). Полей в нём нет,
+// поэтому окно само говорит, что он не записан.
+const lists = new Set<Element>();
+export function holdWindow(box: Element | null, unsaved: boolean): void {
+  if (box) lists[unsaved ? "add" : "delete"](box);
+}
+
 // Поле, которого на экране больше нет, не держит окно: его шаг уже сделан.
 export function hasTyped(box: Element | null): boolean {
+  if (box && lists.has(box)) return true;
   const seen = box ? windows.get(box) : undefined;
   return [...(seen ?? [])].some(([field, was]) => field.isConnected && field.value !== was);
 }
 
 // Есть ли набранное хоть в 1 открытом окне: окно вопроса стоит поверх окна заказа.
-export const typedNow = (): boolean => [...windows.keys()].some(hasTyped);
+export const typedNow = (): boolean => lists.size > 0 || [...windows.keys()].some(hasTyped);
 
 export function forgetWindow(box: Element | null): void {
-  if (box) windows.delete(box);
+  if (!box) return;
+  windows.delete(box);
+  lists.delete(box);
 }
 
 // Окно записало форму и осталось открытым: теперь она без правок. Зовёт само окно.
@@ -75,15 +85,27 @@ export function keepDraft(dialog: number, part: Partial<Draft>): void {
   else drafts.delete(dialog);
 }
 
+// Собранное на странице, а не в окне (прайс, D-345): человек открыл другой раздел и вернулся к нему.
+// unsaved — есть что терять: обновление страницы сначала спросит.
+const works = new Map<string, { value: unknown; unsaved: boolean }>();
+export const keptWork = <T>(name: string): T | undefined => works.get(name)?.value as T | undefined;
+export function keepWork(name: string, value: unknown, unsaved: boolean): void {
+  works.set(name, { value, unsaved });
+}
+export const dropWork = (name: string): void => void works.delete(name);
+
 // Выход и чужой экран («Смотреть как»): следующий человек не видит чужой ответ,
 // и браузер не держит страницу вопросом.
 export function forgetTyped(): void {
   drafts.clear();
+  works.clear();
   windows.clear();
+  lists.clear();
 }
 
-// Набранное в окне или недописанный ответ в диалоге: обновление страницы их сотрёт.
-export const typedAnywhere = (): boolean => drafts.size > 0 || typedNow();
+// Набранное в окне, недописанный ответ в диалоге, собранный прайс: обновление страницы их сотрёт.
+export const typedAnywhere = (): boolean =>
+  drafts.size > 0 || typedNow() || [...works.values()].some((work) => work.unsaved);
 
 // Вкладку закрывают или обновляют: браузер спросит сам, если есть что терять.
 export function watchLeaving(): () => void {

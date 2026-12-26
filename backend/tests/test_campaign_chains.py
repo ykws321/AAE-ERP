@@ -88,6 +88,9 @@ def test_marketer_builds_a_chain_from_the_sample_and_bad_steps_are_refused(clien
         ({**sample, "steps": [{**message, "do": "sms"}]}, "bad_steps"),
         ({**sample, "steps": [{**message, "else": message}]}, "bad_steps"),  # «всегда» без ветки
         ({**sample, "steps": [{**message, "do": "task", "to": "director"}]}, "bad_steps"),
+        # Задача менеджеру вмещает 200 знаков: раньше редактор брал 1000, а конец пропадал (D-352).
+        ({**sample, "steps": [{**message, "do": "task", "text": "я" * 201}]}, "too_long"),
+        ({**sample, "steps": [{**message, "text": "я" * 1001}]}, "too_long"),
     ]
     for body, code in bad:
         answer = post_json(client, URL, body)
@@ -120,6 +123,17 @@ def test_return_chain_walks_the_steps_by_days(people, line, noon, turn):  # noqa
     run = ChainRun.objects.get()
     assert (run.state, run.step, [item["did"] for item in run.log]) == (
         "done", 5, ["task", "message", "skip", "task", "task"])  # fmt: skip
+
+
+def test_a_long_message_in_a_task_shows_that_it_goes_on(people, line, noon, turn):  # noqa: F811
+    """Сообщение не ушло и стало задачей. Оно длиннее задачи: срез виден многоточием (D-352)."""
+    chain([{"day": 0, "if": "always", "do": "message", "text": "Глазурь в наличии. " * 40}])
+    row = deal(person(line, "Магазин молчит", wrote=False), people["manager"])
+    turn(noon)
+    title = titles(row, people["manager"])[0]
+    assert len(title) <= 200 and title.endswith("…") and not title.endswith(" …"), title
+    words = title.removesuffix("…").split()
+    assert words[-1] in ("Глазурь", "в", "наличии."), words[-1]  # слово не порвано
 
 
 def test_a_message_the_system_may_not_send_becomes_a_task(people, line, noon, turn):  # noqa: F811

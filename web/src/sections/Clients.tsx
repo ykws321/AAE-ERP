@@ -1,16 +1,16 @@
 import { useContext, useEffect, useState } from "react";
 import { StartView, useViews, useStartView } from "../nav";
-import { CopyCheck, Link2, Plus, Search, Upload } from "lucide-react";
+import { CopyCheck, Link2, UserPen, Plus, Search, Upload } from "lucide-react";
 import { getJson } from "../api";
 import type { Me } from "../api";
 import { DOT, formatDate, formatPhone } from "../format";
 import { agreedText, talkedText } from "../deals";
 import { t } from "../strings";
-import type { BuyerPage, Client, ClientPage, PairPage } from "../types";
+import type { BuyerPage, Client, ClientPage, PairPage, UnfilledPage } from "../types";
 import { useDebounced, useList, usePulse } from "../hooks";
 import { nameText } from "../dialogName";
 import { useKept } from "../place";
-import { ActionMenu, Empty, ErrorLine, SectionHead } from "../ui";
+import { ActionMenu, Empty, ErrorLine, MoreButton, SectionHead } from "../ui";
 import type { Action } from "../ui";
 import Buyers from "./Buyers";
 import ClientForm from "./ClientForm";
@@ -20,6 +20,7 @@ import LeadForm from "./LeadForm";
 import ImportWizard from "./ImportWizard";
 import Pairs from "./Pairs";
 import Prospects from "./Prospects";
+import Unfilled from "./Unfilled";
 import ClientCard, { Status } from "./ClientCard";
 
 const STATUSES = ["in_progress", "waiting", "active", "refused"];
@@ -100,6 +101,22 @@ export default function Clients({ me }: { me: Me }) {
     };
   }, [canMerge, round]);
 
+  // Карточки без города или деятельности (T62, круг 115): менеджер видит своих, руководитель — всех.
+  const [filling, setFilling] = useState(canEdit && start === "unfilled");
+  const [blank, setBlank] = useState(0);
+  useEffect(() => {
+    if (!canEdit) return;
+    let active = true;
+    getJson<UnfilledPage>("/api/v1/clients/unfilled", { limit: 1 })
+      .then((page) => {
+        if (active) setBlank(page.total);
+      })
+      .catch(() => undefined);
+    return () => {
+      active = false;
+    };
+  }, [canEdit, round]);
+
   // Число вопросов о похожих клиентах для кнопки. Ошибка здесь не мешает списку.
   useEffect(() => {
     if (!canAnswer) return;
@@ -156,6 +173,13 @@ export default function Clients({ me }: { me: Me }) {
       label: t.buyers.button(loose),
       icon: Link2,
       onPick: () => setBuyers(true),
+    },
+    {
+      key: "unfilled",
+      on: canEdit && blank > 0,
+      label: t.unfilled.button(blank),
+      icon: UserPen,
+      onPick: () => setFilling(true),
     },
     {
       key: "import",
@@ -339,9 +363,7 @@ export default function Clients({ me }: { me: Me }) {
             </div>
           )}
           {list.items.length < total && (
-            <button className="ghost more" type="button" disabled={list.busy} onClick={list.more}>
-              {list.busy ? t.loading : t.more}
-            </button>
+            <MoreButton busy={list.busy} failed={list.failed} onMore={list.more} />
           )}
           {!list.data && !list.error && <p className="muted loading">{t.loading}</p>}
         </>
@@ -401,6 +423,17 @@ export default function Clients({ me }: { me: Me }) {
         <Buyers
           onClose={(changed) => {
             setBuyers(false);
+            if (changed) {
+              list.reload();
+              setRound((value) => value + 1);
+            }
+          }}
+        />
+      )}
+      {filling && (
+        <Unfilled
+          onClose={(changed) => {
+            setFilling(false);
             if (changed) {
               list.reload();
               setRound((value) => value + 1);

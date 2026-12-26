@@ -155,6 +155,8 @@ function codeText(column: string, value: unknown): string | null {
   if (BLANKS[column]) return String(value || BLANKS[column]);
   if (column === "group") return groupLabel(String(value ?? ""));
   if (column === "cohort") return String(value).split("-").reverse().join(".");
+  // Ставка бонуса — точная: «0,25 %» читалось как «0,3 %», и сумма с ней не сходилась (круг 117).
+  if (column === "rate") return value === null ? "—" : `${plainNumber(String(value))} %`;
   if (column === "bonus_note") return value ? (t.reports.bonusNotes[String(value)] ?? "") : "";
   if (column === "onec_sum") return value === null ? "—" : null;
   return null;
@@ -170,12 +172,18 @@ export function fileLabels(
   title: string,
   dated: boolean,
   docs: string,
+  // Обмен с 1С стоит с этого времени. Файл пересылают без экрана: оговорка идёт с ним (T62).
+  onecSince: string | null = null,
 ): Record<string, string> {
   const labels: Record<string, string> = {
     title,
     period: dated ? t.reports.period : t.reports.onDay,
   };
   if (docs) labels.docs = `${t.reports.docs}: ${t.orderDocs[docs] ?? docs}`;
+  if (onecSince) {
+    const { since, now } = t.onecLate;
+    labels["sheet:onec"] = `${since(formatStamp(onecSince))} ${now.reports}`;
+  }
   for (const tile of data.tiles) {
     labels[tile.key] = headLabel(tile.key);
     if ((tile.kind === "state" || tile.kind === "plan") && tile.value !== null) {
@@ -226,4 +234,11 @@ export function orderIds(key: string, value: unknown): number[] | null {
     .split(",")
     .map((part) => Number(part.trim()));
   return ids.every((id) => Number.isInteger(id) && id > 0) ? ids : null;
+}
+
+// Пустая ячейка: у итога бонуса нет ни базы, ни ставки, у строки нет пометки. На телефоне, где
+// строка — карточка, такие подписи не пишем (T62, круг 116). Прочерк в других отчётах значит «нет
+// данных» и остаётся.
+export function blankCell(table: string, value: unknown): boolean {
+  return value === "" || (value === null && table === "bonus");
 }

@@ -28,6 +28,7 @@ import {
   ErrorLine,
   FaultLine,
   ListMore,
+  LongText,
   Modal,
   NoteLine,
   Reading,
@@ -231,7 +232,12 @@ function ClaimFacts(props: {
       <TextField label={c.batch} value={batch} onChange={setBatch} />
       <label className="field">
         {c.problem}
-        <textarea rows={3} value={problem} onChange={(event) => setProblem(event.target.value)} />
+        <LongText
+          rows={3}
+          limit={2000}
+          value={problem}
+          onChange={(event) => setProblem(event.target.value)}
+        />
       </label>
       {props.refused}
       <div className="actions">
@@ -532,8 +538,9 @@ export function ClaimWindow(props: {
               >
                 <label className="field">
                   {c.checkHint}
-                  <textarea
+                  <LongText
                     rows={3}
+                    limit={2000}
                     value={text}
                     onChange={(event) => setText(event.target.value)}
                   />
@@ -754,6 +761,10 @@ export default function Claims({ me }: { me: Me }) {
   );
 
   const [size, more] = useSize(view);
+  const retry = () => {
+    setError("");
+    setTurn((value) => value + 1);
+  };
   const load = useCallback(() => getJson<ClaimPage>(API, { view, limit: size }), [view, size]);
 
   // Ответ старого запроса не перекрывает новый: номер запроса растёт.
@@ -784,7 +795,7 @@ export default function Claims({ me }: { me: Me }) {
           </button>
         )}
       </SectionHead>
-      {error && <ErrorLine text={error} onRetry={() => setTurn((value) => value + 1)} />}
+      {error && <ErrorLine text={error} onRetry={retry} />}
       {!shown && !error && <p className="muted loading">{t.loading}</p>}
       {shown && shown.items.length === 0 && <Empty title={c.empty[view]} />}
       {shown && shown.items.length > 0 && (
@@ -795,7 +806,13 @@ export default function Claims({ me }: { me: Me }) {
         </div>
       )}
       {shown && (
-        <ListMore shown={shown.items.length} total={shown.total} size={size} onMore={more} />
+        <ListMore
+          {...{ size, error }}
+          shown={shown.items.length}
+          total={shown.total}
+          onMore={more}
+          onRetry={retry}
+        />
       )}
       {adding && (
         <NewClaim

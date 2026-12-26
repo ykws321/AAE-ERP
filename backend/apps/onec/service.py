@@ -6,7 +6,6 @@
 
 import hashlib
 import json
-import re
 import secrets
 from collections.abc import Callable, Iterator
 from datetime import date, timedelta
@@ -23,7 +22,7 @@ from apps.ledger import service as ledger
 from config import files
 from config.bases import Base
 from config.errors import ApiProblem
-from config.text import record_number
+from config.text import record_code, record_number
 
 from .models import ActTask, ConnectorToken, RawRecord, SyncRun, WriteTask
 
@@ -692,7 +691,7 @@ def done_sales(order_ids) -> dict[int, WriteTask]:
 def numbered(text: str, doc: str = WriteTask.Doc.SALE) -> dict[int, str]:
     """Заказы, чей документ 1С имеет такой номер: заказ → номер накладной или счёта. Номер
     называют и целиком — «00000004770», и коротко — «4770» (T62, круг 100)."""
-    raw = re.sub(r"^\D*№\s*", "", text)
+    raw = record_code(text) or text
     if not raw:
         return {}
     same = Q(onec_number__iexact=raw)

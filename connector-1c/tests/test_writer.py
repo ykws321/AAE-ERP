@@ -23,6 +23,8 @@ VAT_16 = "16161616-aa9b-11e8-b48e-7446a0a7d5c0"
 NEW_CLIENT = "99999999-ee57-11f1-9c1a-b047e9c3b29c"
 NEW_CONTRACT = "98989898-ee57-11f1-9c1a-b047e9c3b29c"
 BIN = "160440007161"
+KZT = "e2dc4012-aa9b-11e8-b48e-7446a0a7d5c0"
+USD = "84084084-aa9b-11e8-b48e-7446a0a7d5c0"
 NOW = datetime(2026, 12, 4, 15, 30)
 
 
@@ -35,6 +37,7 @@ def sample(client=CLIENT):
         "Контрагент_Key": client, "ДоговорКонтрагента_Key": CONTRACT,
         "Грузополучатель_Key": client, "СуммаВключаетНДС": True, "СуммаДокумента": 251500,
         "Комментарий": "старый", "Склад@navigationLinkUrl": "x",
+        "ВалютаДокумента_Key": KZT, "КурсВзаиморасчетов": 1, "КратностьВзаиморасчетов": "1",
         "Товары": [{
             "Ref_Key": "c958d2af-ee5a-11f1-9c1a-b047e9c3b29c", "LineNumber": "1",
             "Номенклатура_Key": GOOD_A, "ЕдиницаИзмерения_Key": UNIT, "Количество": 10,
@@ -83,14 +86,28 @@ class BuildSale(unittest.TestCase):
         self.assertNotIn("Ref_Key", second)
         self.assertEqual(doc["СуммаДокумента"], 26500.0)
 
-    def test_price_without_vat_adds_vat_to_the_total(self):
-        base = sample()
-        base["СуммаВключаетНДС"] = False
-        doc = writer.build_sale(task(lines=[{"product": GOOD_A, "quantity": "1", "price": "100"}]),
-                                sample=base, contract=CONTRACT, units={GOOD_A: UNIT},
-                                rates={VAT: 12}, now=NOW)  # fmt: skip
-        self.assertEqual(doc["Товары"][0]["СуммаНДС"], 12.0)
-        self.assertEqual(doc["СуммаДокумента"], 112.0)
+    def test_field_the_sample_does_not_have_is_not_invented(self):
+        """Поля, которого нет в 1С, документ не шлёт: 1С отказала бы всему документу."""
+        base = {k: v for k, v in sample().items() if "Взаиморасчетов" not in k}
+        doc = writer.build_sale(task(), sample=base, contract=CONTRACT,
+                                units={GOOD_A: UNIT, GOOD_B: UNIT}, rates={VAT: 12},
+                                now=NOW)  # fmt: skip
+        self.assertFalse([key for key in doc if "Взаиморасчетов" in key])
+
+    def test_total_is_the_order_total_whatever_the_sample_says(self):
+        """Клиент согласился на 100 ₸. Образец «НДС сверху» дал бы счёт на 112 ₸ (D-354)."""
+        lines = [{"product": GOOD_A, "quantity": "1", "price": "100"}]
+        for vat, sums in ((True, (True, 10.71)), (False, (False, 0.0))):
+            base = {**sample(), "СуммаВключаетНДС": False, "УчитыватьНДС": vat}
+            doc = writer.build_sale(task(lines=lines), sample=base, contract=CONTRACT,
+                                    units={GOOD_A: UNIT}, rates={VAT: 12}, now=NOW)  # fmt: skip
+            self.assertEqual((doc["СуммаДокумента"], doc["Товары"][0]["Сумма"]), (100.0, 100.0))
+            self.assertEqual((doc["СуммаВключаетНДС"], doc["Товары"][0]["СуммаНДС"]), sums)
+        # Отметки нет в образце: 1С ответит отказом на поле, которого не знает.
+        base = {key: value for key, value in sample().items() if key != "СуммаВключаетНДС"}
+        doc = writer.build_sale(task(lines=lines), sample=base, contract=CONTRACT,
+                                units={GOOD_A: UNIT}, rates={VAT: 12}, now=NOW)  # fmt: skip
+        self.assertNotIn("СуммаВключаетНДС", doc)
 
 
 class FakeOneC:
@@ -98,13 +115,13 @@ class FakeOneC:
 
     def __init__(self, *, found=(), clients=(CLIENT,), goods=(GOOD_A, GOOD_B), samples=None,
                  contracts=None, refuse=None, bins=None, bin_filter_ignored=False,
-                 base_contract=True, users=()):  # fmt: skip
+                 base_contract=True, users=(), money=(("398", KZT), ("840", USD))):  # fmt: skip
         self.found, self.clients, self.goods = list(found), clients, goods
         self.samples = [sample()] if samples is None else samples
         self.contracts = ([{"Ref_Key": OTHER_CONTRACT, "Owner": CLIENT, "ВидДоговора": "Прочее"}]
                           if contracts is None else list(contracts))  # fmt: skip
         self.bins, self.bin_filter_ignored = dict(bins or {}), bin_filter_ignored
-        self.base_contract, self.users = base_contract, users
+        self.base_contract, self.users, self.money = base_contract, users, money
         self.refuse, self.created, self.paths, self.entities = refuse, [], [], []
         self.parties, self.new_contracts = [], []
         self.posted, self.refuse_post = [], None
@@ -129,7 +146,8 @@ class FakeOneC:
             rows = [
                 s
                 for s in self.samples
-                if "Контрагент_Key" not in query or s["Контрагент_Key"] in query
+                if ("Контрагент_Key" not in query or s["Контрагент_Key"] in query)
+                and ("ВалютаДокумента_Key" not in query or s["ВалютаДокумента_Key"] in query)
             ][:1]
         elif name == writer.CONTRACTS and "Owner_Key" in query:
             rows = [row for row in self.contracts if row["Owner"] in query]
@@ -141,12 +159,14 @@ class FakeOneC:
                     "ВидДоговора": "Прочее",
                     "Организация_Key": sample()["Организация_Key"],
                     "DataVersion": "AAA=",
-                    "ВалютаВзаиморасчетов_Key": "e2dc4012-aa9b-11e8-b48e-7446a0a7d5c0",
+                    "ВалютаВзаиморасчетов_Key": USD if self.samples[0].get("usd_contract") else KZT,
                     "ВедениеВзаиморасчетов": "ПоДоговоруВЦелом",
                     "Owner_Key": OTHER,
                 }
             ]
             rows = rows if self.base_contract and CONTRACT in query else []  # fmt: skip
+        elif name == writer.CURRENCIES:
+            rows = [{"Ref_Key": ref, "Code": code} for code, ref in self.money]
         elif name == "Catalog_СтавкиНДС":
             rows = [{"Ref_Key": key, "Ставка": rate} for key, rate in ((VAT, 12), (VAT_16, 16))
                     if key in query]  # fmt: skip
@@ -217,6 +237,38 @@ class WriteSale(unittest.TestCase):
                                 "DeletionMark": True}])  # fmt: skip
         self.write(onec)
         self.assertEqual(len(onec.created), 1)
+
+    def test_sample_in_dollars_never_makes_a_dollar_document(self):
+        """Последняя реализация — экспорт в долларах: заказ в тенге стал бы долларовым (D-353)."""
+        export = {**sample(OTHER), "ВалютаДокумента_Key": USD, "КурсВзаиморасчетов": 520}
+        onec = FakeOneC(samples=[export, sample(OTHER)])
+        self.write(onec)
+        doc = onec.created[0]
+        self.assertEqual((doc["ВалютаДокумента_Key"], doc["КурсВзаиморасчетов"],
+                          doc["КратностьВзаиморасчетов"]), (KZT, 1, "1"))  # fmt: skip
+        with self.assertRaises(writer.Refused) as refused:
+            self.write(FakeOneC(samples=[export]))
+        self.assertEqual(refused.exception.code, "no_sample")
+        with self.assertRaises(writer.Refused) as refused:
+            self.write(FakeOneC(money=[("840", USD)]))
+        self.assertIn("398", refused.exception.text)
+
+    def test_document_in_tenge_with_a_dollar_contract_is_not_a_sample(self):
+        """Документ в тенге, договор в долларах: курс образца устарел, договор берём в тенге."""
+        own = {**sample(), "КурсВзаиморасчетов": 520, "usd_contract": True}
+        contracts = [
+            {"Ref_Key": NEW_CONTRACT, "Owner": CLIENT, "ВидДоговора": "СПокупателем",
+             "ВалютаВзаиморасчетов_Key": USD},
+            {"Ref_Key": OTHER_CONTRACT, "Owner": CLIENT, "ВидДоговора": "Прочее",
+             "ВалютаВзаиморасчетов_Key": KZT},
+        ]  # fmt: skip
+        onec = FakeOneC(samples=[own], contracts=contracts)
+        self.write(onec)
+        self.assertEqual(onec.created[0]["ДоговорКонтрагента_Key"], OTHER_CONTRACT)
+        self.assertEqual(onec.created[0]["КурсВзаиморасчетов"], 1)
+        onec = FakeOneC(samples=[own], contracts=contracts[:1])  # договор только в долларах
+        self.write(onec)
+        self.assertEqual(onec.new_contracts[0]["ВалютаВзаиморасчетов_Key"], KZT)
 
     def test_sample_of_another_client_takes_the_client_contract(self):
         onec = FakeOneC(samples=[sample(client=OTHER)])

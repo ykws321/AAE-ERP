@@ -1,12 +1,13 @@
-import { useState } from "react";
+import { useEffect, useId, useState } from "react";
 import type { FormEvent } from "react";
 import { Plus, X } from "lucide-react";
 import { ApiError, getJson, postJson } from "../api";
 import { nameText } from "../dialogName";
 import { problemText } from "../hooks";
 import { t } from "../strings";
-import type { Client, ClientPage } from "../types";
-import { ErrorLine, Modal, TextField } from "../ui";
+import type { Client, ClientPage, UnfilledPage } from "../types";
+import { DAY_LAST, today } from "../format";
+import { ErrorLine, Modal, TextField, WordList } from "../ui";
 
 const STATUSES = ["", "in_progress", "waiting", "active", "refused"];
 // Поля формы в том же виде, в котором их ждёт сервер.
@@ -82,8 +83,27 @@ export default function ClientForm(props: {
   const card = t.clients.card;
   const [values, setValues] = useState(() => valuesOf(client, props.draft));
   const [phones, setPhones] = useState(() => phonesOf(client));
+  // Карточка при открытии: правку сверяем с тем, что человек видел. Со свежей карточкой чужая
+  // правка сошла бы за его собственную и вернулась бы к прежнему значению (D-351).
+  const [opened] = useState(() => ({ values: valuesOf(client), phones: phonesOf(client) }));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  // Города и индустрии CRM: слово из списка сразу относит клиента к региону и сегменту. Без них
+  // форма работает как раньше.
+  const [words, setWords] = useState<Partial<UnfilledPage>>({});
+  const cities = useId();
+  const activities = useId();
+  useEffect(() => {
+    let active = true;
+    getJson<UnfilledPage>("/api/v1/clients/unfilled", { limit: 1 })
+      .then((page) => {
+        if (active) setWords(page);
+      })
+      .catch(() => undefined);
+    return () => {
+      active = false;
+    };
+  }, []);
   const set = (name: FieldName) => (value: string) =>
     setValues((old) => ({ ...old, [name]: value }));
 
@@ -93,14 +113,16 @@ export default function ClientForm(props: {
 
   async function save(event: FormEvent) {
     event.preventDefault();
-    const before = valuesOf(client);
     const body: Record<string, unknown> = {};
     for (const name of FIELDS) {
-      if (!client || values[name] !== before[name])
+      if (!client || values[name] !== opened.values[name])
         body[name] = values[name] || (name === "next_contact_on" ? null : "");
     }
-    if (!client || !samePhones(phones, phonesOf(client)))
-      body.contacts = phones.filter((row) => row.phone.trim());
+    const filled = (rows: Phone[]) => rows.filter((row) => row.phone.trim());
+    if (!client || !samePhones(phones, opened.phones)) {
+      body.contacts = filled(phones);
+      if (client) body.contacts_was = filled(opened.phones);
+    }
     if (client && Object.keys(body).length === 0) {
       props.onClose(null);
       return;
@@ -130,10 +152,17 @@ export default function ClientForm(props: {
       sticky
       onClose={() => props.onClose(null)}
     >
+      <WordList id={cities} words={words.cities ?? []} />
+      <WordList id={activities} words={words.activities ?? []} />
       <form className="form card-form" onSubmit={save}>
         <div className="pair">
           <TextField label={form.name} required value={values.name} onChange={set("name")} />
-          <TextField label={t.clients.columns.city} value={values.city} onChange={set("city")} />
+          <TextField
+            label={t.clients.columns.city}
+            value={values.city}
+            onChange={set("city")}
+            list={cities}
+          />
         </div>
         <div className="pair">
           <TextField
@@ -206,7 +235,12 @@ export default function ClientForm(props: {
           </button>
         </fieldset>
         <div className="pair">
-          <TextField label={card.activity} value={values.activity} onChange={set("activity")} />
+          <TextField
+            label={card.activity}
+            value={values.activity}
+            onChange={set("activity")}
+            list={activities}
+          />
           <TextField
             label={card.manager}
             value={values.manager_name}
@@ -220,6 +254,9 @@ export default function ClientForm(props: {
           <TextField
             label={card.nextContact}
             type="date"
+            // Прежняя дата могла пройти: форма её показывает, а новая — от сегодня.
+            min={[client?.next_contact_on ?? "", today()].filter(Boolean).sort()[0]}
+            max={DAY_LAST}
             value={values.next_contact_on}
             onChange={set("next_contact_on")}
           />

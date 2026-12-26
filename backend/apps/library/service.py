@@ -20,8 +20,10 @@ from apps.audit.service import named, record
 from apps.catalog import service as catalog
 from apps.channels import service as channels
 from apps.jobs import service as jobs
+from config.clock import read_day
+from config.edits import merged
 from config.errors import ApiProblem
-from config.text import one_line
+from config.text import either, one_line
 
 from . import text as texts
 from .models import LibraryFile, Wanted
@@ -171,10 +173,7 @@ def _clean_changes(changes: dict) -> dict:
             if len(value) > MAX_NOTE:
                 raise ApiProblem(422, "too_long")
         elif key == "valid_until":
-            try:
-                value = date.fromisoformat(value) if value else None
-            except TypeError, ValueError:
-                raise ApiProblem(422, "bad_date") from None
+            value = read_day(value) if value else None
         else:
             ids = list(dict.fromkeys(int(item) for item in (value or [])))
             if len(ids) > MAX_PRODUCTS:
@@ -196,7 +195,11 @@ def update(file_id: int, changes: dict, *, actor, request=None) -> LibraryFile:
         changed = []
         for key, value in clean.items():
             if key == "product_ids":
-                if sorted(value) != sorted(item.products.values_list("pk", flat=True)):
+                have = list(item.products.values_list("pk", flat=True))
+                value = merged(have, value, changes.get("products_was"))
+                if len(value) > MAX_PRODUCTS:
+                    raise ApiProblem(422, "too_many_products")
+                if sorted(value) != sorted(have):
                     item.products.set(value)
                     changed.append("products")
             elif getattr(item, key) != value:
@@ -260,27 +263,46 @@ def due_count() -> int:
     return _due().count()
 
 
+def _bare():
+    """Сертификаты и фото, у которых не указан товар: заказ такой документ не видит (T62)."""
+    kinds = (LibraryFile.Kind.QUALITY, LibraryFile.Kind.PHOTO)
+    return LibraryFile.objects.filter(archived_at=None, kind__in=kinds, products=None)
+
+
+def bare_count() -> int:
+    return _bare().count()
+
+
+def _like(text: str) -> Q:
+    """Файл, где есть каждое слово: в названии, имени файла, заметке, товаре или тексте (S74)."""
+    found = Q()
+    for word in text.split()[:6]:
+        found &= (
+            Q(title__folded=word)
+            | Q(name__folded=word)
+            | Q(note__folded=word)
+            | Q(products__name__folded=word)
+            | Q(text__folded=word)
+        )
+    return found
+
+
 def search(query: str = "", kind: str = "", *, archived: bool = False, due: bool = False,
-           offset: int = 0, limit: int = PAGE) -> tuple[list[LibraryFile], int]:  # fmt: skip
+           bare: bool = False, offset: int = 0,
+           limit: int = PAGE) -> tuple[list[LibraryFile], int]:  # fmt: skip
     """Файлы базы по названию, имени файла, заметке, товарам и тексту. Архив — отдельно.
-    due — только документы, которым нужна замена: ближайший срок сверху."""
+    due — только документы, которым нужна замена: ближайший срок сверху.
+    bare — только файлы, которым не указали товар."""
     rows = LibraryFile.objects.filter(archived_at__isnull=not archived)
+    if bare:
+        rows = _bare()
     if due:
         rows = _due().order_by("valid_until", "id")
     if kind:
         rows = rows.filter(kind=kind)
     text = one_line(query)
     if text:
-        found = Q()
-        for word in text.split()[:6]:
-            found &= (
-                Q(title__folded=word)
-                | Q(name__folded=word)
-                | Q(note__folded=word)
-                | Q(products__name__folded=word)
-                | Q(text__folded=word)  # текст файла (S74)
-            )
-        rows = rows.filter(found).distinct()
+        rows = rows.filter(either(text, _like)).distinct()
     total = rows.count()
     # Текст файла в список не идёт: только его длина (S74).
     rows = rows.defer("text").annotate(text_chars=Length("text"))

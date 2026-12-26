@@ -167,11 +167,13 @@ class TechCard(models.Model):
     sale_price = models.DecimalField(max_digits=12, decimal_places=2)
     units_per_day = models.DecimalField(max_digits=10, decimal_places=2)
     other_share = models.DecimalField(max_digits=5, decimal_places=2, default=0)
-    # Сырьё не из наших товаров на 1 единицу, ₸.
+    # Рецепт пишут на замес, а не на 1 булочку: на сколько изделий расход в lines и extra_cost.
+    batch = models.PositiveIntegerField("рецепт на сколько изделий", default=1)
+    # Сырьё не из наших товаров на весь рецепт, ₸.
     extra_cost = models.DecimalField(max_digits=12, decimal_places=2, default=0)
     # Тип цен 1С для расчёта. Пусто — первый активный тип.
     price_type_id = models.IntegerField(null=True, blank=True)
-    # [{"product_id": 5, "qty": "0.120"}]: наш товар и расход на 1 изделие в единице товара.
+    # [{"product_id": 5, "qty": "0.120"}]: наш товар и расход на весь рецепт в единице товара.
     lines = models.JSONField(default=list)
     updated_by = models.ForeignKey(
         settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL, related_name="+"

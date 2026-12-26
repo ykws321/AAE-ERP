@@ -1,12 +1,11 @@
 """Товары и цены: сборка из сырого слоя 1С и поиск. Другие модули зовут только этот файл."""
 
 import difflib
-import io
 import re
 from collections import defaultdict
 from collections.abc import Callable, Iterable
 from datetime import date
-from decimal import Decimal, InvalidOperation
+from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 
 from django.db import transaction
 from django.db.models import Count, Exists, F, Max, OuterRef, Q, Sum
@@ -14,9 +13,12 @@ from django.utils import timezone
 
 from apps.audit.service import EVERYONE, named, record
 from apps.printing.service import pack_text
+from config import tables
 from config.bases import Base
+from config.edits import merged
 from config.errors import ApiProblem
-from config.text import all_words, alphabet
+from config.numbers import percent
+from config.text import all_words, alphabet, either
 
 from .models import (
     Price,
@@ -38,6 +40,9 @@ named(PriceRow, "name", seen="catalog_queue")
 EMPTY_REF = "00000000-0000-0000-0000-000000000000"
 UNITS = "Catalog_КлассификаторЕдиницИзмерения"
 CURRENCIES = "Catalog_Валюты"
+# Валюта по коду классификатора: название в 1С бывает «KZT», «тенге» и «Доллар США».
+ISO = {"398": "KZT", "643": "RUB", "840": "USD", "978": "EUR"}
+TENGE = ("KZT", "")  # пусто — 1С валюту не указала
 PRICE_TYPES = "Catalog_ТипыЦенНоменклатуры"
 PRODUCTS = "Catalog_Номенклатура"
 PRICES = "InformationRegister_ЦеныНоменклатуры"
@@ -110,7 +115,10 @@ def rebuild(payloads: Callable[..., Iterable[dict]]) -> dict:
     неактивным. Система не удаляет товар: на него ссылаются заказы.
     """
     now = timezone.now()
-    currencies = {item["Ref_Key"]: _field(item, "Description") for item in payloads(CURRENCIES)}
+    currencies = {
+        item["Ref_Key"]: ISO.get(_field(item, "Code")) or _field(item, "Description")
+        for item in payloads(CURRENCIES)
+    }
 
     types = {row.onec_ref: row for row in PriceType.objects.all()}
     live_types = set()
@@ -118,9 +126,11 @@ def rebuild(payloads: Callable[..., Iterable[dict]]) -> dict:
         row = types.get(item["Ref_Key"]) or PriceType(onec_ref=item["Ref_Key"])
         new, was = row.pk is None, row.name
         row.name = _field(item, "Description")[:120]
-        row.currency = currencies.get(item.get("ВалютаЦены_Key", ""), "")[:10]
+        # Валюту 1С не указала — это тенге: без кода прайс и заказ печатали сумму без «₸».
+        row.currency = (currencies.get(item.get("ВалютаЦены_Key", "")) or "KZT")[:10]
+        row.with_vat = item.get("ЦенаВключаетНДС") is not False  # отметки нет — не выдумываем
         row.is_active = not item.get("DeletionMark", False)
-        facts = ["name", "currency", "is_active"]
+        facts = ["name", "currency", "with_vat", "is_active"]
         # Обмен закрывает тип, который назвали закупочным. Открывает его только человек, и его
         # выбор во время обмена не теряется: назначение без причины не пишем.
         use = price_use(row.name)
@@ -473,7 +483,7 @@ def search_products(
         condition = (
             Q(code__icontains=text) | Q(article__icontains=text) | Q(copies__code__icontains=text)
         )
-        rows = rows.filter(condition | titled(text)).distinct()
+        rows = rows.filter(condition | either(text, titled)).distinct()
     total = rows.count()
     page = list(rows.prefetch_related("prices__price_type", "copies")[offset : offset + limit])
     return page, total
@@ -505,21 +515,22 @@ def match_ids(text: str) -> tuple[list[int], bool]:
     return [product.pk for product, count in found if count == best], best >= len(words) > 0
 
 
-def match_products(text: str, *, limit: int = 6, prices: bool = False) -> list[dict]:
+def match_products(text: str, *, limit: int = 6, price_type_id: int | None = None) -> list[dict]:
     """Товары для ответа агента по словам сообщения клиента. Больше совпавших слов — выше.
-    prices: в ответе цены по типам цен."""
+    price_type_id: тип цен клиента — в ответе цена этого типа, если она в тенге (D-347)."""
     result = []
     for product, _ in _by_words(text)[:limit]:
         card = {"товар": product.name, "единица": product.unit}
         if product.pack_size:
             card["фасовка"] = pack_text(product.pack_size, product.pack_unit)
-        if prices:
-            card["цены"] = {
-                row.price_type.name: float(row.value)
-                # Поздняя цена типа идёт последней и остаётся в словаре.
-                for row in product.prices.select_related("price_type").order_by("period", "id")
-                if row.price_type.for_sale
-            }
+        if price_type_id is not None:
+            rows = product.prices.filter(price_type_id=price_type_id)
+            price = rows.select_related("price_type").first()
+            # Цену без НДС называет менеджер: «без НДС» агенту писать нельзя (D-354, limits.md).
+            # Закупочную цену не называет никто (T93).
+            kind = price.price_type if price else None
+            if kind and kind.for_sale and kind.with_vat and in_tenge(price):
+                card["цена в тенге"] = float(price.value)
         result.append(card)
     return result
 
@@ -728,22 +739,25 @@ def substitutes(ids) -> dict[int, list[Product]]:
     return dict(found)
 
 
-def set_substitutes(product_id: int, ids, *, actor, request=None) -> list[Product]:
-    """Закуп задаёт замены товара вручную. Замена — активная главная запись, не сам товар."""
-    ids = list(dict.fromkeys(ids))
-    if len(ids) > SUBSTITUTES_MAX:
-        raise ApiProblem(422, "too_many_substitutes")
+def set_substitutes(product_id: int, ids, *, was=None, actor, request=None) -> list[Product]:
+    """Закуп задаёт замены товара вручную. Замена — активная главная запись, не сам товар.
+    was — список, который человек видел: меняется только разница с ним. То, что добавил коллега,
+    и замена, которую временно отключили в 1С, остаются (D-351). None — заменить целиком."""
     with transaction.atomic():
         product = _on_sale().select_for_update().filter(pk=product_id).first()
         if product is None:
             raise ApiProblem(404, "not_found")
-        found = _on_sale().filter(pk__in=ids).exclude(pk=product.pk)
-        if found.count() != len(ids):
+        before = set(product.substitutes.values_list("pk", flat=True))
+        after = set(merged(before, ids, was))
+        added = after - before
+        if _on_sale().filter(pk__in=added).exclude(pk=product.pk).count() != len(added):
             raise ApiProblem(422, "bad_substitute")
-        before = sorted(product.substitutes.values_list("pk", flat=True))
-        product.substitutes.set(ids)
+        # Отключённую замену человек не видит: в пределе её нет.
+        if _on_sale().filter(pk__in=after).count() > SUBSTITUTES_MAX:
+            raise ApiProblem(422, "too_many_substitutes")
+        product.substitutes.set(after)
     record("catalog.substitutes_set", actor=actor, request=request, obj=product,
-           data={"before": before, "after": sorted(ids)})  # fmt: skip
+           data={"before": sorted(before), "after": sorted(after)})  # fmt: skip
     return substitutes([product.pk]).get(product.pk, [])
 
 
@@ -799,23 +813,34 @@ def measure(product) -> tuple[Decimal, str]:
     return product.pack_size, product.pack_unit
 
 
-def price_of(product: Product, price_type_id: int | None) -> tuple[Decimal | None, date | None]:
-    """Цена товара для типа цен и дата цены из 1С. Нет цены, тип выключен или закупочный —
-    (None, None).
+def in_tenge(price: Price) -> bool:
+    return (price.currency or price.price_type.currency) in TENGE
+
+
+def price_of(
+    product: Product, price_type_id: int | None, *, vat: bool = False
+) -> tuple[Decimal | None, date | None]:
+    """Цена товара в тенге для типа цен и дата цены из 1С. Нет цены, тип выключен или закупочный
+    (T93) — (None, None). Цена в другой валюте — тоже: заказ, счёт 1С и сайт считают в тенге
+    (D-353). vat — цена без НДС тоже не подходит: сайт не говорит о НДС (D-354).
 
     Читает цены, которые уже загружены вместе с товаром (prefetch_related «prices»).
     """
     for price in product.prices.all():
-        if price.price_type_id == price_type_id and price.price_type.for_sale:
+        kind = price.price_type
+        if kind.pk != price_type_id or not kind.for_sale or (vat and not kind.with_vat):
+            continue
+        if in_tenge(price):
             return price.value, price.period
     return None, None
 
 
-def get_price_type(price_type_id: int | None) -> PriceType | None:
-    """Тип цен для клиента по номеру. Нет такого типа, выключен или закупочный — None."""
+def get_price_type(price_type_id: int | None, *, vat: bool = False) -> PriceType | None:
+    """Тип цен для клиента в тенге по номеру. Нет такого типа, выключен или закупочный — None.
+    vat — только с НДС внутри."""
     if price_type_id is None:
         return None
-    return next((row for row in price_types() if row.pk == price_type_id), None)
+    return next((row for row in price_types(vat=vat) if row.pk == price_type_id), None)
 
 
 def new_products(since, until) -> list[dict]:
@@ -867,9 +892,22 @@ def known_ids(ids) -> set[int]:
     return set(Product.objects.filter(pk__in=list(ids)).values_list("pk", flat=True))
 
 
-def price_types() -> list[PriceType]:
-    """Типы цен, которые можно назвать клиенту."""
-    return [row for row in PriceType.objects.all() if row.for_sale]
+def price_types(*, foreign: bool = False, vat: bool = False) -> list[PriceType]:
+    """Типы цен, которые можно назвать клиенту, в тенге. foreign — и в другой валюте: прайс-лист
+    и «Товары» пишут её знак. vat — только с НДС внутри: их называют агент и сайт (D-354)."""
+    rows = PriceType.objects.all() if foreign else PriceType.objects.filter(currency__in=TENGE)
+    return [row for row in rows if row.for_sale and (row.with_vat or not vat)]
+
+
+def foreign_types() -> list[dict]:
+    """Типы цен не в тенге: экран говорит, почему их нет в выборе (D-353)."""
+    rows = [row for row in price_types(foreign=True) if row.currency not in TENGE]
+    return [{"id": row.pk, "name": row.label, "currency": row.currency} for row in rows]
+
+
+def bare_types() -> list[str]:
+    """Типы цен без НДС: агент и сайт их не называют, экран говорит почему (D-354)."""
+    return [row.name for row in price_types() if not row.with_vat]
 
 
 def cost_types() -> list[PriceType]:
@@ -983,7 +1021,7 @@ def _prices(value) -> tuple[Decimal | None, Decimal | None, bool]:
     else:
         parts = [part.replace(" ", "").replace(",", ".") for part in str(value).split("/")]
     try:
-        numbers = [Decimal(part).quantize(Decimal("0.01")) for part in parts if part]
+        numbers = [Decimal(part).quantize(Decimal("0.01"), ROUND_HALF_UP) for part in parts if part]
     except InvalidOperation:
         return None, None, True
     if not 1 <= len(numbers) <= 2 or any(not n.is_finite() or n < 0 for n in numbers):
@@ -997,16 +1035,10 @@ def _at(values, index):
 
 def read_price_sheet(data: bytes) -> list[dict]:
     """Строки прайса Excel: группа (строка без товара), название, цены, фасовка из названия."""
-    from openpyxl import load_workbook
-
-    try:
-        book = load_workbook(io.BytesIO(data), read_only=True, data_only=True)
-    except Exception as problem:  # любой сбой чтения значит плохой файл
-        raise ApiProblem(422, "bad_file") from problem
     found, header = [], False
-    for sheet in book.worksheets:
+    for _name, rows in tables.excel(data):
         columns, group = None, ""
-        for values in sheet.iter_rows(values_only=True):
+        for values in rows:
             cells = [_text(value) for value in values]
             if columns is None:
                 columns = _price_columns(cells)
@@ -1121,7 +1153,7 @@ def load_price_sheet(*, data: bytes, file_name: str, user, request=None) -> dict
 
 
 def _product_out(product: Product) -> dict:
-    prices = [{"type": price.price_type.name, "value": price.value}
+    prices = [{"type": price.price_type.label, "value": price.value}
               for price in product.prices.all() if price.price_type.for_sale]  # fmt: skip
     return {"id": product.pk, "name": product.name, "code": product.code,
             "pack": pack_text(product.pack_size, product.pack_unit),
@@ -1134,12 +1166,13 @@ def _price_counts() -> dict:
     mains = _on_sale()
     total = mains.count()
     packed = mains.exclude(pack_size=None).count()
+    share = percent(packed, total)
     return {"rows": rows.count(),
             **{status: by_status.get(status, 0) for status in PriceRow.Status.values},
             "no_price": rows.filter(price=None).count(),
             "two_prices": rows.exclude(price=None).exclude(price=F("price_docs")).count(),
             "packs_from_price": mains.filter(pack_from_price=True).count(),
-            "pack_share": round(packed * 100 / total, 1) if total else None}  # fmt: skip
+            "pack_share": None if share is None else float(share)}  # fmt: skip
 
 
 def price_check(status: str = "") -> dict:

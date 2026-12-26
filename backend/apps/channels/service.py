@@ -26,8 +26,10 @@ from apps.clients import service as clients
 from apps.deals import service as deals
 from apps.jobs import service as jobs
 from apps.vault import service as vault
+from config import files
+from config.edits import merged
 from config.errors import ApiProblem
-from config.text import all_words, one_line, phone_like, storable
+from config.text import all_words, either, one_line, phone_like, storable
 
 from . import gateway, instagram, mail, openers, transcribe
 from .models import Channel, Dialog, Member, Message, Stop, VoicePolicy
@@ -57,6 +59,7 @@ history_loaded = Signal()
 # Человек ответил клиенту: агент молчит в этом диалоге столько часов.
 HUMAN_QUIET = timedelta(hours=12)
 PAGE = 50
+MAX_CAPTION = 1000  # подпись к файлу из заказа и к прайсу
 MAX_TEXT = 4000
 # Фоновое задание: расшифровка голосового сразу после его прихода.
 TRANSCRIBE = "channels.transcribe"
@@ -408,7 +411,14 @@ def update_channel(channel_id: int, changes: dict, *, actor, request=None) -> Ch
                 channel.owner = owner
                 done["owner"] = owner.pk if owner else None
         before = [row.user for row in channel.members.select_related("user").order_by("id")]
-        members = _people(changes["member_ids"]) if "member_ids" in changes else before
+        members = before
+        if "member_ids" in changes:
+            sent = set(changes["member_ids"])
+            keep = merged([user.pk for user in before], changes["member_ids"],
+                          changes.get("members_was"))  # fmt: skip
+            # Кого форма не видела, не проверяем: он мог уволиться, и правка номера не о нём.
+            members = _people([pk for pk in keep if pk in sent])
+            members += [user for user in before if user.pk in keep and user.pk not in sent]
         if channel.owner is not None and channel.owner.pk not in {user.pk for user in members}:
             members = [*members, channel.owner]  # ответственный всегда сотрудник номера
         if {user.pk for user in members} != {user.pk for user in before}:
@@ -870,6 +880,8 @@ def check_upload(name: str, data: bytes, *, images_only: bool = False) -> tuple[
     """
     name = Path(str(name or "")).name[:255]
     mime = UPLOADS.get(Path(name).suffix.lower())
+    if files.is_heic(name, data):
+        raise ApiProblem(422, "photo_heic")
     if images_only and not (mime or "").startswith("image/"):
         raise ApiProblem(422, "photo_bad")
     if mime is None:
@@ -1304,8 +1316,12 @@ def dialogs(
         rows = rows.filter(lead) if kind == "leads" else rows.exclude(lead)
     text = one_line(query)
     if text:
-        found = all_words("title", text) | clients.named(text, "client__")
-        found |= Q(clients.signed(text))
+        found = either(
+            text,
+            lambda said: (
+                all_words("title", said) | clients.named(said, "client__") | Q(clients.signed(said))
+            ),
+        )
         if "@" in text:
             # Письмо в ящик: диалог ищется по адресу отправителя (S25).
             found |= Q(chat_id__icontains=text, channel__kind=Channel.Kind.EMAIL)
@@ -1342,6 +1358,16 @@ def _awaiting_answer(rows):
         )
         .filter(last_direction=Message.Direction.IN)
     )
+
+
+def unheard(message_ids) -> set[int]:
+    """Диалоги, где на сообщение клиента из списка никто не ответил и человек его не открыл."""
+    reply = Message.objects.filter(
+        dialog=OuterRef("dialog"), direction=Message.Direction.OUT, sent_at__gte=OuterRef("sent_at")
+    ).exclude(status=Message.Status.FAILED)
+    rows = Message.objects.filter(pk__in=message_ids, dialog__unread__gt=0,
+                                  dialog__is_personal=False, dialog__is_staff=False)  # fmt: skip
+    return set(rows.filter(~Exists(reply)).values_list("dialog_id", flat=True))
 
 
 STUCK = (Message.Status.FAILED, Message.Status.UNSURE)
@@ -1570,15 +1596,11 @@ def transcribe_message(user, message_id: int, *, request=None) -> Message:
     return message
 
 
-# Голосовая правка сотрудника для агента: короче записи в 2 МБ достаточно.
-MAX_SPOKEN = 2 * 1024 * 1024
-
-
 def speech_to_text(data: bytes) -> str:
     """Текст голосовой команды сотрудника. Звук система не хранит: он нужен только для текста."""
     if not data:
         raise ApiProblem(422, "file_required")
-    if len(data) > MAX_SPOKEN:
+    if len(data) > MAX_VOICE:
         raise ApiProblem(422, "voice_too_big")
     if voice_format(data) is None:
         raise ApiProblem(422, "voice_format")
@@ -1931,6 +1953,14 @@ def _with_phone(phone: str):
         raise ApiProblem(422, "no_mobile_phone")
     chat_id = f"{digits.group(1)}@s.whatsapp.net"
     return chat_id, Dialog.objects.filter(Q(phone=phone) | Q(chat_id=chat_id))
+
+
+def caption_text(value) -> str:
+    """Подпись к файлу, который CRM готовит сама: заказ, счёт, прайс, сертификат."""
+    text = str(value or "").strip()
+    if len(text) > MAX_CAPTION:
+        raise ApiProblem(422, "too_long")
+    return text
 
 
 def recipients(user, client_id: int) -> list[dict]:
@@ -2660,6 +2690,16 @@ def _fail_message(message_id, code: str, *, unsure: bool = False) -> None:
     Message.objects.filter(
         pk=message_id, status__in=(Message.Status.QUEUED, Message.Status.PENDING)
     ).update(status=status, fail_code=code[:40])
+
+
+def hold_after_restore() -> int:
+    """База восстановлена из копии: очередь этой копии могла уйти до сбоя. Второй раз CRM её не
+    шлёт, менеджер видит «не подтверждено» и решает сам (D-361)."""
+    jobs.drop(SEND)
+    waiting = (Message.Status.QUEUED, Message.Status.PENDING)
+    return Message.objects.filter(status__in=waiting).update(
+        status=Message.Status.UNSURE, fail_code="send_unsure"
+    )
 
 
 def _send_failed(payload: dict, code: str) -> None:

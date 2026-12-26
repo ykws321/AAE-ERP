@@ -61,8 +61,8 @@ SECTIONS: dict[str, set[str]] = {
         "claims", "documents", "campaigns", "reports", "agent", "access", "audit",
     },
     Role.DIRECTOR: {
-        "my_day", "clients", "orders", "payments", "prices", "claims", "documents", "site",
-        "reports", "agent", "access", "audit",
+        "my_day", "clients", "orders", "payments", "products", "prices", "claims", "documents",
+        "site", "reports", "agent", "access", "audit",
     },
     # Сайт компании (W05, D-144): содержание ведут маркетолог и директор.
     Role.MARKETER: {"campaigns", "clients", "prices", "site", "reports"},
@@ -151,8 +151,8 @@ ACTIONS: dict[str, set[str]] = {
         Role.PURCHASER,
         Role.PLATFORM_OWNER,
     },
-    # Закупочная цена 1С в разделе «Товары» (T93). Директор видит закупку в отчётах.
-    "catalog.cost": {Role.SALES_HEAD, Role.PURCHASER, Role.PLATFORM_OWNER},
+    # Закупочная цена 1С в разделе «Товары» (T93): слово владельца от 26.12.2026.
+    "catalog.cost": {Role.DIRECTOR, Role.SALES_HEAD, Role.PURCHASER, Role.PLATFORM_OWNER},
     # Раздел «Прайс» (S34). Прайс клиенту шлёт отдел продаж: отправка идёт через диалог.
     "prices.send": {Role.MANAGER, Role.TEAM_LEAD, Role.SALES_HEAD, Role.PLATFORM_OWNER},
     # История отправок прайса: кому, кто, когда, какой прайс.

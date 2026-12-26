@@ -8,6 +8,7 @@ from django.utils import timezone
 
 from apps.accounts.permissions import has_action
 from apps.audit.service import named, record
+from apps.catalog import service as products
 from apps.channels import service as channels
 from apps.clients import service as clients
 from apps.deals import service as deals
@@ -16,7 +17,7 @@ from apps.library import service as library
 from apps.vault import service as vault
 from config import clock
 from config.errors import ApiProblem
-from config.text import all_words, note_text, one_line, phone_like
+from config.text import all_words, either, note_text, one_line, phone_like
 
 from . import catalog, learning, llm, profiles, prompt, rules, runner, skillset
 from .models import Draft, Fact, Launch, LearnCall, Lesson, Policy, Profile, Run, Skill, Study
@@ -62,6 +63,13 @@ def policy_view() -> dict:
         "wait_minutes": policy.wait_minutes,
         "handoff_text": policy.handoff_text,
         "prices_on": policy.prices_on,
+        "price_type_id": policy.price_type_id,
+        "price_types": [
+            {"id": row.pk, "name": row.label} for row in products.price_types(vat=True)
+        ],
+        # Не в списке: «без НДС» агенту писать нельзя, такую цену называет менеджер (D-354).
+        "bare_types": products.bare_types(),
+        "foreign_types": products.foreign_types(),
     }
 
 
@@ -128,10 +136,13 @@ def current(user, dialog_id: int) -> Draft | None:
     return None if runner.close_draft(draft) else draft
 
 
+INSTRUCTION_MAX = Draft._meta.get_field("instruction").max_length
+
+
 def make(user, dialog_id: int, instruction: str = "", *, request=None) -> Draft:
     """Новый черновик ответа на последнее сообщение клиента. Правка менеджера — в instruction."""
     instruction = " ".join(str(instruction or "").split())
-    if len(instruction) > 500:
+    if len(instruction) > INSTRUCTION_MAX:
         raise ApiProblem(422, "too_long")
     policy = get_policy()
     if not policy.drafts_on:
@@ -215,13 +226,13 @@ def make(user, dialog_id: int, instruction: str = "", *, request=None) -> Draft:
     return draft
 
 
-MAX_SPOKEN = channels.MAX_SPOKEN
+MAX_SPOKEN = channels.MAX_VOICE  # 3 минуты записи с телефона тяжелее 2 МБ (T62, круг 128)
 
 
 def make_spoken(user, dialog_id: int, data: bytes, *, request=None) -> tuple[Draft, str]:
     """Правка черновика голосом. Звук идёт в расшифровку и не хранится. Отдаёт черновик и текст."""
     channels.get_dialog(user, dialog_id)  # чужой диалог: 404 до разбора звука
-    text = channels.speech_to_text(data)[:500]
+    text = channels.speech_to_text(data)  # длиннее предела — отказ в make(), а не срез
     return make(user, dialog_id, text, request=request), text
 
 
@@ -387,6 +398,11 @@ def set_launch_state(user, launch_id: int, state: str, *, request=None) -> Launc
     return launch
 
 
+def hold_after_restore() -> None:
+    """База восстановлена из копии: на вопросы из этой копии клиентам уже могли ответить (D-361)."""
+    jobs.drop(runner.ANSWER)
+
+
 def stop_all(user, *, request=None) -> dict:
     """Кнопка «Стоп»: агент молчит сразу. Сообщения агента, которые не ушли, уходят из очереди."""
     with transaction.atomic():
@@ -412,13 +428,20 @@ def resume_all(user, *, request=None) -> dict:
 
 
 def agent_state(user) -> dict:
-    """Строка состояния агента для шапки экрана."""
+    """Строка состояния агента для шапки экрана. blocked — почему работающие запуски молчат:
+    нет ключа модели или кончился лимит запросов на день."""
     policy = get_policy()
+    blocked = ""
+    if not vault.get("ai_key"):
+        blocked = "ai_key_missing"
+    elif runner.calls_today() >= policy.daily_limit:
+        blocked = "agent_limit"
     working = Launch.objects.filter(state=Launch.State.ON)
     return {
         "stopped": policy.stopped_at is not None,
         "stopped_at": policy.stopped_at,
         "stopped_by": _person(policy.stopped_by),
+        "blocked": blocked,
         "learn": working.filter(function=Launch.Function.LEARN).count(),
         "draft": working.filter(function=Launch.Function.DRAFT).count(),
         "auto": working.filter(function=Launch.Function.AUTO).count(),
@@ -532,14 +555,24 @@ def day_counts(user) -> dict:
     """Агент сегодня: сам ответил клиенту, передал человеку, дал черновик менеджеру.
 
     paused — запуски, которые встали на паузу сами: клиентам агент уже не отвечает, а CRM об этом
-    молчала (T62, круг 77). lessons — уроки, которые ждут этого человека.
+    молчала (T62, круг 77). lessons — уроки, которые ждут этого человека. failed — клиенты, которым
+    агент не смог ответить и которых никто не открыл: кончился лимит, нет ключа, служба модели ИИ
+    молчит. Запуск при этом «работает», и никто не знал, что агент стоит (T62, круг 120).
 
     Запуск «обучение» клиенту не пишет и людям не передаёт: его ответы не в счёт.
     """
     runs = Run.objects.filter(created_at__gte=clock.day_start()).exclude(
         function=Launch.Function.LEARN
     )
+    week = timezone.now() - timedelta(days=7)
+    lost = Run.objects.filter(status=Run.Status.FAILED, created_at__gte=week).exclude(
+        function=Launch.Function.LEARN
+    )
+    unheard = channels.unheard(lost.values("message"))
+    last = lost.filter(dialog__in=unheard).order_by("-id").values_list("reason", flat=True).first()
     return {
+        "failed": len(unheard),
+        "failed_reason": last or "",
         "sent": runs.filter(status=Run.Status.SENT).count(),
         "handoffs": runs.filter(status__in=HANDED).count(),
         "drafts": runs.filter(status=Run.Status.DRAFT).count(),
@@ -573,7 +606,10 @@ def runs(user, *, status: str = "", skill: str = "", review: str = "", query: st
         rows = rows.filter(review=review)
     text = one_line(query)
     if text:
-        found = all_words("dialog__title", text) | clients.named(text, "dialog__client__")
+        found = either(
+            text,
+            lambda said: all_words("dialog__title", said) | clients.named(said, "dialog__client__"),
+        )
         phone = phone_like("dialog__phone", text)
         rows = rows.filter(found if phone is None else found | phone)
     total = rows.count()
@@ -759,6 +795,11 @@ def set_hours(changes: dict, *, actor, request=None) -> dict:
                 policy.handoff_text = done["handoff_text"] = text
         if changes.get("prices_on") is not None and bool(changes["prices_on"]) != policy.prices_on:
             policy.prices_on = done["prices_on"] = bool(changes["prices_on"])
+        if "price_type_id" in changes and changes["price_type_id"] != policy.price_type_id:
+            kind = changes["price_type_id"]
+            if kind is not None and products.get_price_type(kind, vat=True) is None:
+                raise ApiProblem(422, "bad_price_type")
+            policy.price_type_id = done["price_type_id"] = kind
         if done:
             policy.updated_by = actor
             policy.save()

@@ -129,9 +129,9 @@ MUTATIONS = [
     ),
     ("apps/reports/service.py", '    if "reports" not in sections_of(user):', "    if False:"),
     (
-        "apps/telegram/service.py",
-        'return user.role in ROLES and "reports" in sections_of(user)',
-        "return user.role in ROLES",
+        "apps/summary/service.py",
+        'return user.role in HEADS and "reports" in sections_of(user)',
+        "return user.role in HEADS",
     ),
     (
         "apps/accounts/service.py",
@@ -912,8 +912,8 @@ MUTATIONS = [
     ),
     (
         "apps/telegram/service.py",
-        "    if not is_on() or not token or now.time() < summary.MORNING:",
-        "    if not token or now.time() < summary.MORNING:",
+        "    if not is_on() or not token or not summary.is_time(now):",
+        "    if not token or not summary.is_time(now):",
     ),
     # Маржа 1С (S58, D-103): выручка без НДС, проведённый документ, окно, связь по БИН.
     # Прогноз месяца (D-104): база по вчера.
@@ -1020,8 +1020,8 @@ MUTATIONS = [
     ),
     (
         "apps/summary/service.py",
-        "    if not switch.on or switch.channel_id is None or now.time() < MORNING:",
-        "    if switch.channel_id is None or now.time() < MORNING:",
+        "    if not switch.on or switch.channel_id is None or not is_time(now):",
+        "    if switch.channel_id is None or not is_time(now):",
     ),
     (
         "apps/summary/service.py",
@@ -1118,7 +1118,11 @@ MUTATIONS = [
         '    rows = rows.order_by("-since", "-id")',
     ),
     # План и бонус (S53): правка ждёт директора, порог бонуса, права на план.
-    ("apps/plans/service.py", "        plan.status = Plan.Status.APPROVAL\n", ""),
+    (
+        "apps/plans/service.py",
+        "        plan.status = Plan.Status.APPROVED if back else Plan.Status.APPROVAL\n",
+        "",
+    ),
     (
         "apps/reports/bonus.py",
         '    return data["own_shipped"].get(person, ZERO) * 100 / target < rule["gate"]',
@@ -1252,8 +1256,35 @@ MUTATIONS = [
         "stock[line.product_id][1] < line.quantity]",
         "stock[line.product_id][1] <= line.quantity]",
     ),
-    ("apps/catalog/service.py", "filter(pk__in=ids).exclude(pk=product.pk)", "filter(pk__in=ids)"),
-    ("apps/catalog/service.py", "    if len(ids) > SUBSTITUTES_MAX:", "    if False:"),
+    (
+        "apps/catalog/service.py",
+        "filter(pk__in=added).exclude(pk=product.pk)",
+        "filter(pk__in=added)",
+    ),
+    (
+        "apps/catalog/service.py",
+        "        if _on_sale().filter(pk__in=after).count() > SUBSTITUTES_MAX:",
+        "        if False:",
+    ),
+    # Длинный текст не режется молча (D-352).
+    (
+        "apps/campaigns/service.py",
+        "        if len(text) <= MAX_TEXT or len(names) == 1:\n",
+        "        if True:\n",
+    ),
+    (
+        "apps/deals/service.py",
+        '    return text[:TASK_MAX].rsplit(" ", 1)[0][: TASK_MAX - 1].rstrip() + "…"',
+        "    return text[:TASK_MAX]",
+    ),
+    (
+        "apps/prospects/service.py",
+        '    if len(text) > limit:\n        raise ApiProblem(422, "too_long")\n    return text',
+        "    return text[:limit]",
+    ),
+    # Список внутри записи: чужое добавленное остаётся, чужое убранное не возвращается (D-351).
+    ("config/edits.py", "if item in have or item not in seen]", "]"),
+    ("config/edits.py", "if item not in seen and item not in asked]", "if False]"),
     (
         "apps/demand/service.py",
         "        if have <= 0 or (not other and have < row.quantity):\n",
@@ -1353,7 +1384,9 @@ MUTATIONS = [
         'new = [pay for pay in strong if pay["ref"] not in row.seen]',
         "new = list(strong)",
     ),
-    ("apps/payments/service.py", "paid >= due - CENT", "paid > ZERO"),
+    ("apps/payments/service.py", "paid > due - SMALL", "paid > ZERO"),
+    # Меньше 1 ₸ — не долг (D-357): тиынами не платят.
+    ("apps/payments/service.py", "SMALL = Decimal(1)", 'SMALL = Decimal("0.01")'),
     (
         "apps/audit/api.py",
         "ALL = (Role.DIRECTOR, Role.PLATFORM_OWNER)",
@@ -1700,6 +1733,31 @@ MUTATIONS = [
     ),
     (
         "apps/ledger/service.py",
+        "    return rate / times if rate > 0 and times > 0 else None",
+        "    return rate / times if rate > 0 and times > 0 else Decimal(1)",
+    ),
+    (
+        "apps/ledger/service.py",
+        "            amount = _tenge(_net(line, included), rate)",
+        "            amount = _net(line, included)",
+    ),
+    (
+        "apps/catalog/service.py",
+        "        if in_tenge(price):\n            return price.value, price.period",
+        "        if True:\n            return price.value, price.period",
+    ),
+    (
+        "apps/catalog/service.py",
+        "(vat and not kind.with_vat)",
+        "False",
+    ),
+    (
+        "apps/catalog/service.py",
+        'item.get("ЦенаВключаетНДС") is not False',
+        "True",
+    ),
+    (
+        "apps/ledger/service.py",
         "            products = catalog.ids_by_ref(base)\n",
         "            products = catalog.ids_by_ref()\n",
     ),
@@ -1761,7 +1819,7 @@ MUTATIONS = [
     ),
     (
         "apps/payments/service.py",
-        "whole = returned > ZERO and due < CENT",
+        "whole = returned > ZERO and due < SMALL",
         "whole = returned > ZERO",
     ),
     # Исправленная накладная (D-319): состав сверяется, каждая база — отдельно.

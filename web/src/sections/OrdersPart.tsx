@@ -3,12 +3,12 @@ import { Copy, Pencil, Plus } from "lucide-react";
 import { getJson, postJson } from "../api";
 import { expectedText } from "../deals";
 import { nameText } from "../dialogName";
-import { DOT, cleanNumber, formatDate, formatMoment } from "../format";
+import { DOT, cleanMoney, formatDate, formatMoment } from "../format";
 import { problemText, useAgain, useList } from "../hooks";
 import { leftMark, loadOrdersSetup, money, onecDebts, owesMore } from "../orders";
 import { t } from "../strings";
 import type { ClientOrders, Order, OrderList, OrderRow, OrdersSetup } from "../types";
-import { ErrorLine, KeptOption, MoneyInput, Reading } from "../ui";
+import { ErrorLine, ForeignTypes, KeptOption, MoneyInput, MoreButton, Reading } from "../ui";
 import { StageMark } from "./Orders";
 import { ClientWaits } from "./Waits";
 
@@ -50,9 +50,7 @@ function AllOrders(props: { clientId: number; last: OrderRow[]; onOpen: (id: num
       <OrderLines rows={list.data ? list.items : props.last} onOpen={props.onOpen} />
       {list.error && <ErrorLine text={list.error} onRetry={list.reload} />}
       {!list.error && (!list.data || list.items.length < list.data.total) && (
-        <button className="ghost more" type="button" disabled={list.busy} onClick={list.more}>
-          {list.busy ? t.loading : t.more}
-        </button>
+        <MoreButton busy={list.busy} failed={list.failed} onMore={list.more} />
       )}
     </>
   );
@@ -77,9 +75,7 @@ function ClientOrderList(props: {
       ) : (
         <>
           <OrderLines rows={last} onOpen={onOpen} />
-          <button className="ghost more" type="button" onClick={() => setAll(true)}>
-            {t.more}
-          </button>
+          <MoreButton onMore={() => setAll(true)} />
         </>
       )}
     </>
@@ -405,7 +401,7 @@ function TermsForm(props: {
       const body = {
         price_type_id: priceType,
         deferral_days: Number.parseInt(days || "0", 10),
-        credit_limit: cleanNumber(limit) || "0",
+        credit_limit: cleanMoney(limit) || "0",
         docs,
       };
       const path = `${API}/clients/${props.clientId}/terms`;
@@ -440,6 +436,7 @@ function TermsForm(props: {
             </option>
           ))}
         </select>
+        <ForeignTypes rows={props.setup.foreign_types} />
       </label>
       <label className="field">
         <span>{o.deferral}</span>

@@ -15,12 +15,13 @@ import {
 } from "lucide-react";
 import { askFirst } from "../ask";
 import { getJson, isChanged, postJson, upload } from "../api";
-import { DOT, formatMoment } from "../format";
-import { problemText, useAgain, useReveal } from "../hooks";
+import { DOT, cleanMoney, cleanNumber, formatMoment, plainNumber } from "../format";
+import { problemText, useAgain, useReveal, useTypedText } from "../hooks";
 import { useViews, useStartView } from "../nav";
 import {
   changeLabel,
   changeValue,
+  cutAt,
   fieldProblemText,
   newCat,
   newProduct,
@@ -36,8 +37,11 @@ import {
   movesText,
   priceText,
   problemMap,
+  putAt,
   textGroups,
   textRows,
+  withProduct,
+  withoutProduct,
 } from "../site";
 import type {
   SiteAsk,
@@ -45,6 +49,7 @@ import type {
   SiteCatalogItem,
   SiteCat,
   SiteContent,
+  SiteGroup,
   SiteLead,
   SitePreview,
   SiteProduct,
@@ -53,7 +58,18 @@ import type {
   SiteTask,
 } from "../site";
 import { errorText, t } from "../strings";
-import { Empty, ErrorLine, FaultLine, Modal, NoteLine, Reading, SectionHead } from "../ui";
+import { dropUndo, offerUndo } from "../undo";
+import {
+  Empty,
+  ErrorLine,
+  FaultLine,
+  ForeignTypes,
+  LongText,
+  Modal,
+  NoteLine,
+  Reading,
+  SectionHead,
+} from "../ui";
 import type { Fault, Note } from "../ui";
 import ClientName from "./ClientName";
 import LinkedText from "./LinkedText";
@@ -65,6 +81,9 @@ const PROBLEMS_SHOWN = 12;
 
 type Problems = Map<string, string>;
 type Change = (next: SiteContent) => void;
+// Строку убрали 1 нажатием: полоса «Вернуть» ставит её на место, правки после этого целы (п.46).
+// Раньше путь назад был 1 — «Вернуть в черновик» всю прошлую версию (T62, круг 121).
+type Remove = (name: string, next: SiteContent, back: (now: SiteContent) => SiteContent) => void;
 
 // Поле формы: подпись, счётчик знаков, текст ошибки под полем.
 // Цвет товара и подборки: образец открывает палитру, рядом — код цвета (T62).
@@ -104,6 +123,7 @@ function Line(props: {
   hint?: string;
   type?: "text" | "tel" | "email" | "url";
   inputMode?: "decimal";
+  onBlur?: () => void;
 }) {
   const id = useId();
   const tip = props.problem ? fieldProblemText(props.problem) : props.hint;
@@ -136,6 +156,7 @@ function Line(props: {
           aria-invalid={Boolean(props.problem)}
           aria-describedby={tip ? id : undefined}
           onChange={(event) => props.onChange(event.target.value)}
+          onBlur={props.onBlur}
         />
       )}
       {tip && (
@@ -147,12 +168,41 @@ function Line(props: {
   );
 }
 
+// Число товара. Пока человек печатает, в поле стоит его текст: «0,» как число — это 0, запятая
+// пропадала, и вес «0,5» кг становился 5 (T62, круг 110).
+export function NumberLine(props: {
+  label: string;
+  value: number | string | null;
+  onChange: (value: number | string | null) => void;
+  money?: boolean;
+  problem?: string;
+  hint?: string;
+}) {
+  const [typed, setTyped] = useState<string | null>(null);
+  const shown = plainNumber(String(props.value));
+  return (
+    <Line
+      label={props.label}
+      value={typed ?? (typeof props.value === "number" ? shown : (props.value ?? ""))}
+      inputMode="decimal"
+      problem={props.problem}
+      hint={props.hint}
+      onChange={(text) => {
+        setTyped(text);
+        props.onChange(numberField(text, props.money ? cleanMoney : cleanNumber));
+      }}
+      onBlur={() => setTyped(null)}
+    />
+  );
+}
+
 export function Choice(props: {
   label: string;
   value: string;
   options: { value: string; label: string }[];
   onChange: (value: string) => void;
   problem?: string;
+  hint?: ReactNode;
 }) {
   return (
     <label
@@ -180,6 +230,7 @@ export function Choice(props: {
         ))}
       </select>
       {props.problem && <small className="field-problem">{fieldProblemText(props.problem)}</small>}
+      {!props.problem && props.hint}
     </label>
   );
 }
@@ -499,12 +550,11 @@ function ProductForm(props: {
         {text("name")}
         {text("short")}
         {text("pack")}
-        <Line
+        <NumberLine
           label={s.fields.kg}
-          value={product.kg === null ? "" : String(product.kg)}
-          inputMode="decimal"
+          value={product.kg}
           problem={at("kg")}
-          onChange={(value) => set("kg", numberField(value))}
+          onChange={(value) => set("kg", value)}
         />
         {/* Цена есть в 1С — на сайт идёт она, и править здесь нечего. */}
         {props.link?.price ? (
@@ -514,13 +564,13 @@ function ProductForm(props: {
             <small>{linkNote(props.link)}</small>
           </div>
         ) : (
-          <Line
+          <NumberLine
             label={s.fields.price}
-            value={product.price === null ? "" : String(product.price)}
-            inputMode="decimal"
+            value={product.price}
+            money
             problem={at("price")}
             hint={props.link && props.typed ? linkNote(props.link) : undefined}
-            onChange={(value) => set("price", numberField(value))}
+            onChange={(value) => set("price", value)}
           />
         )}
         <Choice
@@ -578,11 +628,13 @@ function CatsPart({
   draft,
   schema,
   change,
+  remove,
   problems,
 }: {
   draft: SiteContent;
   schema: SiteSchema;
   change: Change;
+  remove: Remove;
   problems: Problems;
 }) {
   const setCat = (index: number, next: SiteCat) =>
@@ -636,7 +688,16 @@ function CatsPart({
               type="button"
               aria-label={s.removeCat}
               title={s.removeCat}
-              onClick={() => change({ ...draft, cats: draft.cats.filter((_, at) => at !== index) })}
+              onClick={() =>
+                remove(
+                  cat.name || s.noName,
+                  { ...draft, cats: cutAt(draft.cats, index) },
+                  (now) => ({
+                    ...now,
+                    cats: putAt(now.cats, index, cat),
+                  }),
+                )
+              }
             >
               <Trash2 aria-hidden="true" />
             </button>
@@ -654,9 +715,10 @@ function ProductsPart(props: {
   saved: SiteContent;
   schema: SiteSchema;
   change: Change;
+  remove: Remove;
   problems: Problems;
 }) {
-  const { draft, schema, change, problems } = props;
+  const { draft, schema, change, remove, problems } = props;
   const [open, setOpen] = useState<number | null>(null);
   // Товары 1С, выбранные сейчас: сервер назовёт их после записи черновика.
   const [picked, setPicked] = useState<Record<string, SiteCatalogItem>>({});
@@ -668,7 +730,7 @@ function ProductsPart(props: {
     change({ ...draft, products: draft.products.map((row, at) => (at === index ? next : row)) });
   return (
     <>
-      <CatsPart draft={draft} schema={schema} change={change} problems={problems} />
+      <CatsPart {...{ draft, schema, change, remove, problems }} />
       <Part
         title={s.productsHead}
         actions={
@@ -725,10 +787,9 @@ function ProductsPart(props: {
                     onChange={(next) => setProduct(index, next)}
                     onRemove={() => {
                       setOpen(null);
-                      change({
-                        ...draft,
-                        products: draft.products.filter((_, at) => at !== index),
-                      });
+                      remove(product.name || s.noName, withoutProduct(draft, index), (now) =>
+                        withProduct(now, draft, index),
+                      );
                     }}
                   />
                 )}
@@ -758,6 +819,8 @@ function ProductPicks({
 }) {
   const chosen = new Set(picked);
   const labels = pickLabels(draft.products);
+  // Отметка товара, которого уже нет, уходит с первой же правкой: своей галочки у неё нет.
+  const alive = picked.filter((id) => labels.has(id));
   return (
     <fieldset className="site-picks" aria-label={label}>
       {draft.products.map((product) => (
@@ -768,8 +831,8 @@ function ProductPicks({
             onChange={(event) =>
               onChange(
                 event.target.checked
-                  ? [...picked, product.id]
-                  : picked.filter((id) => id !== product.id),
+                  ? [...alive, product.id]
+                  : alive.filter((id) => id !== product.id),
               )
             }
           />
@@ -788,6 +851,7 @@ function TaskForm(props: {
   problems: Problems;
   onChange: (next: SiteTask) => void;
   onRemove: () => void;
+  onRemoveGroup: (at: number) => void;
 }) {
   const { task, index, schema, problems } = props;
   const at = (field: string) => problems.get(`tasks.${index}.${field}`);
@@ -844,12 +908,7 @@ function TaskForm(props: {
               type="button"
               aria-label={s.removeGroup}
               title={s.removeGroup}
-              onClick={() =>
-                props.onChange({
-                  ...task,
-                  groups: task.groups.filter((_, place) => place !== number),
-                })
-              }
+              onClick={() => props.onRemoveGroup(number)}
             >
               <Trash2 aria-hidden="true" />
             </button>
@@ -893,15 +952,24 @@ function TasksPart({
   draft,
   schema,
   change,
+  remove,
   problems,
 }: {
   draft: SiteContent;
   schema: SiteSchema;
   change: Change;
+  remove: Remove;
   problems: Problems;
 }) {
   const [open, setOpen] = useState<number | null>(null);
   const shown = useReveal<HTMLLIElement>(open);
+  // Группы подборки: одна и та же подборка, другой их список.
+  const regroup = (now: SiteContent, at: number, turn: (rows: SiteGroup[]) => SiteGroup[]) => ({
+    ...now,
+    tasks: now.tasks.map((row, place) =>
+      place === at ? { ...row, groups: turn(row.groups) } : row,
+    ),
+  });
   return (
     <>
       <Part title={s.hitsHead} hint={s.hitsHint}>
@@ -973,7 +1041,19 @@ function TasksPart({
                   }
                   onRemove={() => {
                     setOpen(null);
-                    change({ ...draft, tasks: draft.tasks.filter((_, at) => at !== index) });
+                    remove(
+                      task.title || s.noName,
+                      { ...draft, tasks: cutAt(draft.tasks, index) },
+                      (now) => ({ ...now, tasks: putAt(now.tasks, index, task) }),
+                    );
+                  }}
+                  onRemoveGroup={(at) => {
+                    const group = task.groups[at];
+                    remove(
+                      group.name || s.noName,
+                      regroup(draft, index, (rows) => cutAt(rows, at)),
+                      (now) => regroup(now, index, (rows) => putAt(rows, at, group)),
+                    );
                   }}
                 />
               )}
@@ -994,7 +1074,7 @@ function AgentPart({
   canPublish: boolean;
   onAnswer: (answer: SiteAskAnswer) => void;
 }) {
-  const [text, setText] = useState("");
+  const [text, setText] = useTypedText("site.ask", "");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [again, retry] = useAgain(setError);
@@ -1010,7 +1090,7 @@ function AgentPart({
     setError("");
     postJson<SiteAskAnswer>(`${API}/ask`, { text })
       .then((answer) => {
-        setText("");
+        setText(null);
         onAnswer(answer);
         // Отказ стоит под своим полем, а не в шапке раздела (T62, круг 45).
         if (answer.ask.state === "refused") {
@@ -1035,12 +1115,12 @@ function AgentPart({
           if (text.trim()) send();
         }}
       >
-        <textarea
+        <LongText
           rows={3}
           aria-label={s.agentHead}
           placeholder={s.agentPlaceholder}
           value={text}
-          maxLength={1000}
+          limit={1000}
           onChange={(event) => setText(event.target.value)}
         />
         <button
@@ -1255,6 +1335,7 @@ export function SettingsPart({
             ...state.price_types.map((row) => ({ value: String(row.id), label: row.name })),
           ]}
           onChange={setPriceType}
+          hint={<ForeignTypes rows={state.foreign_types} bare={state.bare_types} />}
         />
         <div className="site-wide">
           <b>{s.keyHead}</b>
@@ -1273,7 +1354,16 @@ export function SettingsPart({
   );
 }
 
-function Status({ state, dirty, draft }: { state: SiteState; dirty: boolean; draft: SiteContent }) {
+// Сайт без телефона, WhatsApp и почты: в меню «Контакты», а внизу пусто (T62, круг 120).
+const REACH = ["phone", "whatsapp", "email"];
+
+function Status(props: {
+  state: SiteState;
+  dirty: boolean;
+  draft: SiteContent;
+  onContacts: (() => void) | null;
+}) {
+  const { state, dirty, draft, onContacts } = props;
   const moves = state.prices_moved ?? [];
   return (
     <div className="site-status" role="status">
@@ -1286,6 +1376,16 @@ function Status({ state, dirty, draft }: { state: SiteState; dirty: boolean; dra
       {!dirty && state.unpublished.length > 0 && (
         <p className="site-warn">
           {s.unpublished} {state.unpublished.map((part) => s.parts[part] ?? part).join(", ")}
+        </p>
+      )}
+      {!REACH.some((key) => draft.contacts[key]?.trim()) && (
+        <p className="site-warn">
+          {s.noContacts}{" "}
+          {onContacts && (
+            <button className="link" type="button" onClick={onContacts}>
+              {s.toContacts}
+            </button>
+          )}
         </p>
       )}
       {moves.length > 0 && (
@@ -1373,6 +1473,16 @@ export default function Site() {
     setNote(null);
   };
 
+  const remove: Remove = (name, next, back) => {
+    change(next);
+    const put = async () => {
+      setDraft((now) => now && back(now));
+      setDirty(true);
+      setNote(null);
+    };
+    offerUndo(t.undo.fact(name), put, () => undefined);
+  };
+
   const save = async (): Promise<SiteState> => {
     const next = await postJson<SiteState>(`${API}/draft`, { draft }, seen);
     apply(next);
@@ -1426,7 +1536,7 @@ export default function Site() {
       </>
     );
   }
-  const formProps = { draft, schema: state.schema, change, problems };
+  const formProps = { draft, schema: state.schema, change, remove, problems };
   // «Сохранить» стоит там, где правят черновик. В «Заявках», «Версиях» и «Агенте» сохранять нечего.
   const canSave = dirty || EDITED.includes(view);
   return (
@@ -1475,7 +1585,12 @@ export default function Site() {
           </button>
         )}
       </SectionHead>
-      <Status state={state} dirty={dirty} draft={draft} />
+      <Status
+        state={state}
+        dirty={dirty}
+        draft={draft}
+        onContacts={view === "main" ? null : () => setView("main")}
+      />
       {!state.can_publish && canSave && <p className="muted hint">{s.publishBy}</p>}
       <NoteLine note={note} />
       {links && (
@@ -1518,6 +1633,7 @@ export default function Site() {
           canPublish={state.can_publish}
           onAnswer={(answer) => {
             apply(answer.state);
+            dropUndo();
             setNote(null);
           }}
         />
@@ -1533,6 +1649,7 @@ export default function Site() {
               "restore",
               async () => {
                 apply(await postJson<SiteState>(`${API}/versions/${id}/restore`));
+                dropUndo();
                 setNote({ ok: true, text: s.restored });
               },
               refused,

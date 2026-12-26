@@ -7,11 +7,11 @@ import { useViews, useStartView } from "../nav";
 import { getJson, postJson } from "../api";
 import { nameText } from "../dialogName";
 import { DOT, formatCount, formatDate, formatMoment, quoted } from "../format";
-import { problemText, useAgain, useDayTurn, useDebounced, useList } from "../hooks";
+import { problemText, useAgain, useDayTurn, useDebounced, useList, useTypedText } from "../hooks";
 import { OpenDialog } from "../nav";
 import { useKept } from "../place";
-import { errorText, t } from "../strings";
-import { onlyChanged } from "../typed";
+import { errorText, lastLine, t } from "../strings";
+import { onlyChanged, same } from "../typed";
 import type {
   AgentCost,
   AgentLaunch,
@@ -28,7 +28,9 @@ import {
   ErrorLine,
   FaultLine,
   HeadAction,
+  LongText,
   Modal,
+  MoreButton,
   PageHint,
   Reading,
   SectionHead,
@@ -140,10 +142,19 @@ function StateLine({ state }: { state: AgentState }) {
         {p.stopped(formatMoment(state.stopped_at), state.stopped_by)}
       </p>
     );
+  const working = state.learn + state.draft + state.auto > 0;
   return (
-    <p className="muted num agent-state" role="status">
-      {p.working(state.learn, state.draft, state.auto)}
-    </p>
+    <>
+      <p className="muted num agent-state" role="status">
+        {p.working(state.learn, state.draft, state.auto)}
+      </p>
+      {/* Запуск «Работает», а отвечать нечем: раньше раздел об этом молчал (T62, круг 120). */}
+      {working && state.blocked && (
+        <p className="alert-line" role="status">
+          {p.silent} {errorText(state.blocked)}
+        </p>
+      )}
+    </>
   );
 }
 
@@ -511,7 +522,13 @@ function LaunchForm(props: {
   }
 
   return (
-    <Modal title={launch ? p.formEdit : p.formNew} onClose={props.onClose} wide sticky>
+    <Modal
+      title={launch ? p.formEdit : p.formNew}
+      onClose={props.onClose}
+      wide
+      sticky
+      unsaved={!same(body, opened)}
+    >
       <form className="form" onSubmit={save}>
         <label className="field">
           {p.name}
@@ -650,9 +667,9 @@ function LaunchForm(props: {
           <>
             <label className="field">
               {p.intro}
-              <input
-                type="text"
-                maxLength={200}
+              <LongText
+                line
+                limit={200}
                 value={intro}
                 onChange={(event) => setIntro(event.target.value)}
               />
@@ -793,9 +810,7 @@ function Runs({ todo }: { todo: boolean }) {
         })}
       </ul>
       {list.items.length < total && (
-        <button className="ghost more" type="button" disabled={list.busy} onClick={list.more}>
-          {list.busy ? t.loading : t.more}
-        </button>
+        <MoreButton busy={list.busy} failed={list.failed} onMore={list.more} />
       )}
       {!list.data && !list.error && <p className="muted loading">{t.loading}</p>}
     </>
@@ -852,7 +867,7 @@ function RunCard(props: { run: AgentRun; onReviewed: (run: AgentRun) => void }) 
       </header>
       <dl>
         <dt>{p.client}</dt>
-        <dd>{run.client_text}</dd>
+        <dd>{lastLine(run.client_text, run.client_kind ?? "")}</dd>
         <dt>{p.answer}</dt>
         <dd>{run.text || p.noAnswer}</dd>
         {run.status === "sent" && (
@@ -911,9 +926,9 @@ function RunCard(props: { run: AgentRun; onReviewed: (run: AgentRun) => void }) 
         <div className="agent-review">
           <label className="field">
             {p.reviewNote}
-            <input
-              type="text"
-              maxLength={300}
+            <LongText
+              line
+              limit={300}
               value={note}
               onChange={(event) => setNote(event.target.value)}
             />
@@ -973,12 +988,28 @@ function Learning() {
     return () => window.clearInterval(timer);
   }, [busy, refresh]);
 
+  const [changed, setChanged] = useState<Record<number, AgentLesson>>({});
   const list = useList<AgentLesson, LessonsPage>(
-    (offset) => getJson<LessonsPage>(`${API}/lessons`, { state, offset }),
+    async (offset) => {
+      const page = await getJson<LessonsPage>(`${API}/lessons`, { state, offset });
+      // Свежий список главнее: иначе своя старая правка закрыла бы решение другого человека.
+      if (offset === 0) setChanged({});
+      return page;
+    },
     state,
     turn,
   );
-  const [changed, setChanged] = useState<Record<number, AgentLesson>>({});
+  // Числа в отборе идут за решениями: «Ждут решения (3)» стояло и после третьего (T62, круг 121).
+  function decided(was: AgentLesson, next: AgentLesson) {
+    setChanged((value) => ({ ...value, [next.id]: next }));
+    setData((value) => {
+      if (!value || was.state === next.state) return value;
+      const { lessons } = value;
+      const left = Math.max((lessons[was.state] ?? 0) - 1, 0);
+      const more = (lessons[next.state] ?? 0) + 1;
+      return { ...value, lessons: { ...lessons, [was.state]: left, [next.state]: more } };
+    });
+  }
   const total = list.data?.total ?? 0;
   if (!data)
     return error ? (
@@ -1037,15 +1068,13 @@ function Learning() {
                 key={lesson.id}
                 lesson={lesson}
                 canEdit={data.can_edit}
-                onChange={(next) => setChanged((value) => ({ ...value, [next.id]: next }))}
+                onChange={(next) => decided(lesson, next)}
               />
             );
           })}
         </ul>
         {list.items.length < total && (
-          <button className="ghost more" type="button" disabled={list.busy} onClick={list.more}>
-            {list.busy ? t.loading : t.more}
-          </button>
+          <MoreButton busy={list.busy} failed={list.failed} onMore={list.more} />
         )}
         {!list.data && !list.error && <p className="muted loading">{t.loading}</p>}
       </section>
@@ -1133,8 +1162,8 @@ function LessonCard(props: {
   onChange: (lesson: AgentLesson) => void;
 }) {
   const { lesson } = props;
-  const [editing, setEditing] = useState(false);
-  const [text, setText] = useState(lesson.text);
+  const [text, setText] = useTypedText(`lesson:${lesson.id}`, lesson.text);
+  const [editing, setEditing] = useState(text !== lesson.text);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
 
@@ -1142,6 +1171,7 @@ function LessonCard(props: {
     setBusy(true);
     try {
       props.onChange(await postJson<AgentLesson>(`${API}/lessons/${lesson.id}`, body));
+      setText(null);
       setEditing(false);
       setError("");
     } catch (problem) {
@@ -1182,9 +1212,9 @@ function LessonCard(props: {
         <form className="form" onSubmit={submit}>
           <label className="field">
             {l.lessonText}
-            <textarea
+            <LongText
               rows={3}
-              maxLength={300}
+              limit={300}
               value={text}
               onChange={(event) => setText(event.target.value)}
               required
@@ -1195,7 +1225,10 @@ function LessonCard(props: {
               className="ghost compact"
               type="button"
               disabled={busy}
-              onClick={() => setEditing(false)}
+              onClick={() => {
+                setText(null);
+                setEditing(false);
+              }}
             >
               {l.cancel}
             </button>
@@ -1247,10 +1280,7 @@ function LessonCard(props: {
             className="ghost compact with-icon"
             type="button"
             disabled={busy}
-            onClick={() => {
-              setText(lesson.text);
-              setEditing(true);
-            }}
+            onClick={() => setEditing(true)}
           >
             <Pencil aria-hidden="true" />
             {l.edit}

@@ -3,6 +3,9 @@
 «пекарня багет» находила «Пекарня «Багет»» в «Клиентах», а в заказах, на складе
 и в «Сообщениях» — нет: там поиск сверял текст знак в знак."""
 
+import re
+from pathlib import Path
+
 import pytest
 from django.utils import timezone
 
@@ -11,15 +14,19 @@ from apps.agent.models import Run
 from apps.catalog import service as catalog
 from apps.catalog.models import PriceType, Product
 from apps.channels.models import Channel, Dialog, Message
+from apps.claims.models import Claim
 from apps.clients import dedup
 from apps.clients import service as clients
 from apps.clients.models import Client, Contact
+from apps.deals.models import Deal
 from apps.library import service as library
 from apps.library.models import LibraryFile
 from apps.orders.models import Order
 from apps.pricelists import service as pricelists
 from apps.pricelists.models import Industry
-from config.text import all_words
+from apps.prospects import service as prospects
+from apps.prospects.models import Criteria, Prospect
+from config.text import KEYS, all_words, other_layout
 
 from .conftest import do_login, post_json
 
@@ -124,6 +131,48 @@ def test_kazakh_name_is_found_by_russian_letters(client, base, path, text):
     assert (body["total"] if "total" in body else body["counts"]["pick"]) == 1
 
 
+# Круг 130 (D-356): набрали, не переключив раскладку. «,thtprf» — «березка», «Gtrfhyz» — «Пекарня».
+@pytest.mark.parametrize("path", LISTS)
+def test_text_typed_in_the_other_layout_finds_the_client(client, base, path):
+    def total(text):
+        body = client.get(f"{V1}{path}", {"q": text}).json()
+        return body["total"] if "total" in body else body["counts"]["pick"]
+
+    for text in (",thtprf", "Gtrfhyz", "gtrfhyz ,thtprf", "RFAT <th`prf"):
+        assert total(text) == 1, text
+    # Короткое слово не переводим: «yfy» стало бы «нан», а «gel» — «пуд». Другое имя не находится.
+    for text in ("rfa", "hjvfirf", "gtrfhyz hjvfirf"):
+        assert total(text) == 0, text
+
+
+def test_other_layout_reads_the_keys_of_the_keyboard():
+    assert other_layout("vfrf") == "мака"
+    assert other_layout("[kt,") == "хлеб"  # на латинице тут 2 буквы и 2 знака
+    assert other_layout("{KT< He;tq") == "хлеб ружей"
+    assert other_layout("Ифкн Сфддуифге") == "bary callebaut"
+    for kept in ("какао Barry", "8 700 123 45 67", "gel", "сок", "", "  "):
+        assert other_layout(kept) == "", kept
+
+
+def test_every_field_of_a_search_reads_the_other_layout(client, base, owner):
+    base.city, base.contact_person, base.manager_name = "Караганда", "Асель", "Динара"
+    base.save()
+    Contact.objects.create(client=base, phone="+77000000001", name="Снабжение", is_primary=True)
+    owner.first_name, owner.last_name = "Ерасыл", "Пробный"
+    owner.save()
+    Order.objects.filter(client=base).update(ship_to="склад Барыс")
+    found = lambda path, q: client.get(f"{V1}{path}", {"q": q}).json()["total"]  # noqa: E731
+    for text in ("rfhfufylf", "fctkm", "lbyfhf", "cyf,;tybt"):  # город, люди, менеджер, подпись
+        assert found("/clients", text) == 1, text
+    assert found("/orders/list", ",fhsc") == 1  # адрес доставки
+    assert found("/orders/list", "thfcsk ghj,ysq") == 2  # менеджер заказа
+    assert found("/clients", "fcnfyf") == 0  # «астана»
+    Dialog.objects.filter(client=base).update(title="Закуп сахара", phone="+77000000001")
+    for path, texts in (("/chat/dialogs", ("pfreg", "cyf,;tybt")), ("/agent/runs", ("pfreg",))):
+        for text in texts:  # имя диалога, подпись телефона
+            assert found(path, text) == 1, (path, text)
+
+
 def test_russian_name_is_found_by_kazakh_letters_and_city_and_contact_too(client, base):
     base.city, base.contact_person = "Қарағанды", "Әсел 100%_точно"
     base.save()
@@ -193,6 +242,45 @@ def test_product_is_found_by_russian_letters(db, text):
     sugar = goods("Қант мөлдір (25кг)", "П-1")
     goods("Мука высший сорт (50кг)", "П-2")
     assert [row.pk for row in catalog.search_products(text)[0]] == [sugar.pk]
+
+
+def test_claims_and_companies_are_found_in_the_other_layout(client, base, owner):
+    glaze = goods("Глазурь белая (5кг)", "П-1")
+    other = Client.objects.exclude(pk=base.pk).get()
+    for person, product in ((other, glaze), (base, None)):
+        deal = Deal.objects.create(client=person, title="Проба", owner=owner, funnel="claims",
+                                   stage="accepted", stage_at=timezone.now())  # fmt: skip
+        Claim.objects.create(deal=deal, product=product)
+    listed = lambda q: client.get(f"{V1}/claims", {"q": q, "view": "all"}).json()["total"]  # noqa: E731
+    assert (listed(""), listed("ukfpehm"), listed(",thtprf"), listed("hjvfirf")) == (2, 1, 1, 0)
+    criteria = Criteria.objects.create(name="Кафе")
+    made = {"criteria": criteria, "source": "2gis", "name_key": "колос", "name": "Колос"}
+    Prospect.objects.create(**made, source_ref="1", rubric="Пекарни", address="Абая, 10")
+    Prospect.objects.create(**made, source_ref="2", city="Астана")
+    seen = lambda q: prospects.listing(criteria.pk, q=q)[1]  # noqa: E731
+    for text, count in (("rjkjc", 2), ("gtrfhyb", 1), ("f,fz 10", 1), ("fcnfyf", 1), ("ibyf", 0)):
+        assert seen(text) == count, text
+
+
+def test_the_screen_and_the_server_read_the_same_keys():
+    screen = (Path(__file__).parents[2] / "web/src/format.ts").read_text(encoding="utf-8")
+    site = (Path(__file__).parents[2] / "site/public/shared/data.js").read_text(encoding="utf-8")
+    said = re.search(r'const LATIN = "(.+)";\nconst CYRILLIC = "(.+)";', screen)
+    shop = re.search(r"const LATIN = \"(.+)\", CYRILLIC = '(.+)';", site)
+    assert said.groups() == shop.groups() == KEYS
+    assert len(KEYS[0]) == len(KEYS[1]) == 33
+
+
+def test_product_and_file_are_found_in_the_other_layout(db):
+    glaze, savat = goods("Глазурь белая (5кг)", "П-1"), goods("Пудра нетающая Savat", "П-2")
+    ids = lambda text: [row.pk for row in catalog.search_products(text)[0]]  # noqa: E731
+    assert ids("ukfpehm") == [glaze.pk]
+    assert ids("ЫФМФЕ") == [savat.pk]  # и наоборот: латинское имя русскими буквами
+    assert ids("gel") == []
+    fields = {"name": "a.pdf", "path": "library/a.pdf", "size": 1}
+    wanted = LibraryFile.objects.create(**fields, title="Сертификат халяль", digest="1")
+    LibraryFile.objects.create(**fields, title="Прайс", digest="2")
+    assert [row.pk for row in library.search("[fkzkm cthnbabrfn")[0]] == [wanted.pk]
 
 
 def test_words_of_a_client_find_the_product_by_russian_letters(db):

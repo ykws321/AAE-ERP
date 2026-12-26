@@ -7,7 +7,7 @@
 """
 
 import math
-from decimal import Decimal
+from decimal import ROUND_HALF_UP, Decimal
 
 from django.db import IntegrityError, transaction
 from django.db.models import Count, Q
@@ -20,7 +20,7 @@ from apps.clients import service as clients
 from apps.deals import service as deals
 from apps.orders import service as orders
 from config.errors import ApiProblem
-from config.text import all_words, one_line, phone_like
+from config.text import all_words, either, one_line, phone_like
 
 from . import source
 from .models import Criteria, CriteriaVersion, Prospect
@@ -32,6 +32,7 @@ named(Prospect, "name", seen="clients")
 PAGE = 50
 MAX_TOUCH = 50  # компаний в 1 нажатии «Написать первым»
 MAX_TEXT = 1000
+SITE_MAX = 200  # адрес сайта в карточке клиента: длинный не режем, обрезанный не откроется
 NAME_MARK = "{название}"
 REASONS = ("city", "rubric", "rating", "reviews", "followers", "branches", "no_whatsapp")
 
@@ -42,8 +43,15 @@ def _need(user, action: str) -> None:
 
 
 def _words(text: str) -> list[str]:
-    return [part for part in (" ".join(item.split()) for item in str(text or "").split(","))
-            if part][:30]  # fmt: skip
+    parts = (" ".join(item.split()) for item in str(text or "").split(","))
+    return [part for part in parts if part]
+
+
+def _whole(text: str, limit: int) -> str:
+    """Текст критериев целиком. Срезанный список городов молча сужал поиск (D-352)."""
+    if len(text) > limit:
+        raise ApiProblem(422, "too_long")
+    return text
 
 
 # ---------- Критерии ----------
@@ -51,15 +59,15 @@ def _words(text: str) -> list[str]:
 
 def _clean_version(data: dict) -> dict:
     cities, rubrics = _words(data.get("cities")), _words(data.get("rubrics"))
-    clean = {"cities": ", ".join(cities)[:500], "rubrics": ", ".join(rubrics)[:500],
+    clean = {"cities": _whole(", ".join(cities), 500), "rubrics": _whole(", ".join(rubrics), 500),
              "need_whatsapp": bool(data.get("need_whatsapp", True)),
-             "note": " ".join(str(data.get("note") or "").split())[:300]}  # fmt: skip
+             "note": _whole(" ".join(str(data.get("note") or "").split()), 300)}  # fmt: skip
     rating = data.get("min_rating")
     if rating in (None, ""):
         clean["min_rating"] = None
     else:
         try:
-            clean["min_rating"] = Decimal(str(rating)).quantize(Decimal("0.1"))
+            clean["min_rating"] = Decimal(str(rating)).quantize(Decimal("0.1"), ROUND_HALF_UP)
         except ArithmeticError:
             raise ApiProblem(422, "bad_criteria") from None
         if not Decimal(0) <= clean["min_rating"] <= Decimal(5):
@@ -217,6 +225,12 @@ def import_file(user, criteria_id: int, name: str, data: bytes, *, city: str = "
 # ---------- Список и решения ----------
 
 
+def _like(text: str) -> Q:
+    """Компания по названию, городу, рубрике и адресу."""
+    found = clients.named(text) | Q(city__folded=text) | Q(city=clients.city_name(text) or None)
+    return found | all_words("rubric", text) | all_words("address", text)
+
+
 def listing(criteria_id: int, *, state: str = "", fit: str = "", q: str = "",
             offset: int = 0) -> tuple[list[Prospect], int]:  # fmt: skip
     rows = Prospect.objects.filter(criteria_id=criteria_id).select_related(
@@ -230,9 +244,7 @@ def listing(criteria_id: int, *, state: str = "", fit: str = "", q: str = "",
         rows = rows.filter(fit=False)
     text = one_line(q)
     if text:
-        found = clients.named(text) | Q(city__folded=text) | Q(city=clients.city_name(text) or None)
-        for field in ("rubric", "address"):
-            found |= all_words(field, text)
+        found = either(text, _like)
         # «@sweet.life» на карточке — имя в Instagram, в базе оно без знака «@».
         if handle := text.lstrip("@"):
             found |= Q(instagram__icontains=handle)
@@ -282,6 +294,15 @@ def touch_channels(user) -> list[dict]:
     return out
 
 
+def _card(row: Prospect) -> dict:
+    """Карточка клиента из найденной компании: всё, что источник о ней знает. Рубрика стояла только
+    в заметке, и клиент оставался без сегмента, а адрес и сайт терялись (T62, круг 115)."""
+    note = "Поиск компаний" + (f". Instagram: {row.instagram}" if row.instagram else "")
+    return {"name": row.name, "city": row.city, "email": row.email, "note": note,
+            "activity": row.rubric[:255], "address": row.address[:255],
+            "site": row.site if len(row.site) <= SITE_MAX else ""}  # fmt: skip
+
+
 def touch(user, ids: list[int], channel_id: int, text: str, *, request=None) -> dict:
     """Первое касание: карточка лида, сделка «Новый клиент» и 1 сообщение в очередь номера.
 
@@ -315,9 +336,7 @@ def touch(user, ids: list[int], channel_id: int, text: str, *, request=None) -> 
             mobile = clients.mobile_number(row.whatsapp or row.phone)
             with transaction.atomic():
                 client = clients.create_client(
-                    {"name": row.name, "city": row.city, "email": row.email,
-                     "note": f"Поиск компаний: {row.rubric}"[:500],
-                     "contacts": [{"phone": mobile}]},
+                    {**_card(row), "contacts": [{"phone": mobile}]},
                     actor=user, request=request,
                 )  # fmt: skip
                 deals.open_lead(client, owner=user, source="search")

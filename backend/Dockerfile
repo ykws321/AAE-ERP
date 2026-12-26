@@ -25,8 +25,9 @@ USER app
 
 EXPOSE 8000
 
-# При запуске контейнер применяет миграции, строит таблицы из сырого слоя 1С и стартует сервер.
+# При запуске контейнер применяет миграции, после восстановления из копии останавливает рассылки
+# (D-361), строит таблицы из сырого слоя 1С и стартует сервер.
 # Потоки: запрос, который ждёт модель ИИ, шлюз WhatsApp или медленный телефон, занимает 1 из 24
 # мест, а не 1 из 3. С 3 местами 3 черновика агента сразу останавливали CRM у всех (T62, D-241).
 # keep-alive 0: соединение с Caddy живёт 1 запрос. Иначе запись попадала бы в закрытое соединение.
-CMD ["sh", "-c", "python manage.py migrate --noinput && python manage.py rebuild_tables && exec gunicorn config.wsgi:application --bind 0.0.0.0:8000 --workers 3 --threads 8 --keep-alive 0 --timeout 120 --limit-request-line 8190 --access-logfile - --no-control-socket"]
+CMD ["sh", "-c", "python manage.py migrate --noinput && python manage.py after_restore && python manage.py rebuild_tables && exec gunicorn config.wsgi:application --bind 0.0.0.0:8000 --workers 3 --threads 8 --keep-alive 0 --timeout 120 --limit-request-line 8190 --access-logfile - --no-control-socket"]

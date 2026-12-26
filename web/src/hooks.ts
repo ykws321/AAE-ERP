@@ -7,7 +7,7 @@ import { today } from "./format";
 import { CardTurn } from "./nav";
 import { seenValue, useSeen } from "./place";
 import { errorText, t } from "./strings";
-import { typedNow } from "./typed";
+import { dropWork, keepWork, keptWork, typedNow } from "./typed";
 import type { ProductRef } from "./types";
 import type { Fault } from "./ui";
 
@@ -95,6 +95,19 @@ export function refusal(at: string, problem: unknown): NonNullable<Fault> {
 }
 
 // Повтор чтения по кнопке: ошибка уходит сразу, again в зависимостях эффекта читает заново.
+// Текст формы на странице, а не в окне: ушёл в другой раздел и вернулся — набранное на месте
+// (D-345). null — забыть набранное: записали или отменили.
+export function useTypedText(name: string, saved: string): [string, (text: string | null) => void] {
+  const [typed, setTyped] = useState<string | null>(() => keptWork<string>(name) ?? null);
+  function put(text: string | null) {
+    const next = text === saved ? null : text;
+    setTyped(next);
+    if (next === null) dropWork(name);
+    else keepWork(name, next, true);
+  }
+  return [typed ?? saved, put];
+}
+
 export function useAgain(setError: (text: string) => void): [number, () => void] {
   const [again, setAgain] = useState(0);
   const retry = () => {
@@ -194,7 +207,14 @@ export function useSize(key: string): [size: number, more: () => void] {
 }
 
 type Page<Item> = { total: number; items: Item[] };
-type Loaded<Item, Data> = { key: string; data: Data | null; items: Item[]; error: string };
+// failed — не пришла следующая страница: это говорит и кнопка под последней строкой.
+type Loaded<Item, Data> = {
+  key: string;
+  data: Data | null;
+  items: Item[];
+  error: string;
+  failed?: boolean;
+};
 
 // Читает список с начала до того места, до которого человек его раскрыл.
 async function readUpTo<Item, Data extends Page<Item>>(
@@ -255,7 +275,7 @@ export function useList<Item, Data extends Page<Item>>(
       })
       .catch((problem: unknown) => {
         if (mine !== ticket.current) return;
-        put({ data: null, items: [], ...before, key, error: problemText(problem) });
+        put({ data: null, items: [], ...before, key, error: problemText(problem), failed: false });
       });
   }, [key, round, turn]);
 
@@ -278,7 +298,7 @@ export function useList<Item, Data extends Page<Item>>(
             : await readUpTo<Item, Data>(loader.current, from.items.length + 1);
         if (mine === ticket.current) put({ key: from.key, ...next, error: "" });
       } catch (problem) {
-        if (mine === ticket.current) put({ ...from, error: problemText(problem) });
+        if (mine === ticket.current) put({ ...from, error: problemText(problem), failed: true });
       }
     }
     setAdding(false);
@@ -290,6 +310,7 @@ export function useList<Item, Data extends Page<Item>>(
     data: fresh?.data ?? null,
     items: fresh?.items ?? [],
     error: fresh?.error ?? "",
+    failed: fresh?.failed ?? false,
     busy: !fresh || adding,
     more: () => void more(),
     reload: () => setRound((value) => value + 1),
@@ -444,16 +465,14 @@ export const FILES_MS = 5 * 60_000;
 const FILES_EVENT = "aae-files";
 export const filesMoved = () => void window.dispatchEvent(new Event(FILES_EVENT));
 // asked — документы, которых ждут клиенты: просьба из заказа (D-310).
-export type FilesDue = { count: number; asked: number };
-const NO_FILES: FilesDue = { count: 0, asked: 0 };
+// bare — сертификаты и фото, у которых не указан товар (T62, круг 114).
+export type FilesDue = { count: number; asked: number; bare: number };
+const NO_FILES: FilesDue = { count: 0, asked: 0, bare: 0 };
 export function useFilesDue(has: boolean): FilesDue {
   const [due, setDue] = useState(NO_FILES);
   const load = useCallback(
     () =>
-      getJson<{ count: number; asked?: number }>("/api/v1/library/due").then((data) => ({
-        count: data.count,
-        asked: data.asked ?? 0,
-      })),
+      getJson<Partial<FilesDue>>("/api/v1/library/due").then((data) => ({ ...NO_FILES, ...data })),
     [],
   );
   useCounter(has, load, FILES_MS, setDue, FILES_EVENT);

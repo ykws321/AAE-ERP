@@ -44,6 +44,15 @@ describe("сетки бонусов (S59)", () => {
       people: [],
     });
     expect(ruleBody({ ...newRule("fixed"), amount: "" }).amount).toBe("0");
+    // Точка между разрядами: 25 миллионов, а не 25 (T62, круг 110). Процент остаётся дробью.
+    expect(ruleBody({ ...percent, threshold: "25.000.000", cap: "500.000" })).toMatchObject({
+      threshold: "25000000",
+      cap: "500000",
+    });
+    expect(ruleBody({ ...newRule("fixed"), amount: "5.000" }).amount).toBe("5000");
+    const sums = { ...newRule("steps"), value: "amount" as const, steps: ["5.000", "3 000"] };
+    expect(ruleBody(sums).steps).toEqual(["5000", "3000"]);
+    expect(ruleBody({ ...newRule("steps"), steps: ["2.500"] }).steps).toEqual(["2.500"]);
     expect("rate" in ruleBody(newRule("fixed"))).toBe(false);
   });
 

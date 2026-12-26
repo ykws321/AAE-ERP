@@ -61,7 +61,7 @@ test.each([
 
 test("«Каталог и прайс» в сообщении: закупочного типа в выборе нет", async () => {
   const { default: PriceWindow } = await import("./sections/PriceWindow");
-  const props = { onInsert: () => undefined, onClose: () => undefined };
+  const props = { dialogId: 1, onInsert: () => undefined, onClose: () => undefined };
   await show(PriceWindow, props, { cost_types: ["Приходная"] });
   const kinds = [...document.querySelectorAll("dialog select option")];
   expect(kinds.map((kind) => kind.textContent)).toEqual(["Оптовая"]);

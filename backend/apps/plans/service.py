@@ -1,7 +1,7 @@
 """Планы месяца (S53) и сетки бонусов (S59). Числа выполнения и бонус считает модуль reports."""
 
 from datetime import timedelta
-from decimal import Decimal, InvalidOperation
+from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 
 from django.db import transaction
 from django.db.models import Q
@@ -13,6 +13,7 @@ from apps.audit.service import named, record
 from apps.catalog import service as catalog
 from config.edits import need_seen
 from config.errors import ApiProblem
+from config.text import cents
 
 from .models import Grid, Line, Plan
 
@@ -47,7 +48,7 @@ def _person(user) -> str:
 
 def _number(value, high: Decimal, code: str) -> Decimal:
     try:
-        number = Decimal(str(value)).quantize(Decimal("0.01"))
+        number = Decimal(str(value)).quantize(Decimal("0.01"), ROUND_HALF_UP)
     except InvalidOperation, ValueError:
         raise ApiProblem(422, code) from None
     if not number.is_finite() or number < 0 or number > high:
@@ -55,17 +56,61 @@ def _number(value, high: Decimal, code: str) -> Decimal:
     return number
 
 
+def _rate(value) -> Decimal:
+    """Ставка бонуса в процентах, до 4 знаков: 0,125 % молча становилась 0,12 % (T62, круг 117)."""
+    short, rate = _number(value, Decimal(100), "bad_bonus"), Decimal(str(value))
+    if rate == short:
+        return short
+    if rate > 100 or rate != rate.quantize(Decimal("0.0001"), ROUND_HALF_UP):
+        raise ApiProblem(422, "bad_bonus")
+    return rate
+
+
+def _sum(value, high: Decimal, code: str) -> Decimal:
+    """Сумма в тенге: «500.000» — разряды с точкой, а не 500 (config.text.cents)."""
+    number = _number(value, high, code)
+    if not cents(Decimal(str(value))):
+        raise ApiProblem(422, code)
+    return number
+
+
+def _approved(plan) -> list[dict] | None:
+    if plan.approved_lines is None:
+        return None
+    return [{**line, "target": Decimal(line["target"])} for line in plan.approved_lines]
+
+
+def _kept(plan) -> tuple[set, set]:
+    """Люди и группы, которые в плане уже стоят или утверждены: ушедшего сотрудника и убранную
+    из 1С группу план помнит (T62)."""
+    lines = [_line(line) for line in plan.lines.all()] + (_approved(plan) or []) if plan else []
+    return ({line["owner_id"] for line in lines if line["owner_id"]},
+            {line["group"] for line in lines if line["group"]})  # fmt: skip
+
+
+def _in_force(plan) -> list[dict] | None:
+    """Утверждённые цели плана, пока правка РОП ждёт директора. Правки нет — None (D-346)."""
+    return _approved(plan) if plan and plan.status == Plan.Status.APPROVAL else None
+
+
 def targets(month) -> dict:
-    """Цели месяца для расчёта: статус, цели людей и цели групп. Плана нет — пустые цели."""
+    """Цели месяца для расчёта: статус, цели людей и цели групп. Плана нет — пустые цели.
+
+    Правка утверждённого плана ждёт директора: до его решения расчёт идёт по утверждённым целям,
+    статус — changed (D-346)."""
     plan = Plan.objects.filter(month=month).first()
-    people, groups = {}, {}
-    if plan:
-        for line in plan.lines.all():
-            if line.group:
-                groups[line.group] = line.target
-            else:
-                people.setdefault(line.owner_id, {})[line.metric] = line.target
-    return {"status": plan.status if plan else "none", "people": people, "groups": groups}
+    people, groups, status = {}, {}, plan.status if plan else "none"
+    lines = _in_force(plan)
+    if lines is not None:
+        status = "changed"
+    elif plan:
+        lines = [_line(line) for line in plan.lines.all()]
+    for line in lines or []:
+        if line["group"]:
+            groups[line["group"]] = line["target"]
+        else:
+            people.setdefault(line["owner_id"], {})[line["metric"]] = line["target"]
+    return {"status": status, "people": people, "groups": groups}
 
 
 def waiting():
@@ -97,9 +142,8 @@ def plan_view(user, month) -> dict:
     month = month_of(month)
     plan = Plan.objects.filter(month=month).select_related("updated_by", "approved_by").first()
     lines = list(plan.lines.all()) if plan else []
-    owners = {line.owner_id for line in lines if line.owner_id}
     status = plan.status if plan else "none"
-    people, groups = accounts.sellers(owners), catalog.group_names()
+    people, groups = accounts.sellers(_kept(plan)[0]), catalog.group_names()
     # Цели прошлого месяца — начало нового плана. Кто ушёл и какой группы нет, туда не идёт.
     now = {row["id"] for row in people}
     before = Line.objects.filter(plan__month=previous_month(month)).order_by("id")
@@ -107,6 +151,7 @@ def plan_view(user, month) -> dict:
         "month": month,
         "status": status,
         "lines": [_line(line) for line in lines],
+        "approved_lines": _in_force(plan),
         "before": [
             _line(line)
             for line in before
@@ -126,11 +171,9 @@ def plan_view(user, month) -> dict:
 def _clean_lines(items, month) -> list[dict]:
     if not isinstance(items, list) or len(items) > MAX_LINES:
         raise ApiProblem(422, "bad_line")
-    plan = Plan.objects.filter(month=month).first()
-    known = {line.owner_id for line in plan.lines.all()} if plan else set()
+    known, kept = _kept(Plan.objects.filter(month=month).first())
     people = {row["id"] for row in accounts.sellers(known)}
     # Группу переименовали или убрали в 1С: цель прошлого плана остаётся, и план записывается (T62).
-    kept = {line.group for line in plan.lines.all()} if plan else set()
     groups = set(catalog.group_names()) | kept
     found, seen = [], set()
     for item in items:
@@ -147,7 +190,7 @@ def _clean_lines(items, month) -> list[dict]:
         if key in seen:
             raise ApiProblem(422, "bad_line")
         seen.add(key)
-        target = _number(item.get("target"), MAX_TARGET, "bad_target")
+        target = _sum(item.get("target"), MAX_TARGET, "bad_target")
         if metric == Line.Metric.NEW and target != target.to_integral_value():
             raise ApiProblem(422, "bad_target")
         if target:  # пустая цель — нет цели
@@ -155,22 +198,47 @@ def _clean_lines(items, month) -> list[dict]:
     return found
 
 
+def _goals(lines) -> set[tuple]:
+    return {(line["owner_id"], line["group"], line["metric"], line["target"]) for line in lines}
+
+
+def _total(lines) -> str:
+    """Сумма целей людей: по ней план читают в журнале."""
+    found = (line["target"] for line in lines
+             if not line["group"] and line["metric"] == Line.Metric.SHIPPED)  # fmt: skip
+    return str(sum(found, Decimal("0.00")))
+
+
 def save_plan(user, month, items, *, request=None) -> dict:
     """РОП сохраняет план месяца. Любое изменение снова ждёт решения директора.
 
+    Те же цели план не меняют: утверждение остаётся. Вернул утверждённые цели — ждать нечего. План
+    без целей директора не ждёт: пока его никто не утверждал, он убирается (T62, круг 119).
     Право plans.edit проверяет маршрут API."""
     month = month_of(month)
     lines = _clean_lines(items, month)
     with transaction.atomic():
         plan, made = Plan.objects.select_for_update().get_or_create(month=month)
         need_seen(request, None if made else plan.updated_at)
+        before = [_line(line) for line in plan.lines.all()]
+        if not lines and (made or plan.approved_lines is not None):
+            raise ApiProblem(422, "plan_empty")
+        if not made and _goals(lines) == _goals(before):
+            return plan_view(user, month)
+        data = {"month": str(month), "total_was": _total(before), "total": _total(lines)}
+        if not lines:
+            record("plans.removed", actor=user, request=request, obj=plan, data=data)
+            plan.lines.all().delete()
+            plan.delete()
+            return plan_view(user, month)
         plan.lines.all().delete()
         Line.objects.bulk_create(Line(plan=plan, **line) for line in lines)
-        plan.status = Plan.Status.APPROVAL
-        plan.updated_by, plan.approved_by, plan.approved_at = user, None, None
+        back = _goals(lines) == _goals(_approved(plan) or [])
+        plan.status = Plan.Status.APPROVED if back else Plan.Status.APPROVAL
+        plan.updated_by = user
         plan.save()
     record("plans.saved", actor=user, request=request, obj=plan,
-           data={"month": str(month), "lines": len(lines)})  # fmt: skip
+           data={**data, "lines": len(lines)})  # fmt: skip
     return plan_view(user, month)
 
 
@@ -185,9 +253,13 @@ def approve(user, month, *, request=None) -> dict:
             raise ApiProblem(409, "bad_status")
         # Директор утверждает те цели, которые видит: РОП мог изменить план после открытия окна.
         need_seen(request, plan.updated_at)
+        lines = [_line(line) for line in plan.lines.all()]
         plan.status, plan.approved_by, plan.approved_at = Plan.Status.APPROVED, user, timezone.now()
-        plan.save(update_fields=["status", "approved_by", "approved_at", "updated_at"])
-    record("plans.approved", actor=user, request=request, obj=plan, data={"month": str(month)})
+        plan.approved_lines = [{**line, "target": str(line["target"])} for line in lines]
+        plan.save(update_fields=["status", "approved_by", "approved_at", "approved_lines",
+                                 "updated_at"])  # fmt: skip
+    record("plans.approved", actor=user, request=request, obj=plan,
+           data={"month": str(month), "total": _total(lines)})  # fmt: skip
     return plan_view(user, month)
 
 
@@ -238,7 +310,7 @@ def _rates(item: dict, staff: set[int]) -> dict[str, Decimal]:
     for key, value in rates.items():
         if not str(key).isdigit() or int(key) not in staff:
             raise _bad_rule()
-        found[str(int(key))] = _number(value, Decimal(100), "bad_bonus")
+        found[str(int(key))] = _rate(value)
     return found
 
 
@@ -258,23 +330,25 @@ def clean_rules(items) -> list[dict]:
                 "base": _pick(item, "base", BASES), "who": who,
                 "people": _people(item, who, staff),
                 "gate": _number(item.get("gate", 0), MAX_GATE, "bad_bonus"),
-                "cap": _number(item.get("cap", 0), MAX_AMOUNT, "bad_bonus")}  # fmt: skip
+                "cap": _sum(item.get("cap", 0), MAX_AMOUNT, "bad_bonus")}  # fmt: skip
         if kind == "percent":
             rule["scope"] = _pick(item, "scope", SCOPES)
-            rule["rate"] = _number(item.get("rate", 0), Decimal(100), "bad_bonus")
+            rule["rate"] = _rate(item.get("rate", 0))
             rule["rates"] = _rates(item, staff)
-            rule["threshold"] = _number(item.get("threshold", 0), MAX_TARGET, "bad_bonus")
+            rule["threshold"] = _sum(item.get("threshold", 0), MAX_TARGET, "bad_bonus")
         elif kind == "steps":
             rule["unit"] = _pick(item, "unit", UNITS)
             rule["value"] = _pick(item, "value", VALUES)
             steps = item.get("steps")
             if not isinstance(steps, list) or not 1 <= len(steps) <= MAX_STEPS:
                 raise _bad_rule()
-            high = Decimal(100) if rule["value"] == "percent" else MAX_AMOUNT
-            rule["steps"] = [_number(step, high, "bad_bonus") for step in steps]
+            share = rule["value"] == "percent"
+            rule["steps"] = [
+                _rate(step) if share else _sum(step, MAX_AMOUNT, "bad_bonus") for step in steps
+            ]
         else:
             rule["event"] = _pick(item, "event", EVENTS)
-            rule["amount"] = _number(item.get("amount", 0), MAX_AMOUNT, "bad_bonus")
+            rule["amount"] = _sum(item.get("amount", 0), MAX_AMOUNT, "bad_bonus")
         found.append(rule)
     return found
 
@@ -335,19 +409,39 @@ def _named(rows) -> set[int]:
     }
 
 
+def _own_rules(rules: list[dict], user) -> list[dict]:
+    """Правила, которые касаются человека: общие и те, где он назван. Личная ставка — только его:
+    чужие ставки менеджер видел под номерами сотрудников (T62, круг 117)."""
+    me = str(user.pk)
+    return [
+        {**rule, "people": [user.pk] if rule["who"] == "people" else [],
+         **({"rates": {key: rate for key, rate in rule["rates"].items() if key == me}}
+            if "rates" in rule else {})}
+        for rule in rules if rule["who"] != "people" or user.pk in rule["people"]
+    ]  # fmt: skip
+
+
 def grids(user) -> dict:
     """Сетки бонусов для окна «Сетки бонусов»: черновики, сетка в работе, архив; права человека.
-    Без права plans.view (менеджер) — только сетка в работе: черновики РОП ему не видны."""
+    Без права plans.view (менеджер) — только сетка в работе и свои правила в ней: черновики РОП и
+    чужие ставки ему не видны. Кто не правит сетки, получает имена только тех, кто назван."""
     rows = Grid.objects.select_related("updated_by", "activated_by")
     editor, starts = has_action(user, "plans.bonus"), has_action(user, "plans.rules")
-    if not has_action(user, "plans.view"):
+    whole = has_action(user, "plans.view")
+    if not whole:
         rows = rows.filter(status=Grid.Status.ACTIVE)
     waits = set(_to_start(user).values_list("pk", flat=True)) if starts else set()
+    found = [{**_grid_out(grid), "waits": grid.pk in waits} for grid in rows]
+    if not whole:
+        found = [{**grid, "rules": _own_rules(grid["rules"], user)} for grid in found]
+    named = _named(rows)
+    people = accounts.staff(named) if editor or whole else []
     return {
-        "grids": [{**_grid_out(grid), "waits": grid.pk in waits} for grid in rows],
-        "people": accounts.staff(_named(rows)) if editor else [],
+        "grids": found,
+        "people": people if editor else [one for one in people if one["id"] in named],
         "can_edit": editor,
         "can_activate": starts,
+        "own": not whole,
     }
 
 

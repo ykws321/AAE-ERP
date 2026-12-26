@@ -23,8 +23,11 @@ import {
   Empty,
   ErrorLine,
   FaultLine,
+  FilePick,
   HeadAction,
+  LongText,
   Modal,
+  MoreButton,
   NoteLine,
   Reading,
 } from "../ui";
@@ -210,9 +213,7 @@ export default function Prospects() {
             ))}
           </ul>
           {list.data && list.items.length < list.data.total && (
-            <button className="ghost more" type="button" disabled={list.busy} onClick={list.more}>
-              {list.busy ? t.loading : t.more}
-            </button>
+            <MoreButton busy={list.busy} failed={list.failed} onMore={list.more} />
           )}
           {/* Главный шаг стоит у края экрана, пока выбор есть: список длинный, кнопка вверху
               уезжала с глаз (T62, круг 77). */}
@@ -489,12 +490,17 @@ function CriteriaWindow(props: {
         <div className="pair">
           <label className="field">
             {p.cities}
-            <input maxLength={500} value={cities} onChange={(e) => setCities(e.target.value)} />
+            <LongText line limit={500} value={cities} onChange={(e) => setCities(e.target.value)} />
             <small className="form-hint">{p.citiesHint}</small>
           </label>
           <label className="field">
             {p.rubrics}
-            <input maxLength={500} value={rubrics} onChange={(e) => setRubrics(e.target.value)} />
+            <LongText
+              line
+              limit={500}
+              value={rubrics}
+              onChange={(e) => setRubrics(e.target.value)}
+            />
             <small className="form-hint">{p.rubricsHint}</small>
           </label>
         </div>
@@ -544,7 +550,7 @@ function CriteriaWindow(props: {
         </label>
         <label className="field">
           {p.note}
-          <input maxLength={300} value={note} onChange={(e) => setNote(e.target.value)} />
+          <LongText line limit={300} value={note} onChange={(e) => setNote(e.target.value)} />
         </label>
         <p className="form-hint">{p.versionHint}</p>
         {full?.history && full.history.length > 0 && (
@@ -625,12 +631,7 @@ function UploadWindow(props: { criteria: ProspectCriteria; onClose: () => void }
         <p className="form-hint">{p.uploadHint}</p>
         <label className="field">
           {p.file}
-          <input
-            type="file"
-            required
-            accept=".xlsx,.csv"
-            onChange={(e) => setFile(e.target.files?.[0] ?? null)}
-          />
+          <FilePick accept=".xlsx,.csv" required onPick={setFile} />
         </label>
         <label className="field">
           {p.fileCity}
@@ -641,7 +642,7 @@ function UploadWindow(props: { criteria: ProspectCriteria; onClose: () => void }
         {error && <ErrorLine text={error} />}
         <div className="actions">
           <button className="primary" type="submit" disabled={busy || !file}>
-            {p.uploadRun}
+            {busy ? t.sendingFile(1, 1) : p.uploadRun}
           </button>
         </div>
       </form>
@@ -694,10 +695,10 @@ function TouchWindow(props: {
         </label>
         <label className="field">
           {p.text}
-          <textarea
+          <LongText
             rows={5}
             required
-            maxLength={1000}
+            limit={1000}
             value={text}
             onChange={(e) => setText(e.target.value)}
           />

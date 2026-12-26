@@ -710,5 +710,16 @@ describe("агент замолчал сам", () => {
     await tiles({ ...counts, paused: 0, lessons: 0 });
     expect(at(r.agentPaused)).toBeUndefined();
     expect(at(r.agentLessons)).toBeUndefined();
+    // Круг 120: запуск «работает», а клиенты без ответа. Плитка называет причину.
+    expect(at(r.agentFailed)).toBeUndefined();
+    const quiet = { ...counts, paused: 0, lessons: 0, failed: 3 };
+    await tiles({ ...quiet, failed_reason: "agent_limit" });
+    expect(at(r.agentFailed)!.textContent).toContain(`3${r.agentFailedNotes.agent_limit}`);
+    await press(at(r.agentFailed));
+    expect(went).toHaveBeenLastCalledWith("agent", "journal");
+    for (const failed_reason of ["ai_down", undefined]) {
+      await tiles({ ...quiet, failed_reason });
+      expect(document.querySelector(".late")!.textContent).toBe(r.agentFailedNote);
+    }
   });
 });

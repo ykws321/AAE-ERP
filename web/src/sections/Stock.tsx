@@ -37,9 +37,16 @@ export default function Stock({ me }: { me: Me }) {
   const query = useDebounced(text.trim());
   const [data, setData] = useState<(OfView<StockQueue> & { query: string }) | null>(null);
   const [error, setError] = useState("");
+  // Заказы и образцы читают 2 запроса: ответ одного не гасит отказ другого (T62, круг 123).
+  const [samplesError, setSamplesError] = useState("");
   const [open, setOpen] = useState<number | null>(null);
   const [turn, setTurn] = useState(0);
   usePulse(() => setTurn((value) => value + 1));
+  const retry = () => {
+    setError("");
+    setSamplesError("");
+    setTurn((value) => value + 1);
+  };
   const ask = useRef(0);
   const issues = me.actions.includes("samples.issue");
   const wanted = sampleView(view);
@@ -97,8 +104,12 @@ export default function Stock({ me }: { me: Me }) {
     let active = true;
     const asked = wanted ?? "requested";
     getJson<SamplePage>(`${API}/samples`, { view: asked, limit: size })
-      .then((page) => active && setSamples({ ...page, view: asked }))
-      .catch((problem) => active && setError(problemText(problem)));
+      .then((page) => {
+        if (!active) return;
+        setSamples({ ...page, view: asked });
+        setSamplesError("");
+      })
+      .catch((problem) => active && setSamplesError(problemText(problem)));
     return () => {
       active = false;
     };
@@ -111,7 +122,7 @@ export default function Stock({ me }: { me: Me }) {
       <SectionHead
         hint={wanted ? s.sampleHints[wanted] : s.hints[view as (typeof VIEWS)[number]]}
       />
-      {wanted && !shownSamples && !error && <p className="muted loading">{t.loading}</p>}
+      {wanted && !shownSamples && !samplesError && <p className="muted loading">{t.loading}</p>}
       {wanted && shownSamples && shownSamples.items.length === 0 && (
         <Empty title={s.sampleEmpty[wanted]} />
       )}
@@ -128,6 +139,8 @@ export default function Stock({ me }: { me: Me }) {
           total={shownSamples.total}
           size={size}
           onMore={more}
+          error={samplesError}
+          onRetry={retry}
         />
       )}
       {openSample !== null && samples && (
@@ -150,7 +163,7 @@ export default function Stock({ me }: { me: Me }) {
           view={view}
           data={shownOrders}
           error={error}
-          retry={() => setTurn((value) => value + 1)}
+          retry={retry}
           onOpen={setOpen}
         >
           {shownOrders && (
@@ -159,11 +172,13 @@ export default function Stock({ me }: { me: Me }) {
               total={shownOrders.counts[view] ?? 0}
               size={size}
               onMore={more}
+              error={error}
+              onRetry={retry}
             />
           )}
         </StockOrders>
       )}
-      {wanted && error && <ErrorLine text={error} onRetry={() => setTurn((value) => value + 1)} />}
+      {wanted && samplesError && <ErrorLine text={samplesError} onRetry={retry} />}
       {open !== null && (
         <OrderWindow
           key={open}

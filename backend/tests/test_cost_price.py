@@ -79,7 +79,7 @@ def test_a_role_without_the_right_never_gets_the_cost(client, login, goods, role
     assert opened >= 5
 
 
-@pytest.mark.parametrize("role", [Role.SALES_HEAD, Role.PURCHASER])
+@pytest.mark.parametrize("role", [Role.DIRECTOR, Role.SALES_HEAD, Role.PURCHASER])
 def test_the_right_opens_the_cost_apart_from_sale_prices(client, login, goods, role):
     """Тип стоит отдельно: окно «Каталог и прайс» вставляет в сообщение только price_types."""
     login(role)
@@ -128,9 +128,32 @@ def test_the_cost_does_not_reach_the_site(client, login, goods):
 
 
 def test_the_agent_is_never_told_the_cost(goods):
-    """Цены карточки — список того, что агент вправе назвать клиенту (runner.allowed)."""
-    found = {row["товар"]: row["цены"] for row in catalog.match_products("халва", prices=True)}
-    assert found == {"Проба халва": {"Оптовая": 1000.0}, "Проба халва весовая": {}}
+    """Цена карточки — то, что агент вправе назвать клиенту. Закупочная туда не попадает, даже
+    если её тип успели выбрать в настройке агента или в условиях клиента."""
+
+    def told(kind):
+        rows = catalog.match_products("халва", price_type_id=goods[kind].pk)
+        return {row["товар"]: row.get("цена в тенге") for row in rows}
+
+    assert told("sale") == {"Проба халва": 1000.0, "Проба халва весовая": None}
+    for closed in ("cost", "unset"):
+        assert told(closed) == {"Проба халва": None, "Проба халва весовая": None}
+
+
+def test_a_foreign_or_bare_cost_is_not_named_either(client, login, goods):
+    """Экран объясняет, почему типа цен в валюте нет в выборе. Закупочный он не называет."""
+    PriceType.objects.create(onec_ref="usd", name="Импорт", currency="USD", use="sale")
+    PriceType.objects.create(onec_ref="fob", name="Поставщик FOB", currency="USD", use="cost")
+    PriceType.objects.create(
+        onec_ref="net", name="Себестоимость", currency="KZT", with_vat=False, use="cost"
+    )
+    login(Role.MANAGER)
+    setup = client.get(f"{API}/prices/setup").json()
+    assert [row["name"] for row in setup["price_types"]] == ["Импорт", "Оптовая"]
+    for path in ("/prices/setup", "/orders/setup"):
+        rows = client.get(f"{API}{path}").json()["foreign_types"]
+        assert [row["name"] for row in rows] == ["Импорт"], path
+    assert catalog.bare_types() == []
 
 
 def test_a_product_with_only_the_cost_has_no_price(goods):
@@ -166,7 +189,7 @@ def test_a_new_type_opens_only_with_a_clear_name(db, name, use):
     """Назначение ставит и миграция (старые записи), и обмен с 1С (новые)."""
     assert sync(name) == use
     PriceType.objects.update(use="")
-    import_module("apps.catalog.migrations.0009_price_type_use").mark(registry, None)
+    import_module("apps.catalog.migrations.0010_price_type_use").mark(registry, None)
     assert PriceType.objects.get().use == use
 
 

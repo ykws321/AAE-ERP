@@ -1,6 +1,6 @@
 """Маршрут раздела «Консоль платформы»: состояние резервных копий (T03, D-068)."""
 
-from datetime import datetime
+from datetime import date, datetime
 
 from ninja import Router, Schema
 
@@ -25,6 +25,7 @@ class BackupOut(Schema):
     last_ok_name: str
     size: int
     copies: int
+    oldest_on: date | None = None
     keep: int
     disk: DiskOut | None
 

@@ -45,6 +45,7 @@ class SetupOut(Schema):
     industries: list[IndustryOut]
     groups: list[GroupOut]
     price_types: list[PriceTypeOut]
+    foreign_types: list[PriceTypeOut]  # не в тенге: техкарта их не берёт (D-353)
     # Названия товаров из списков «вручную» и «убраны» для окна индустрии.
     names: dict[int, str]
     synced_at: datetime | None
@@ -140,12 +141,23 @@ class ProductOut(Schema):
     measure: str
 
 
+class PriceKindOut(Schema):
+    id: int
+    name: str
+
+
 class ClientOut(Schema):
     id: int
     name: str
     city: str
     activity: str
     industries: list[int]
+    # Тип цен из условий клиента: по нему CRM считает его заказ.
+    price_type: PriceKindOut | None = None
+
+
+class DialogTypeOut(Schema):
+    price_type: PriceKindOut | None
 
 
 class SendingOut(Schema):
@@ -262,6 +274,14 @@ def find_clients(request, q: str = ""):
     return service.find_clients(q)
 
 
+@router.get("/dialogs/{dialog_id}/type", response=DialogTypeOut)
+@require_section("prices")
+@require_action("prices.send")
+def dialog_type(request, dialog_id: int):
+    """Тип цен клиента этого диалога: прайс и цены в чате сверяются с его условиями."""
+    return {"price_type": service.dialog_price_type(request.user, dialog_id)}
+
+
 @router.get("/lists", response=list[ListOut])
 @require_section("prices")
 def lists(request):
@@ -329,6 +349,7 @@ class CardIn(Schema):
     sale_price: str = ""
     units_per_day: str = ""
     other_share: str = "0"
+    batch: int = 1
     extra_cost: str = "0"
     price_type_id: int | None = None
     lines: list[CardLineIn] = []
@@ -338,7 +359,8 @@ class CardLineOut(Schema):
     product_id: int
     name: str
     unit: str
-    qty: Decimal
+    qty: Decimal  # на весь рецепт
+    unit_qty: Decimal  # на 1 изделие
     price: Decimal | None
     cost: Decimal | None
     month_qty: Decimal
@@ -355,6 +377,7 @@ class CardOut(Schema):
     sale_price: Decimal
     units_per_day: Decimal
     other_share: Decimal
+    batch: int
     extra_cost: Decimal
     price_type_id: int | None
     price_type: str | None
@@ -362,6 +385,7 @@ class CardOut(Schema):
     lines: list[CardLineOut]
     missing: int
     unit_cost: Decimal
+    unit_extra: Decimal
     unit_other: Decimal
     unit_margin: Decimal
     margin_share: Decimal

@@ -271,7 +271,13 @@ test("«Закуп» ведёт в отчёт «Что закупить», да�
 
 // Маркетолог правит черновик, но не публикует: кнопки «Опубликовать» у него нет (круг 41).
 test.each([true, false])("агент сайта называет того, кто выпускает правку: %s", async (can) => {
-  const site = { version: null, unpublished: [], problems: [], schema: {}, draft: {} };
+  const site = {
+    version: null,
+    unpublished: [],
+    problems: [],
+    schema: {},
+    draft: { contacts: {} },
+  };
   answers = {
     [`${API}/site`]: { ...site, can_publish: can, can_settings: false },
     [`${API}/site/asks`]: [],
@@ -287,7 +293,13 @@ test.each([true, false])("агент сайта называет того, кт�
 
 // Экран держит последние команды и говорит об этом. Пока команд нет, говорить не о чем (круг 51).
 test.each([0, 1])("агент сайта называет предел списка только над командами: %s", async (count) => {
-  const site = { version: null, unpublished: [], problems: [], schema: {}, draft: {} };
+  const site = {
+    version: null,
+    unpublished: [],
+    problems: [],
+    schema: {},
+    draft: { contacts: {} },
+  };
   const ask = { id: 1, text: "Проба", say: "", changes: [], state: "", at: "", by: "" };
   answers = {
     [`${API}/site`]: { ...site, can_publish: true, can_settings: false },

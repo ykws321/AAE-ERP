@@ -28,6 +28,7 @@ class PriceOut(Schema):
     value: Decimal
     currency: str
     period: date
+    with_vat: bool
 
 
 class ProductRef(Schema):
@@ -66,6 +67,8 @@ class ProductOut(Schema):
 
 class SubstitutesIn(Schema):
     ids: list[int]
+    # Список, который видело окно: сервер меняет только разницу с ним (D-351).
+    was: list[int] | None = None
 
 
 def _ref(product) -> dict:
@@ -121,14 +124,14 @@ def list_products(
     stock = orders.stock_info() if visible else HIDDEN_STOCK
     reads = "documents" in sections_of(request.user)
     papers = library.quality_of([item.pk for item in items]) if reads else {}
-    sale = service.price_types()
+    sale = service.price_types(foreign=True)
     cost = service.cost_types() if has_action(request.user, "catalog.cost") else []
     shown = {row.pk for row in [*sale, *cost]}
     return {
         "total": total,
         "synced_at": service.synced_at(),
-        "price_types": [item.name for item in sale],
-        "cost_types": [item.name for item in cost],
+        "price_types": [item.label for item in sale],
+        "cost_types": [item.label for item in cost],
         **stock,
         "items": [
             {
@@ -154,7 +157,8 @@ def list_products(
                 ),
                 "prices": [
                     {
-                        "type": price.price_type.name,
+                        "type": price.price_type.label,
+                        "with_vat": price.price_type.with_vat,
                         "value": price.value,
                         "currency": price.currency,
                         "period": price.period,
@@ -172,8 +176,9 @@ def list_products(
 @require_section("products")
 @require_action("catalog.substitutes")
 def set_substitutes(request, product_id: int, body: SubstitutesIn):
-    """Замены товара (S35, D-141): список заменяет прежний целиком."""
-    found = service.set_substitutes(product_id, body.ids, actor=request.user, request=request)
+    """Замены товара (S35, D-141)."""
+    found = service.set_substitutes(product_id, body.ids, was=body.was, actor=request.user,
+                                    request=request)  # fmt: skip
     return [_ref(item) for item in found]
 
 

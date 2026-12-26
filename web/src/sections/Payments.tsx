@@ -10,7 +10,7 @@ import { t } from "../strings";
 import type { Me } from "../api";
 import { useKept } from "../place";
 import type { PayCheck, PayChecks } from "../types";
-import { Empty, ErrorLine, FaultLine, OnecLate, SectionHead } from "../ui";
+import { DayField, Empty, ErrorLine, FaultLine, LongText, OnecLate, SectionHead } from "../ui";
 import type { Fault } from "../ui";
 import ClientName from "./ClientName";
 import OrderName from "./OrderName";
@@ -103,18 +103,14 @@ export default function Payments(props: { me: Me }) {
       <OnecLate what="payments" />
       {scope === "day" && (
         <div className="pay-bar">
-          <label className="day-field">
-            <span>{p.day}</span>
-            <input
-              type="date"
-              value={day}
-              max={shiftDay(now, 1)}
-              onChange={(event) => {
-                const next = event.target.value;
-                if (next) setPicked(next === now ? "" : next);
-              }}
-            />
-          </label>
+          <DayField
+            label={p.day}
+            value={day}
+            max={shiftDay(now, 1)}
+            onChange={(next) => {
+              if (next) setPicked(next === now ? "" : next);
+            }}
+          />
           {counts && <p className="muted num">{p.counts(counts.new, counts.due, counts.paid)}</p>}
         </div>
       )}
@@ -146,8 +142,8 @@ function PayRow(props: {
 }) {
   const { row } = props;
   const [open, setOpen] = useState<"" | "paid" | "waiting">("");
-  const [until, setUntil] = useState(() => shiftDay(today(), 1));
-  const [note, setNote] = useState(row.note);
+  const [until, setUntil] = useState("");
+  const [note, setNote] = useState("");
   const [busy, setBusy] = useState(false);
   const box = useReveal<HTMLLIElement>(open);
 
@@ -156,6 +152,15 @@ function PayRow(props: {
     const done = await props.onSave(row, mark);
     setBusy(false);
     if (done) setOpen("");
+  }
+
+  // Обещанный день и заметка — те, что стоят в строке сейчас. Форма предлагала завтра, и правка
+  // заметки молча переносила обещание клиента (T62, круг 122).
+  function openWaiting() {
+    const promised = row.wait_until ?? "";
+    setUntil(promised >= today() ? promised : shiftDay(today(), 1));
+    setNote(row.note);
+    setOpen("waiting");
   }
 
   const who = whoText(row);
@@ -200,7 +205,7 @@ function PayRow(props: {
             className={open === "waiting" ? "primary compact" : "ghost compact"}
             disabled={busy}
             aria-expanded={open === "waiting"}
-            onClick={() => setOpen(open === "waiting" ? "" : "waiting")}
+            onClick={() => (open === "waiting" ? setOpen("") : openWaiting())}
           >
             {p.markWaiting}
           </button>
@@ -250,9 +255,9 @@ function PayRow(props: {
           </label>
           <label className="day-field pay-note">
             <span>{p.note}</span>
-            <input
-              type="text"
-              maxLength={NOTE_MAX}
+            <LongText
+              line
+              limit={NOTE_MAX}
               value={note}
               onChange={(event) => setNote(event.target.value)}
             />

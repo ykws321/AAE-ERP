@@ -16,7 +16,7 @@ import random
 import re
 from collections import Counter
 from datetime import datetime, time, timedelta
-from decimal import Decimal
+from decimal import ROUND_HALF_UP, Decimal
 
 from django.db import IntegrityError, transaction
 from django.db.models import Count, Max, Q
@@ -38,6 +38,7 @@ from apps.reports import service as reports
 from config import net
 from config.edits import need_seen
 from config.errors import ApiProblem
+from config.numbers import percent
 
 from .models import AutoMessage, AutoSent, Campaign, Chain, ChainRun, Recipient
 
@@ -316,7 +317,9 @@ def _fields(data: dict) -> dict:
     _known_fields(text, text_b)
     target = _target(data)
     channel = _channel(data.get("channel_id"))
-    subject = " ".join(str(data.get("subject") or "").split())[:MAX_SUBJECT]
+    subject = " ".join(str(data.get("subject") or "").split())
+    if len(subject) > MAX_SUBJECT:
+        raise ApiProblem(422, "too_long")
     # Письмо без темы попадает в спам чаще: у кампании с ящика тема обязательна (S75).
     if channel["kind"] == "email" and not subject:
         raise ApiProblem(422, "subject_required")
@@ -354,6 +357,8 @@ def launch(user, campaign_id: int, *, request=None) -> Campaign:
             raise ApiProblem(409, "campaign_stage")
         need_seen(request, campaign.updated_at)
         _known_fields(campaign.text, campaign.text_b)
+        if len(campaign.text) > MAX_TEXT:  # черновик системы с длинным названием товара
+            raise ApiProblem(422, "too_long")
         # Черновик мог лежать долго: его город, товар и группы проверяем заново.
         found = audience(_target(_target_of(campaign)), campaign.channel_id)["dialogs"]
         if not found:
@@ -461,6 +466,34 @@ def join_clients(source_id: int, target_id: int) -> None:
         kept = own[row.campaign_id]
         extra = kept if row.sent_at and not kept.sent_at else row
         extra.delete()
+
+
+def hold_after_restore() -> dict:
+    """База восстановлена из копии: кому уже написали после неё, CRM не знает (D-361).
+
+    Кампании стоят, автосообщения и цепочки выключены. Включит их человек: тогда они идут по новым
+    событиям. Шаги цепочек, срок которых пришёл, пропущены — они могли уйти до сбоя."""
+    now = timezone.now()
+    running = Campaign.objects.filter(status=Campaign.Status.RUNNING)
+    Recipient.objects.filter(campaign__in=running, state=Recipient.State.PENDING).update(
+        state=Recipient.State.SKIPPED, reason="stopped"
+    )
+    for run in ChainRun.objects.filter(state=ChainRun.State.RUNNING).select_related("chain"):
+        steps = run.chain.steps
+        while run.step < len(steps) and now >= run.started_at + timedelta(
+            days=steps[run.step]["day"]
+        ):
+            run.log.append({"step": run.step, "did": "skip", "at": now.isoformat(),
+                            "reason": "restored", "message": None})  # fmt: skip
+            run.step += 1
+        if run.step >= len(steps):
+            run.state, run.finished_at = ChainRun.State.DONE, now
+        run.save(update_fields=["step", "log", "state", "finished_at"])
+    return {
+        "campaigns": running.update(status=Campaign.Status.STOPPED, finished_at=now),
+        "autos": AutoMessage.objects.filter(enabled=True).update(enabled=False),
+        "chains": Chain.objects.filter(enabled=True).update(enabled=False),
+    }
 
 
 def _had_ad(client_id: int, now: datetime) -> bool:
@@ -580,10 +613,6 @@ def send_round(now: datetime | None = None) -> list[str]:
 # ---------- Списки и результат ----------
 
 
-def _share(part: int, whole: int) -> Decimal | None:
-    return (Decimal(part) * 100 / Decimal(whole)).quantize(Decimal("0.1")) if whole else None
-
-
 def _measure(sent: list, states: dict, replied: set, bought: dict) -> dict:
     """Метрики группы отправленных: доставка, прочтение, ответ, конверсия, выручка.
 
@@ -595,12 +624,14 @@ def _measure(sent: list, states: dict, replied: set, bought: dict) -> dict:
     revenue = sum((bought[client] for client in buyers), Decimal(0))
     return {
         "sent": len(sent),
-        "delivered": _share(len(delivered), len(sent)),
-        "read": _share(len(read), len(delivered)),
-        "replied": _share(sum(1 for row in delivered if row.dialog_id in replied), len(delivered)),
-        "conversion": _share(len(buyers), base),
+        "delivered": percent(len(delivered), len(sent)),
+        "read": percent(len(read), len(delivered)),
+        "replied": percent(sum(1 for row in delivered if row.dialog_id in replied), len(delivered)),
+        "conversion": percent(len(buyers), base),
         "revenue": revenue,
-        "revenue_per_message": (revenue / base).quantize(Decimal("0.01")) if base else None,
+        "revenue_per_message": (revenue / base).quantize(Decimal("0.01"), ROUND_HALF_UP)
+        if base
+        else None,
         "base": base,
     }
 
@@ -635,7 +666,7 @@ def results(campaign: Campaign) -> dict:
     control_bought = {}
     if control and campaign.started_at:
         control_bought = _bought({row.client_id: campaign.started_at for row in control})
-    control_conversion = _share(len(control_bought), len(control))
+    control_conversion = percent(len(control_bought), len(control))
     effect = None
     if total["conversion"] is not None and control_conversion is not None:
         effect = total["conversion"] - control_conversion
@@ -656,7 +687,7 @@ def results(campaign: Campaign) -> dict:
         "skipped": sum(1 for row in rows if row.state == Recipient.State.SKIPPED),
         "lost": len(taken) - len(sent),
         **total,
-        "unsubscribed": _share(sum(1 for row in sent if row.dialog_id in stopped), base),
+        "unsubscribed": percent(sum(1 for row in sent if row.dialog_id in stopped), base),
         "control_conversion": control_conversion,
         "effect": effect,
         "variants": variants,
@@ -1081,7 +1112,22 @@ def _price_text(client_id: int) -> str | None:
         lines.append("Рекомендуем:")
         lines += [f"• {row['name']} — {printing.money(row['price'], 'KZT')}"
                   for row in prices["recommended"]]  # fmt: skip
+    if not prices["with_vat"]:
+        lines.append("Цены без НДС.")
     return "\n".join(lines)
+
+
+def _news(template: str, fresh: list[dict]) -> str:
+    """Текст о новинках. Длинные названия не влезли в предел — короче становится список, а не
+    конец сообщения: он срезался молча, и клиент получил бы обрывок (D-352)."""
+    names = [item["name"] for item in fresh[:NEW_LIST]]
+    while True:
+        more = len(fresh) - len(names)
+        listed = ", ".join(names) + (f" и ещё {more}" if more else "")
+        text = template.replace("{товары}", listed)
+        if len(text) <= MAX_TEXT or len(names) == 1:
+            return text
+        names.pop()
 
 
 def event_round(now: datetime | None = None) -> list[str]:
@@ -1106,10 +1152,7 @@ def event_round(now: datetime | None = None) -> list[str]:
             fresh = catalog.new_products(max(row.enabled_at, last) if last else row.enabled_at, now)
             if not fresh:
                 continue
-            names = [item["name"] for item in fresh[:NEW_LIST]]
-            more = len(fresh) - len(names)
-            listed = ", ".join(names) + (f" и ещё {more}" if more else "")
-            name, text = f"Новинки {local:%d.%m.%Y}", row.text.replace("{товары}", listed)
+            name, text = f"Новинки {local:%d.%m.%Y}", _news(row.text, fresh)
         else:
             month = local.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
             if made.filter(created_at__gte=month).exists():
@@ -1119,7 +1162,7 @@ def event_round(now: datetime | None = None) -> list[str]:
         if channel_id is None:
             continue
         campaign = Campaign.objects.create(name=name, segment="active", channel_id=channel_id,
-                                           text=text[:MAX_TEXT], origin=row.kind)  # fmt: skip
+                                           text=text, origin=row.kind)  # fmt: skip
         # Время черновика — время обхода: по нему «1 в день» и «1 в месяц».
         Campaign.objects.filter(pk=campaign.pk).update(created_at=now)
         record("campaigns.event_draft", obj=campaign, data={"kind": row.kind})
@@ -1161,8 +1204,10 @@ def _chain_action(raw, *, nested: bool) -> dict:
     if not isinstance(raw, dict) or raw.get("do") not in CHAIN_ACTIONS:
         raise ApiProblem(422, "bad_steps")
     text = str(raw.get("text") or "").strip()
-    if not text or len(text) > MAX_TEXT:
+    if not text:
         raise ApiProblem(422, "bad_steps")
+    if len(text) > (deals.TASK_MAX if raw["do"] == "task" else MAX_TEXT):
+        raise ApiProblem(422, "too_long")
     action = {"do": raw["do"], "text": text}
     if raw["do"] == "task":
         if raw.get("to", "owner") not in CHAIN_TO:

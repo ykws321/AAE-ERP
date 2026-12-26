@@ -5,15 +5,26 @@ from datetime import date, timedelta
 from django.core.exceptions import ValidationError
 from django.core.validators import validate_email
 from django.db import transaction
-from django.db.models import Case, Exists, OuterRef, Q, When
+from django.db.models import Case, Exists, F, OuterRef, Q, When
 from django.utils import timezone
 
 from apps.accounts import service as accounts
 from apps.accounts.permissions import has_action
 from apps.audit.service import marked, named, record
 from apps.jobs import service as jobs
+from config.clock import read_day
+from config.edits import merged
 from config.errors import ApiProblem
-from config.text import all_words, alphabet, ascii_digits, fold, number_text, one_line, phone_like
+from config.text import (
+    all_words,
+    alphabet,
+    ascii_digits,
+    either,
+    fold,
+    number_text,
+    one_line,
+    phone_like,
+)
 
 from . import dedup, importer
 from .models import (
@@ -169,6 +180,14 @@ def signed(text: str) -> Exists:
 PICK_ROWS = 8
 
 
+def _like(text: str) -> Q:
+    """Клиент по названию, людям карточки, городу и менеджеру."""
+    found = named(text) | all_words("contact_person", text) | Q(city__folded=text)
+    found |= Q(city=city_name(text) or None)
+    # «Это Айна, директор»: подпись стоит у телефона, а не в карточке (T62, круг 100).
+    return found | all_words("manager_name", text) | all_words("contacts__name", text)
+
+
 def search_clients(
     query: str = "",
     *,
@@ -201,10 +220,7 @@ def search_clients(
     text = one_line(query)
     if text:
         digits = ascii_digits(text)
-        condition = named(text) | all_words("contact_person", text) | Q(city__folded=text)
-        condition |= Q(city=city_name(text) or None)
-        # «Это Айна, директор»: подпись стоит у телефона, а не в карточке (T62, круг 100).
-        condition |= all_words("manager_name", text) | all_words("contacts__name", text)
+        condition = either(text, _like)
         if "@" in text:
             condition |= Q(email__icontains=text)
         phone = phone_like("contacts__phone", text)
@@ -367,10 +383,7 @@ def _clean_card(data: dict) -> dict:
             continue
         value = data[name]
         if name == "next_contact_on":
-            try:
-                clean[name] = date.fromisoformat(value) if value else None
-            except TypeError, ValueError:
-                raise ApiProblem(422, "bad_date") from None
+            clean[name] = read_day(value) if value else None
             continue
         text = str(value or "")
         text = text.strip() if name == "note" else one_line(text)
@@ -467,6 +480,28 @@ def create_client(data: dict, *, actor, request=None) -> Client:
     return _after_change(client.pk, actor=actor, request=request)
 
 
+def _join_phones(client: Client, phones: list[dict], was: list[dict] | None) -> list[dict]:
+    """Телефоны после правки формы. Коллега или слияние карточек добавили телефон, пока форма
+    была открыта: он остаётся, как и чужая подпись и выбор основного (D-351)."""
+    if was is None:
+        return phones
+    have = {contact.phone: contact for contact in client.contacts.all()}
+    mine = {item["phone"]: item for item in phones}
+    seen = {item["phone"]: item["name"] for item in was}
+    keep = merged(have, mine, seen)
+    main = next((phone for phone, contact in have.items() if contact.is_primary), None)
+    # Первый телефон в форме тот же, что при открытии (или его не было): основной не меняли.
+    if main in keep and (not was or keep[0] == was[0]["phone"]):
+        keep.sort(key=lambda phone: phone != main)
+    found = []
+    for phone in keep:
+        contact, item = have.get(phone), mine.get(phone)
+        if contact and (item is None or item["name"] == seen.get(phone)):
+            item = {"phone": phone, "kind": contact.kind, "name": contact.name}
+        found.append(item)
+    return found
+
+
 def update_client(client_id: int, data: dict, *, actor, request=None) -> Client:
     """Правка карточки. В запросе только те поля, которые человек меняет."""
     clean = _clean_card(data)
@@ -477,7 +512,10 @@ def update_client(client_id: int, data: dict, *, actor, request=None) -> Client:
             raise ApiProblem(404, "not_found")
         phones = None
         if data.get("contacts") is not None:
-            phones = _clean_phones(data["contacts"], clean.get("city", client.city))
+            city = clean.get("city", client.city)
+            was = data.get("contacts_was")
+            phones = _join_phones(client, _clean_phones(data["contacts"], city),
+                                  None if was is None else _clean_phones(was, city))  # fmt: skip
         _check_free(clean, phones, client.pk)
         changed = [name for name, value in clean.items() if getattr(client, name) != value]
         replaced = "manager_name" in changed and bool(client.manager_name)
@@ -518,6 +556,37 @@ def update_client(client_id: int, data: dict, *, actor, request=None) -> Client:
     if KEY_FIELDS & set(changed) or added or removed:
         return _after_change(client_id, actor=actor, request=request)
     return get_client(client_id)
+
+
+def learn_activity(client_id: int, text: str, *, was: str = "", actor=None, request=None) -> None:
+    """Чем занимается клиент: ответ из сделки встаёт в карточку, и клиент попадает в сегмент (T62).
+
+    Меняем пустое поле и прежний ответ was. Другое слово в карточке написал человек: оно остаётся.
+    """
+    if not text:
+        return
+    with transaction.atomic():
+        card = Client.objects.select_for_update().filter(pk=client_id).first()
+        if card is None or card.activity not in ("", was):
+            return
+        card.activity = text
+        card.save(update_fields=["activity", "updated_at"])
+        record("clients.updated", actor=actor, request=request, obj=card,
+               data={"fields": ["activity"], "phones_added": 0, "phones_removed": 0})  # fmt: skip
+
+
+def unfilled(owner: int | None, *, limit: int, offset: int) -> tuple[list[Client], int]:
+    """Карточки без города или деятельности: без них клиента нет ни в сегменте, ни в регионе (T62).
+
+    owner — только клиенты этого менеджера, None — все. Кто отказался, тех не заполняем.
+    Первым стоит тот, с кем говорили недавно: его помнят."""
+    rows = Client.objects.filter(Q(city="") | Q(activity="")).exclude(status=Client.Status.REFUSED)
+    if owner is not None:
+        rows = rows.filter(pk__in=managed_ids(owner))
+    page = rows.prefetch_related("contacts").order_by(
+        F("last_contact_on").desc(nulls_last=True), "-pk"
+    )
+    return list(page[offset : offset + limit]), rows.count()
 
 
 def append_note(client_id: int, line: str, *, actor, request=None) -> Client:

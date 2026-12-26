@@ -3,6 +3,7 @@ import { formatDate, formatMoment } from "./format";
 import { money } from "./orders";
 import { t } from "./strings";
 import type { OnecPay, PayCheck } from "./types";
+import { moneyOf } from "./prices";
 
 const p = t.payments;
 
@@ -61,7 +62,7 @@ export function onecText(row: PayCheck): string {
 // Оплата 1С в окне заказа (T35): «№ 00000000001 от 07.12.2026 · 62 000 ₸ · Банк».
 export function onecPayText(pay: OnecPay): string {
   const kind = t.reports.payKinds[pay.kind] ?? pay.kind;
-  return p.onecPay(pay.number, formatDate(pay.day), money(pay.total), kind);
+  return p.onecPay(pay.number, formatDate(pay.day), moneyOf(pay.total, pay.currency), kind);
 }
 
 // Напоминание раз в час (T32): «Скрыть» убирает полосу на час. Время скрытия помнит браузер.

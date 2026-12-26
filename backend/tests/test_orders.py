@@ -287,6 +287,7 @@ def test_terms_decide_which_order_needs_approval(client, people, kinds, shop, ca
         ({"deferral_days": 181}, "bad_deferral"),
         ({"credit_limit": "-1"}, "bad_credit_limit"),
         ({"credit_limit": "1.005"}, "bad_credit_limit"),
+        ({"credit_limit": "500.000"}, "bad_credit_limit"),  # 500 тысяч, а не 500 ₸
         ({"credit_limit": "много"}, "bad_credit_limit"),
         ({"docs": "maybe"}, "bad_docs"),
     ):
@@ -515,6 +516,8 @@ def test_prepaid_order_goes_documents_payment_shipment_and_closes(client, people
     order = confirmed(client, people, kinds, shop, cafe)
     number = order["id"]
     # Копия заказа клиенту для подтверждения: этап не меняется.
+    long = post_json(client, f"{API}/{number}/send", {"caption": "я" * 1001})
+    assert (long.status_code, long.json()) == (422, {"error": "too_long"})
     copy = post_json(client, f"{API}/{number}/send", {"caption": "Ваш заказ"}).json()
     assert copy["stage"] == "reserve" and copy["files"][0]["kind"] == "order"
     message = Message.objects.get(kind="file")

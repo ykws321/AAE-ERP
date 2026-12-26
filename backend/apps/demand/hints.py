@@ -156,10 +156,7 @@ def decide_pair(user, pair_id: int, *, accept: bool, request=None) -> None:
             raise ApiProblem(409, "pair_decided")
         if accept and row.kind == Pair.Kind.SWAP:
             catalog.lock_products([row.product_id])
-            known = [
-                item.pk for item in catalog.substitutes([row.product_id]).get(row.product_id, [])
-            ]
-            catalog.set_substitutes(row.product_id, [*known, row.other_id], actor=user,
+            catalog.set_substitutes(row.product_id, [row.other_id], was=[], actor=user,
                                     request=request)  # fmt: skip
         row.state = Pair.State.ACCEPTED if accept else Pair.State.REJECTED
         row.decided_at, row.decided_by = timezone.now(), user
@@ -181,9 +178,8 @@ def reopen_pair(user, pair_id: int, *, request=None) -> None:
         need_undo(user, row.decided_by_id, row.decided_at)
         if row.state == Pair.State.ACCEPTED and row.kind == Pair.Kind.SWAP:
             catalog.lock_products([row.product_id])
-            known = catalog.substitutes([row.product_id]).get(row.product_id, [])
-            left = [item.pk for item in known if item.pk != row.other_id]
-            catalog.set_substitutes(row.product_id, left, actor=user, request=request)
+            catalog.set_substitutes(row.product_id, [], was=[row.other_id], actor=user,
+                                    request=request)  # fmt: skip
         row.state, row.decided_at, row.decided_by = Pair.State.NEW, None, None
         row.save(update_fields=["state", "decided_at", "decided_by"])
     record("demand.pair_reopened", actor=user, request=request, obj=row,
