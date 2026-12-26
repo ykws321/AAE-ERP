@@ -120,6 +120,7 @@ def state(user) -> dict:
         "key_set": bool(vault.get("site_key")),
         "price_type_id": site.price_type_id,
         "price_types": [{"id": row.pk, "name": row.name} for row in catalog.price_types()],
+        "foreign_types": catalog.foreign_types(),
         "draft": draft,
         "problems": problems,
         "unpublished": content.changed_parts(published.content, draft) if published else [],

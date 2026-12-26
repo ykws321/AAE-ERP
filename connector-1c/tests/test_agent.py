@@ -123,6 +123,15 @@ class ReadTest(unittest.TestCase):
         everything = [*(entity for entity, *_ in agent.ENTITIES), "Catalog_Склады"]
         self.assertEqual((done, windows), (everything, {}))
 
+    def test_documents_come_with_their_currency_and_rate(self):
+        """Без курса CRM приняла бы рубли поставщика за тенге (D-353)."""
+        need = {"ВалютаДокумента_Key", "КурсВзаиморасчетов", "КратностьВзаиморасчетов"}
+        docs = {entity: set(fields) for entity, _, _, fields, _ in agent.ENTITIES
+                if "Товаров" in entity}  # fmt: skip
+        self.assertEqual(len(docs), 3)  # реализация, возврат, поступление
+        for entity, fields in docs.items():
+            self.assertLessEqual(need, fields, entity)
+
     def test_register_key_joins_its_fields(self):
         item = {"Организация_Key": "o", "Номенклатура_Key": "n", "ТипЦен_Key": "t", "Цена": 1}
         prices = dict((entity, keys) for entity, _, keys, *_ in agent.ENTITIES)

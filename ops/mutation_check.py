@@ -1731,6 +1731,21 @@ MUTATIONS = [
     ),
     (
         "apps/ledger/service.py",
+        "    return rate / times if rate > 0 and times > 0 else None",
+        "    return rate / times if rate > 0 and times > 0 else Decimal(1)",
+    ),
+    (
+        "apps/ledger/service.py",
+        "            amount = _tenge(_net(line, included), rate)",
+        "            amount = _net(line, included)",
+    ),
+    (
+        "apps/catalog/service.py",
+        "price.price_type.is_active and in_tenge(price):",
+        "price.price_type.is_active:",
+    ),
+    (
+        "apps/ledger/service.py",
         "            products = catalog.ids_by_ref(base)\n",
         "            products = catalog.ids_by_ref()\n",
     ),

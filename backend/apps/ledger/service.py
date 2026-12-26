@@ -25,6 +25,7 @@ from django.utils import timezone
 from apps.audit.service import named
 from apps.catalog import service as catalog
 from apps.clients import service as clients
+from apps.printing import service as printing
 from config.bases import Base
 from config.errors import ApiProblem
 from config.undo import need_undo
@@ -75,6 +76,8 @@ SALE_LINES = "AccumulationRegister_РеализацияТМЗ"
 RETURNS = "Document_ВозвратТоваровОтПокупателя"
 PURCHASES = "Document_ПоступлениеТоваровУслуг"
 CURRENCIES = "Catalog_Валюты"
+TENGE = ("398", "")  # пусто — 1С валюту не указала
+UNKNOWN = "?"  # валюта указана, а в справочнике CRM её нет: за тенге не выдаём
 # Оплаты покупателей (T10, D-167): документ 1С → вид оплаты и поле текста назначения.
 PAYMENTS = {
     "Document_ПлатежноеПоручениеВходящее": (Payment.Kind.BANK, "НазначениеПлатежа"),
@@ -106,6 +109,28 @@ def _day(text: str) -> date:
 def _live(item: dict) -> bool:
     """Документ считается: проведён, не помечен на удаление, дата есть."""
     return bool(item.get("Posted") and item.get("Date")) and not item.get("DeletionMark")
+
+
+def _codes(payloads) -> dict[str, str]:
+    """Код классификатора каждой валюты 1С: 398 — тенге."""
+    return {item["Ref_Key"]: str(item.get("Code") or "")[:3] for item in payloads(CURRENCIES)}
+
+
+def _currency(item: dict, codes: dict[str, str]) -> str:
+    ref = item.get("ВалютаДокумента_Key") or EMPTY
+    return "" if ref == EMPTY else codes.get(ref) or UNKNOWN
+
+
+def _rate(item: dict, codes: dict[str, str]) -> Decimal | None:
+    """Сколько тенге стоит единица валюты документа: курс из самого документа (D-353).
+
+    Документ в тенге — 1, даже если договор в валюте: курс тогда относится к договору.
+    Валюта есть, а курса нет — None: сумма в тенге неизвестна."""
+    if _currency(item, codes) in TENGE:
+        return Decimal(1)
+    rate = Decimal(str(item.get("КурсВзаиморасчетов") or 0))
+    times = Decimal(str(item.get("КратностьВзаиморасчетов") or 1))
+    return rate / times if rate > 0 and times > 0 else None
 
 
 def _net(line: dict, included: bool) -> Decimal:
@@ -158,6 +183,7 @@ def _line_number(record: dict) -> int:
 
 def _sales(payloads, parties, products) -> dict[str, tuple[dict, list[dict]]]:
     """Реализации: шапка проведённого документа и строки регистра «Реализация ТМЗ»."""
+    codes = _codes(payloads)
     heads = {item["Ref_Key"]: item for item in payloads(SALES) if _live(item)}
     found: dict[str, tuple[dict, list[dict]]] = {}
     lines = defaultdict(list)
@@ -172,24 +198,31 @@ def _sales(payloads, parties, products) -> dict[str, tuple[dict, list[dict]]]:
                  "revenue": _money(record.get("Сумма")) - _money(record.get("НДС")),
                  "vat": _money(record.get("НДС")), "cost": _money(record.get("Стоимость"))}
                 for record in sorted(lines[ref], key=_line_number)]  # fmt: skip
-        found[ref] = (_head(item, Sale.Kind.SALE, parties), rows)
+        rate = _rate(item, codes)
+        head = _head(item, Sale.Kind.SALE, parties, rate)
+        if rate is None:  # курса нет, а регистр 1С ведёт в тенге: сумма — из него, не ноль
+            head["total"] = sum((row["revenue"] + row["vat"] for row in rows), ZERO)
+        found[ref] = (head, rows)
     return found
 
 
 def _returns(payloads, parties, products) -> dict[str, tuple[dict, list[dict]]]:
     """Возвраты от покупателя: строки документа со знаком минус, себестоимость — из строки."""
+    codes = _codes(payloads)
     found = {}
     for item in payloads(RETURNS):
         if not _live(item):
             continue
-        included = bool(item.get("СуммаВключаетНДС"))
+        included, rate = bool(item.get("СуммаВключаетНДС")), _rate(item, codes)
         rows = [{"line": int(line["LineNumber"]),
                  "product_ref": line.get("Номенклатура_Key") or EMPTY,
                  "product_id": products.get(line.get("Номенклатура_Key")),
-                 "quantity": -_qty(line.get("Количество")), "revenue": -_net(line, included),
-                 "vat": -_money(line.get("СуммаНДС")), "cost": -_money(line.get("Себестоимость"))}
+                 "quantity": -_qty(line.get("Количество")),
+                 "revenue": -_tenge(_net(line, included), rate),
+                 "vat": -_tenge(_money(line.get("СуммаНДС")), rate),
+                 "cost": -_money(line.get("Себестоимость"))}
                 for line in item.get("Товары") or []]  # fmt: skip
-        head = {**_head(item, Sale.Kind.RETURN, parties), "sale_ref": _returned_sale(item)}
+        head = {**_head(item, Sale.Kind.RETURN, parties, rate), "sale_ref": _returned_sale(item)}
         found[item["Ref_Key"]] = (head, rows)
     return found
 
@@ -203,10 +236,14 @@ def _returned_sale(item: dict) -> str:
     return ""
 
 
-def _head(item: dict, kind: str, parties: dict) -> dict:
+def _tenge(amount: Decimal, rate: Decimal | None) -> Decimal:
+    return _money(amount * rate) if rate is not None else ZERO
+
+
+def _head(item: dict, kind: str, parties: dict, rate: Decimal | None) -> dict:
     return {"kind": kind, "number": str(item.get("Number") or "")[:40], "day": _day(item["Date"]),
             "counterparty_id": parties.get(item.get("Контрагент_Key")),
-            "total": _money(item.get("СуммаДокумента"))}  # fmt: skip
+            "total": _tenge(_money(item.get("СуммаДокумента")), rate)}  # fmt: skip
 
 
 def _store(model, line_model, owner: str, docs: dict, base: str) -> int:
@@ -234,21 +271,24 @@ def _store(model, line_model, owner: str, docs: dict, base: str) -> int:
 
 
 def _purchases(payloads, parties, products) -> dict[str, tuple[dict, list[dict]]]:
-    """Поступления от поставщиков: цена закупки без НДС за единицу."""
+    """Поступления от поставщиков: цена закупки без НДС за единицу, в тенге."""
+    codes = _codes(payloads)
     found = {}
     for item in payloads(PURCHASES):
         if not _live(item):
             continue
-        included = bool(item.get("СуммаВключаетНДС"))
+        included, rate = bool(item.get("СуммаВключаетНДС")), _rate(item, codes)
         rows = []
-        for line in item.get("Товары") or []:
-            quantity, amount = _qty(line.get("Количество")), _net(line, included)
+        # Курса нет: рубли за тенге не выдаём, прежняя цена закупки товара остаётся последней.
+        for line in (item.get("Товары") or []) if rate is not None else []:
+            quantity = _qty(line.get("Количество"))
+            amount = _tenge(_net(line, included), rate)
             rows.append({"line": int(line["LineNumber"]),
                          "product_ref": line.get("Номенклатура_Key") or EMPTY,
                          "product_id": products.get(line.get("Номенклатура_Key")),
                          "quantity": quantity, "amount": amount,
                          "price": _money(amount / quantity) if quantity else ZERO})  # fmt: skip
-        head = _head(item, "", parties)
+        head = _head(item, "", parties, rate)
         head.pop("kind")
         head["supplier_id"] = head.pop("counterparty_id")
         found[item["Ref_Key"]] = (head, rows)
@@ -277,7 +317,7 @@ def _paid_sales(item: dict) -> list[dict]:
 def _payments(payloads, parties) -> dict[str, dict]:
     """Оплаты покупателей: проведённый документ с видом операции «Оплата покупателя».
     Возврат денег покупателю и прочие поступления — не оплата."""
-    codes = {item["Ref_Key"]: str(item.get("Code") or "")[:3] for item in payloads(CURRENCIES)}
+    codes = _codes(payloads)
     found = {}
     for entity, (kind, text_field) in PAYMENTS.items():
         for item in payloads(entity):
@@ -288,7 +328,7 @@ def _payments(payloads, parties) -> dict[str, dict]:
                 "kind": kind, "number": str(item.get("Number") or "")[:40],
                 "day": _day(item["Date"]), "counterparty_id": parties.get(_payer(item)),
                 "total": _money(item.get("СуммаДокумента")),
-                "currency": codes.get(item.get("ВалютаДокумента_Key"), ""),
+                "currency": _currency(item, codes),
                 "purpose": " ".join(purpose.split())[:500], "sales": _paid_sales(item),
             }  # fmt: skip
     return found
@@ -607,6 +647,11 @@ def sale_client_ids() -> set[int]:
     """Клиенты CRM, у которых есть реализация 1С."""
     rows = Sale.objects.filter(base=book(), kind=Sale.Kind.SALE, counterparty__client__isnull=False)
     return set(rows.values_list("counterparty__client_id", flat=True))
+
+
+def abroad_text(total: Decimal, code: str) -> str:
+    """Сумма не в тенге со своей валютой: «100 $». Сумма в тенге — пусто."""
+    return "" if code in TENGE else printing.money(total, catalog.ISO.get(code, code))
 
 
 def payments_between(start, end) -> list[dict]:

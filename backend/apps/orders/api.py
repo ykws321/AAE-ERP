@@ -27,6 +27,7 @@ class PriceTypeOut(Schema):
 
 class SetupOut(Schema):
     price_types: list[PriceTypeOut]
+    foreign_types: list[PriceTypeOut]  # не в тенге: заказ их не берёт (D-353)
     synced_at: datetime | None
     can_work: bool
     can_all: bool

@@ -18,6 +18,7 @@ import type {
 import {
   ErrorLine,
   FaultLine,
+  ForeignTypes,
   KeptOption,
   LongText,
   Modal,
@@ -204,6 +205,7 @@ function WorkHours(props: { policy: AgentPolicy; onSaved: (policy: AgentPolicy) 
                 </option>
               ))}
             </select>
+            <ForeignTypes rows={policy.foreign_types} />
           </label>
           <p className="form-hint">{t.agent.priceTypeHint}</p>
         </>

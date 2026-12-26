@@ -183,7 +183,7 @@ def clean_spec(raw, *, user, base: dict | None = None) -> dict:
     if set(added) - catalog.known_ids(added):
         raise ApiProblem(422, "product_not_found")
     price_types = _ids(spec["price_types"], MAX_PRICE_TYPES, "too_many_price_types")
-    known_types = {item.pk for item in catalog.price_types()}
+    known_types = {item.pk for item in catalog.price_types(foreign=True)}
     if not price_types:
         raise ApiProblem(422, "price_type_required")
     if set(price_types) - known_types:
@@ -235,11 +235,15 @@ def _price(value: Decimal, discount: Decimal) -> Decimal:
     return (value * (Decimal(100) - discount) / Decimal(100)).quantize(CENT, ROUND_HALF_UP)
 
 
+def _same_currency(one: str, other: str) -> bool:
+    return one == other or (one in catalog.TENGE and other in catalog.TENGE)
+
+
 def build(spec: dict) -> dict:
     """Строки прайса по проверенному составу. Цены — последние цены 1С выбранных типов."""
     industries = _chosen_industries(spec)
     rules = [_industry_rule(industry) for industry in industries]
-    types = {item.pk: item for item in catalog.price_types()}
+    types = {item.pk: item for item in catalog.price_types(foreign=True)}
     price_types = [types[pk] for pk in spec["price_types"] if pk in types]
     discount = Decimal(spec["discount"])
     groups = set(spec["groups"])
@@ -269,6 +273,9 @@ def build(spec: dict) -> dict:
         prices = []
         for kind in price_types:
             row = product["prices"].get(kind.pk)
+            # Знак валюты в прайсе — у типа цен. Цена в другой валюте под ним была бы неверной.
+            if row is not None and not _same_currency(row["currency"], kind.currency):
+                row = None
             prices.append(None if row is None else _price(row["value"], discount))
             if row is not None and (newest is None or row["period"] > newest):
                 newest = row["period"]
@@ -361,8 +368,9 @@ def setup(user) -> dict:
         ],
         "price_types": [
             {"id": kind.pk, "name": kind.name, "currency": kind.currency}
-            for kind in catalog.price_types()
+            for kind in catalog.price_types(foreign=True)
         ],
+        "foreign_types": catalog.foreign_types(),
         "names": catalog.product_names(named),
         "synced_at": catalog.synced_at(),
         "can_edit": has_action(user, "prices.edit"),

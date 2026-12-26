@@ -1271,7 +1271,8 @@ def _payments(user, start, end) -> dict:
     own = user.pk if user.role == Role.MANAGER else None
     found = payments.view(start, end, owner_id=own)
     pays, waiting = found["payments"], found["waiting"]
-    tenge = [row["pay_sum"] for row in pays if row["currency"] in payments.TENGE]
+    tenge = [row["pay_sum"] for row in pays if row["pay_sum"] is not None]
+    abroad = ["pay_abroad"] if len(tenge) < len(pays) else []  # столбец — только когда нужен
     return {
         "tiles": [
             _tile("pay_count", len(pays)),
@@ -1290,6 +1291,7 @@ def _payments(user, start, end) -> dict:
                     "pay_kind",
                     "pay_doc",
                     "pay_sum",
+                    *abroad,
                     "match",
                     "orders",
                     "pay_state",

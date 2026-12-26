@@ -8,7 +8,7 @@ import { problemText, useAgain, useList } from "../hooks";
 import { leftMark, loadOrdersSetup, money, onecDebts, owesMore } from "../orders";
 import { t } from "../strings";
 import type { ClientOrders, Order, OrderList, OrderRow, OrdersSetup } from "../types";
-import { ErrorLine, KeptOption, MoneyInput, MoreButton, Reading } from "../ui";
+import { ErrorLine, ForeignTypes, KeptOption, MoneyInput, MoreButton, Reading } from "../ui";
 import { StageMark } from "./Orders";
 import { ClientWaits } from "./Waits";
 
@@ -436,6 +436,7 @@ function TermsForm(props: {
             </option>
           ))}
         </select>
+        <ForeignTypes rows={props.setup.foreign_types} />
       </label>
       <label className="field">
         <span>{o.deferral}</span>

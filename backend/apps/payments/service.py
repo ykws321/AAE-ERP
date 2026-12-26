@@ -36,7 +36,6 @@ named(Check, "client__name", seen="payments", rows=lambda user: _visible(user))
 # Оплаты 1С за PAY_DAYS дней до сегодня: оплата бывает раньше отгрузки (предоплата).
 PAY_DAYS = 62
 CRM_NUMBER = re.compile(r"(?:CRM|СРМ|ЦРМ)\s*№?\s*(\d{1,9})\b", re.IGNORECASE)
-TENGE = ("398", "")  # код валюты 1С; пусто — 1С валюту не указала
 ZERO = Decimal("0.00")
 CENT = Decimal("0.01")
 # Сборка строк проверки: каждые 10 минут и после обмена с 1С. Отгрузки за 62 дня до сегодня.
@@ -90,7 +89,7 @@ def link(pays: list[dict], targets: list[dict]) -> None:
             how = "number" if part else ""
         pay["part"], pay["match"] = part, how
         for key, amount in part.items():
-            if amount and pay["currency"] in TENGE:
+            if amount and pay["currency"] in ledger.TENGE:
                 got[key] += amount
             else:
                 taken.add(key)  # сколько пришло тенге, неизвестно: остаток не угадать
@@ -101,7 +100,7 @@ def link(pays: list[dict], targets: list[dict]) -> None:
             open_of[target["client_id"] or target["party"]].append(target)
     for pay in pays:
         payer = pay["client_id"] or pay["client"]
-        if pay["match"] or pay["currency"] not in TENGE or not payer:
+        if pay["match"] or pay["currency"] not in ledger.TENGE or not payer:
             continue
         owes = {}
         for target in open_of.get(payer, ()):
@@ -179,8 +178,9 @@ def view(start, end, *, owner_id: int | None = None) -> dict:
             state = "marked" if paid else "not_marked"
         rows.append({"day": pay["day"], "pay_kind": pay["kind"], "pay_doc": pay["number"],
                      "client_name": pay["client"], "client_id": pay["client_id"],
-                     "pay_sum": pay["total"],
-                     "currency": pay["currency"], "purpose": pay["purpose"],
+                     "pay_sum": pay["total"] if pay["currency"] in ledger.TENGE else None,
+                     "pay_abroad": ledger.abroad_text(pay["total"], pay["currency"]),
+                     "purpose": pay["purpose"],
                      "match": pay["match"],
                      "orders": ", ".join(str(order_id) for order_id in shown),
                      "pay_state": state})  # fmt: skip
@@ -287,8 +287,8 @@ def _fields(item: dict, owners: dict[int, int]) -> dict:
         "client_id": client_id,
         "party": sale["party"] if sale and not client_id else "",
         "number": sale["number"] if sale else "",
-        # 1С — главная книга: сумма накладной, если она есть.
-        "total": sale["total"] if sale else order["total"],
+        # 1С — главная книга: сумма накладной, если она есть. Ноль — сумма неизвестна (D-353).
+        "total": (sale["total"] if sale else ZERO) or (order["total"] if order else ZERO),
         "owner_id": order["owner_id"] if order else owners.get(client_id),
         "gone": False,
     }
@@ -373,7 +373,7 @@ def sync(today: date | None = None) -> dict:
                     hints[key] = pay["number"]
                 else:
                     # Сумма в другой валюте тенге не закрывает: заказ отмечает человек.
-                    paid[key] += amount if pay["currency"] in TENGE else ZERO
+                    paid[key] += amount if pay["currency"] in ledger.TENGE else ZERO
                     strong[key].append(pay)
         for row in live:
             stats["auto_paid"] += _apply(row, orders_of.get(row.order_id), paid[row.key],
@@ -397,7 +397,8 @@ def _apply(row: Check, order: dict | None, paid: Decimal, strong: list[dict], hi
     changed = {"onec_paid": paid, "returned": returned, "hint": hint,
                "seen": sorted(set(row.seen) | {pay["ref"] for pay in strong})}  # fmt: skip
     auto = 0
-    if row.state != Check.State.PAID and strong and (new or part) and paid >= due - CENT:
+    known = row.total > ZERO  # суммы накладной нет: оплату отмечает человек
+    if row.state != Check.State.PAID and strong and (new or part) and known and paid >= due - CENT:
         changed.update(state=Check.State.PAID, method=METHOD_OF[(new or strong)[0]["kind"]],
                        source=Check.Source.ONEC, wait_until=None, checked_by=None,
                        checked_at=now)  # fmt: skip

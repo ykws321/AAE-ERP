@@ -705,6 +705,7 @@ export type AgentPolicy = {
   // Тип цен для клиента без условий (D-347): пусто — цену назовёт менеджер.
   price_type_id?: number | null;
   price_types?: { id: number; name: string }[];
+  foreign_types?: PriceKind[]; // не в тенге (D-353)
 };
 
 export type AgentState = {
@@ -1046,6 +1047,7 @@ export interface PriceSetup {
   industries: PriceIndustry[];
   groups: { name: string; count: number }[];
   price_types: PriceKind[];
+  foreign_types?: PriceKind[]; // не в тенге: техкарта их не берёт (D-353)
   names: Record<number, string>;
   synced_at: string | null;
   can_edit: boolean;
@@ -1842,6 +1844,7 @@ export interface OrderCounts {
 
 export interface OrdersSetup {
   price_types: { id: number; name: string; currency: string }[];
+  foreign_types?: PriceKind[]; // не в тенге: заказ их не берёт (D-353)
   synced_at: string | null;
   can_work: boolean;
   can_all: boolean;

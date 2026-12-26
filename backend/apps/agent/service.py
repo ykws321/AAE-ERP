@@ -65,6 +65,7 @@ def policy_view() -> dict:
         "prices_on": policy.prices_on,
         "price_type_id": policy.price_type_id,
         "price_types": [{"id": row.pk, "name": row.name} for row in products.price_types()],
+        "foreign_types": products.foreign_types(),
     }
 
 

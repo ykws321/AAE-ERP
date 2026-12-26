@@ -63,6 +63,7 @@ import {
   Empty,
   ErrorLine,
   FaultLine,
+  ForeignTypes,
   LongText,
   Modal,
   NoteLine,
@@ -201,6 +202,7 @@ export function Choice(props: {
   options: { value: string; label: string }[];
   onChange: (value: string) => void;
   problem?: string;
+  hint?: ReactNode;
 }) {
   return (
     <label
@@ -228,6 +230,7 @@ export function Choice(props: {
         ))}
       </select>
       {props.problem && <small className="field-problem">{fieldProblemText(props.problem)}</small>}
+      {!props.problem && props.hint}
     </label>
   );
 }
@@ -1332,6 +1335,7 @@ export function SettingsPart({
             ...state.price_types.map((row) => ({ value: String(row.id), label: row.name })),
           ]}
           onChange={setPriceType}
+          hint={<ForeignTypes rows={state.foreign_types} />}
         />
         <div className="site-wide">
           <b>{s.keyHead}</b>

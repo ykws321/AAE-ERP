@@ -18,6 +18,10 @@ class PriceKind(Schema):
     name: str
 
 
+class ForeignKind(PriceKind):
+    currency: str
+
+
 class PolicyOut(Schema):
     drafts_on: bool
     intro: str
@@ -34,6 +38,7 @@ class PolicyOut(Schema):
     prices_on: bool
     price_type_id: int | None
     price_types: list[PriceKind]
+    foreign_types: list[ForeignKind]  # не в тенге: агент их не называет (D-353)
 
 
 class PolicyIn(Schema):

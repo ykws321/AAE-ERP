@@ -28,8 +28,10 @@ import { copyText } from "./messages";
 import { MenuCodes, OnecSince, OpenSection, PageHeading } from "./nav";
 import { cardLink, useLayer } from "./place";
 import type { Card } from "./place";
+import { foreignText } from "./prices";
 import { t } from "./strings";
 import { tileColumns } from "./tiles";
+import type { PriceKind } from "./types";
 import { forgetWindow, hasTyped, holdWindow, noteField } from "./typed";
 import { showInWindow, startFocus } from "./windowFocus";
 
@@ -644,6 +646,12 @@ export function KeptOption(props: {
       {name ? t.keptOption(name) : t.keptUnknown}
     </option>
   );
+}
+
+// Почему типа цен нет в выборе: он не в тенге (D-353). Молчащий список выглядел бы сбоем обмена.
+export function ForeignTypes(props: { rows?: PriceKind[] }) {
+  const text = foreignText(props.rows);
+  return text ? <small className="form-hint">{text}</small> : null;
 }
 
 // Кому отдать работу. Кто в отпуске, стоит в списке, но не выбирается: сервер ответит отказом.

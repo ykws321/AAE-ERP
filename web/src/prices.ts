@@ -1,5 +1,5 @@
 // Раздел «Прайс» (S34): чистые функции экрана. Сервер собирает прайс, экран показывает его.
-import { cleanNumber, formatDate, formatMoney } from "./format";
+import { cleanNumber, formatDate, formatMoney, quoted } from "./format";
 import { t } from "./strings";
 import type {
   PriceKind,
@@ -13,6 +13,8 @@ import type {
 export const PRICE_COLUMNS = ["code", "article", "pack", "unit", "period"];
 export const MAX_PRICE_TYPES = 3;
 const MARKS: Record<string, string> = { KZT: "₸", RUB: "₽", USD: "$", EUR: "€" };
+// Документ 1С называет валюту кодом классификатора, тип цен — буквами.
+const CODES: Record<string, string> = { "": "KZT", 398: "KZT", 643: "RUB", 840: "USD", 978: "EUR" };
 
 // Состав прайса по умолчанию: первый тип цен 1С, фасовка и единица, товары без цены скрыты.
 export function emptySpec(setup: PriceSetup | null): PriceSpec {
@@ -109,6 +111,22 @@ export function droppedText(
 export function moneyIn(value: string, currency: string): string {
   const mark = MARKS[currency] ?? currency;
   return mark ? `${formatMoney(value)}\u00a0${mark}` : formatMoney(value);
+}
+
+// Сумма оплаты 1С: 90 $ окно заказа показывало как 90 ₸ (D-353).
+export function moneyOf(value: string, code: string): string {
+  return moneyIn(value, CODES[code] ?? code);
+}
+
+export function inTenge(kind: PriceKind): boolean {
+  return kind.currency === "KZT" || kind.currency === "";
+}
+
+// Типы цен не в тенге: заказ, сайт, техкарта и агент их не берут (D-353). «Импорт» ($).
+export function foreignText(rows: PriceKind[] | undefined): string {
+  if (!rows || rows.length === 0) return "";
+  const names = rows.map((row) => `${quoted(row.name)} (${MARKS[row.currency] ?? row.currency})`);
+  return t.foreignTypes(names.join(", "));
 }
 
 // Цена строки: «12 500 ₸» или «по запросу».

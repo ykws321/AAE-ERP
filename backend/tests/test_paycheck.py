@@ -831,3 +831,20 @@ def test_payment_naming_a_paid_order_does_not_pay_another(people, cafe):  # noqa
     row = Check.objects.get(order_id=late.pk)
     assert (row.state, row.onec_paid, row.hint) == ("unpaid", Decimal(0), "")
     assert order_service.debt(cafe.pk)["debt"] == Decimal(9000)
+
+
+def test_waybill_with_an_unknown_sum_does_not_close_the_order(people, cafe):  # noqa: F811
+    """Накладная 1С без суммы (валюта без курса): 1 000 ₸ закрыли бы заказ на 10 000 (D-353)."""
+    party = ledger_party(cafe)
+    row = order(cafe, people["manager"], "10000", deferral=5)
+    done(row, "sale-z")
+    sale("sale-z", party, "0")
+    paid("pay-z", party, "1000", sales=[("sale-z", "1000")])
+    assert payments.sync()["auto_paid"] == 0
+    saved = Order.objects.get(pk=row.pk)
+    assert (saved.paid_at, saved.left_sum) == (None, Decimal(9000))
+    assert order_service.debt(cafe.pk)["debt"] == Decimal(9000)
+    # Накладная без заказа CRM: сумма неизвестна, отметку ставит человек.
+    sale("sale-y", party, "0")
+    paid("pay-y", party, "500", sales=[("sale-y", "500")])
+    assert payments.sync()["auto_paid"] == 0

@@ -121,6 +121,7 @@ import {
   ErrorLine,
   FaultLine,
   FilePick,
+  ForeignTypes,
   GoneProduct,
   KeptOption,
   LongText,
@@ -623,6 +624,7 @@ function DraftEditor(props: {
               </option>
             ))}
           </select>
+          <ForeignTypes rows={props.setup.foreign_types} />
         </label>
         <label className="field">
           <span>{o.deferral}</span>

@@ -6,7 +6,7 @@ import { DOT, formatDate, formatPack } from "../format";
 import { validLine } from "../library";
 import { fileLook } from "../links";
 import { moneyIn } from "../prices";
-import { freeText, stockColumns, stockNote } from "../products";
+import { freeText, pricesInList, stockColumns, stockNote } from "../products";
 import { t } from "../strings";
 import type { Product, ProductPage } from "../types";
 import { useDebounced, useList, usePulse } from "../hooks";
@@ -80,6 +80,7 @@ function ProductList({ canSwap, canLack }: { canSwap: boolean; canLack: boolean 
   // Свободный остаток 1С (S04) рядом с фасовкой и ценами: без документов и с документами.
   const stock = list.data ? stockColumns(list.data) : [];
   const note = list.data ? stockNote(list.data) : null;
+  const listed = pricesInList(types);
 
   return (
     <>
@@ -126,7 +127,7 @@ function ProductList({ canSwap, canLack }: { canSwap: boolean; canLack: boolean 
       {list.data && total === 0 && (query || lack) && <Empty title={t.products.nothingFound} />}
       {list.items.length > 0 && (
         <div
-          className="rows products"
+          className={listed ? "rows products listed" : "rows products"}
           role="table"
           aria-label={t.menu.products}
           aria-busy={list.busy}
@@ -138,7 +139,7 @@ function ProductList({ canSwap, canLack }: { canSwap: boolean; canLack: boolean 
                 {title}
               </span>
             ))}
-            {[...stock, ...types].map((title) => (
+            {[...stock, ...(listed ? [columns.prices] : types)].map((title) => (
               <span role="columnheader" key={title}>
                 {title}
               </span>
@@ -206,7 +207,18 @@ function ProductList({ canSwap, canLack }: { canSwap: boolean; canLack: boolean 
                     {freeText(value, product.unit)}
                   </span>
                 ))}
-              {types.map((type) => {
+              {listed && (
+                <span className="cell-prices" role="cell">
+                  {product.prices.length === 0 && t.products.noPrice}
+                  {product.prices.map((price) => (
+                    <span className="price-line" key={price.type}>
+                      <small>{price.type}</small>
+                      <span className="num">{moneyIn(price.value, price.currency)}</span>
+                    </span>
+                  ))}
+                </span>
+              )}
+              {(listed ? [] : types).map((type) => {
                 const price = product.prices.find((item) => item.type === type);
                 return (
                   <span
