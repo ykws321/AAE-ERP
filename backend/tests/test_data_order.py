@@ -282,6 +282,7 @@ def test_head_answers_same_and_different(client, head):
         "agent.stop",
         "campaigns.approve",
         "campaigns.work",
+        "catalog.cost",
         "catalog.substitutes",
         "chat.all",
         "chat.numbers",
@@ -361,7 +362,7 @@ def goods(db):
         "d1": product("d1", "Старый товар", "030", is_active=False),
         "d2": product("d2", "Старый товар", "031", is_active=False),
     }
-    kind = PriceType.objects.create(onec_ref="t", name="Оптовая")
+    kind = PriceType.objects.create(use="sale", onec_ref="t", name="Оптовая")
     Price.objects.create(product=items["a3"], price_type=kind, value=100, period="2026-11-30")
     return items
 

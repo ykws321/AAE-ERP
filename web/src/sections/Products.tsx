@@ -75,7 +75,7 @@ function ProductList({ canSwap, canLack }: { canSwap: boolean; canLack: boolean 
   // Остаток и цена меняются за день: вкладка, которую оставили утром, врёт вечером.
   usePulse(list.reload);
   const total = list.data?.total ?? 0;
-  const types = list.data?.price_types ?? [];
+  const types = [...(list.data?.price_types ?? []), ...(list.data?.cost_types ?? [])];
   const columns = t.products.columns;
   // Свободный остаток 1С (S04) рядом с фасовкой и ценами: без документов и с документами.
   const stock = list.data ? stockColumns(list.data) : [];

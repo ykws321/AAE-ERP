@@ -219,10 +219,10 @@ def test_quality_panel_counts_cards_catalog_and_exchange(client, staff):  # noqa
     Product.objects.filter(code="G2").update(duplicate_of=glaze)
     Product.objects.filter(pk=glaze.pk).update(pack_size=20, pack_unit="кг")
     product("X", "Мак", group="")
-    Price.objects.create(product=glaze, price_type=PriceType.objects.create(onec_ref="pt",
-                         name="Опт"), value=Decimal(1), period=DAY)  # fmt: skip
+    kind = PriceType.objects.create(use="sale", onec_ref="pt", name="Опт")
+    Price.objects.create(product=glaze, price_type=kind, value=Decimal(1), period=DAY)
     # Цена только неактивного типа в прайс не идёт: товар без цены.
-    old = PriceType.objects.create(onec_ref="old", name="Старый", is_active=False)
+    old = PriceType.objects.create(use="sale", onec_ref="old", name="Старый", is_active=False)
     Price.objects.create(product=product("C", "Кокос"), price_type=old, value=Decimal(1),
                          period=DAY)  # fmt: skip
     chat.login(client, staff["boss"])

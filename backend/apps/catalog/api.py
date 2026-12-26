@@ -7,7 +7,13 @@ from typing import Literal
 from ninja import File, Query, Router, Schema
 from ninja.files import UploadedFile
 
-from apps.accounts.permissions import require_action, require_section, sections_of, sees_stock
+from apps.accounts.permissions import (
+    has_action,
+    require_action,
+    require_section,
+    sections_of,
+    sees_stock,
+)
 from apps.library import service as library
 from apps.orders import service as orders
 
@@ -79,6 +85,8 @@ class ProductPage(Schema):
     total: int
     synced_at: datetime | None
     price_types: list[str]
+    # Закупочные типы цен (T93, D-336). Пусто — их нет или у человека нет права catalog.cost.
+    cost_types: list[str]
     items: list[ProductOut]
     # Остатки 1С (S04): «ready», «none» — среза нет, «no_modes» — складам не задан режим,
     # «hidden» — у роли нет заказов и склада.
@@ -116,10 +124,14 @@ def list_products(
     stock = orders.stock_info() if visible else HIDDEN_STOCK
     reads = "documents" in sections_of(request.user)
     papers = library.quality_of([item.pk for item in items]) if reads else {}
+    sale = service.price_types(foreign=True)
+    cost = service.cost_types() if has_action(request.user, "catalog.cost") else []
+    shown = {row.pk for row in [*sale, *cost]}
     return {
         "total": total,
         "synced_at": service.synced_at(),
-        "price_types": [item.label for item in service.price_types(foreign=True)],
+        "price_types": [item.label for item in sale],
+        "cost_types": [item.label for item in cost],
         **stock,
         "items": [
             {
@@ -152,6 +164,7 @@ def list_products(
                         "period": price.period,
                     }
                     for price in sorted(item.prices.all(), key=lambda price: price.price_type.name)
+                    if price.price_type_id in shown
                 ],
             }
             for item in items

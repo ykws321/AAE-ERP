@@ -29,7 +29,7 @@ API = "/api/v1/orders"
 @pytest.fixture
 def dollars(kinds, shop):  # noqa: F811
     """Тип цен в долларах: у глазури 23 $."""
-    kind = PriceType.objects.create(onec_ref="pt-usd", name="Импорт", currency="USD")
+    kind = PriceType.objects.create(onec_ref="pt-usd", name="Импорт", currency="USD", use="sale")
     Price.objects.create(product=shop["glaze"], price_type=kind, value=Decimal("23"),
                          currency="USD", period=date(2026, 12, 1))  # fmt: skip
     return kind

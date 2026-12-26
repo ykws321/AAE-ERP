@@ -54,11 +54,19 @@ class Product(models.Model):
 
 
 class PriceType(models.Model):
+    class Use(models.TextChoices):
+        UNSET = "", "не задано"
+        SALE = "sale", "для клиентов"
+        COST = "cost", "закупочный"
+
     onec_ref = models.CharField(max_length=36, unique=True)
     name = models.CharField(max_length=120)
     currency = models.CharField(max_length=10, blank=True)
     with_vat = models.BooleanField(default=True)  # отметка 1С «Цена включает НДС» (D-354)
     is_active = models.BooleanField(default=True)
+    # Цена поставщика (T93, D-336): видит право catalog.cost. Клиенту и агенту такой цены нет.
+    # «Не задано» закрыто так же: открывает тип человек.
+    use = models.CharField(max_length=8, choices=Use.choices, default=Use.UNSET, blank=True)
 
     class Meta:
         ordering = ["name"]
@@ -74,6 +82,11 @@ class PriceType(models.Model):
         «без НДС» вместе в узком столбце прайса."""
         said = "без ндс" in self.name.casefold()
         return self.name if self.with_vat or said else f"{self.name} (без\u00a0НДС)"
+
+    @property
+    def for_sale(self) -> bool:
+        """Цена, которую называют клиенту: прайс, заказ, условия, сообщение, агент, сайт."""
+        return self.is_active and self.use == self.Use.SALE
 
 
 class Price(models.Model):

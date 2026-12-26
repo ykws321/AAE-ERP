@@ -54,9 +54,13 @@ def warehouse(db):
 @pytest.fixture
 def kinds(db):
     return {
-        "opt": PriceType.objects.create(onec_ref="pt-1", name="Опт", currency="KZT"),
-        "retail": PriceType.objects.create(onec_ref="pt-2", name="Розница", currency="KZT"),
-        "old": PriceType.objects.create(onec_ref="pt-3", name="Старая", is_active=False),
+        "opt": PriceType.objects.create(use="sale", onec_ref="pt-1", name="Опт", currency="KZT"),
+        "retail": PriceType.objects.create(
+            use="sale", onec_ref="pt-2", name="Розница", currency="KZT"
+        ),
+        "old": PriceType.objects.create(
+            use="sale", onec_ref="pt-3", name="Старая", is_active=False
+        ),
     }
 
 

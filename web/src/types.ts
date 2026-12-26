@@ -134,6 +134,8 @@ export type ProductPage = {
   total: number;
   synced_at: string | null;
   price_types: string[];
+  // Закупочные типы цен (T93): только тому, кому их открыл владелец. В сообщение не вставить.
+  cost_types?: string[];
   items: Product[];
   // Остатки 1С (S04): «ready»; «none» — среза нет; «no_modes» — складам не задан режим;
   // «hidden» — у роли нет заказов и склада: остаток ей не показывается.
@@ -1000,6 +1002,15 @@ export interface OnecOverview {
   tokens: OnecToken[];
   // Склады 1С и режим документов (S35).
   warehouses: OnecWarehouse[];
+  // Типы цен 1С и назначение (D-336). Сервер до обновления их не присылает.
+  price_types?: OnecPriceType[];
+}
+
+export interface OnecPriceType {
+  id: number;
+  name: string;
+  use: "" | "sale" | "cost";
+  prices: number;
 }
 
 export interface OnecWarehouse {

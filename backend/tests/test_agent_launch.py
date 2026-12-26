@@ -251,8 +251,8 @@ def test_platform_owner_sets_hours(client, world):
         5, "Передаю менеджеру.\nЖдите", True,
     )  # fmt: skip
     # Тип цен для клиента без условий: только из списка 1С, пусто — цену назовёт менеджер.
-    retail = PriceType.objects.create(onec_ref="t1", name="Розничная")
-    PriceType.objects.create(onec_ref="t2", name="Старая", is_active=False)
+    retail = PriceType.objects.create(onec_ref="t1", name="Розничная", use="sale")
+    PriceType.objects.create(onec_ref="t2", name="Старая", is_active=False, use="sale")
     chosen = post_json(client, f"{AGENT}/hours", {"price_type_id": retail.pk}).json()
     assert chosen["price_type_id"] == retail.pk
     assert chosen["price_types"] == [{"id": retail.pk, "name": "Розничная"}]
@@ -458,7 +458,7 @@ def test_prices_come_only_from_the_catalog(client, world, model, clock, gw):
     product = Product.objects.create(onec_ref="p1", name="Глазурь шоколадная (5кг)",
                                      name_key="глазурь шоколадная 5кг", unit="кг", pack_size=5,
                                      pack_unit="кг", synced_at=timezone.now())  # fmt: skip
-    kind = PriceType.objects.create(onec_ref="t1", name="Опт")
+    kind = PriceType.objects.create(use="sale", onec_ref="t1", name="Опт")
     Price.objects.create(product=product, price_type=kind, value=Decimal("1500"),
                          period=timezone.localdate())  # fmt: skip
     say("Здравствуйте")
@@ -501,7 +501,7 @@ def test_price_without_vat_is_named_by_the_manager(world):
     product = Product.objects.create(onec_ref="p1", name="Глазурь шоколадная", unit="кг",
                                      name_key="глазурь шоколадная",
                                      synced_at=timezone.now())  # fmt: skip
-    kind = PriceType.objects.create(onec_ref="plan", name="Плановая", currency="KZT",
+    kind = PriceType.objects.create(onec_ref="plan", name="Плановая", currency="KZT", use="sale",
                                     with_vat=False)  # fmt: skip
     Price.objects.create(product=product, price_type=kind, value=Decimal("1500"),
                          period=timezone.localdate())  # fmt: skip
@@ -517,7 +517,7 @@ def test_agent_names_the_price_of_the_clients_own_type(world):
     product = Product.objects.create(onec_ref="p1", name="Глазурь шоколадная", unit="кг",
                                      name_key="глазурь шоколадная",
                                      synced_at=timezone.now())  # fmt: skip
-    kinds = {name: PriceType.objects.create(onec_ref=name, name=name, currency="KZT")
+    kinds = {name: PriceType.objects.create(onec_ref=name, name=name, currency="KZT", use="sale")
              for name in ("Розничная", "Оптовая", "Приходная")}  # fmt: skip
     today = timezone.localdate()
     for name, value in (("Розничная", "1500"), ("Оптовая", "1200"), ("Приходная", "900")):
@@ -568,7 +568,7 @@ def test_a_question_about_goods_carries_no_price(world, model):
     product = Product.objects.create(onec_ref="p1", name="Глазурь шоколадная", unit="кг",
                                      name_key="глазурь шоколадная",
                                      synced_at=timezone.now())  # fmt: skip
-    kind = PriceType.objects.create(onec_ref="t1", name="Опт")
+    kind = PriceType.objects.create(onec_ref="t1", name="Опт", use="sale")
     Price.objects.create(product=product, price_type=kind, value=Decimal("1500"),
                          period=timezone.localdate())  # fmt: skip
     say("Глазурь шоколадная подойдёт для эклеров?")

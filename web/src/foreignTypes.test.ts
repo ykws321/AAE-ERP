@@ -9,7 +9,8 @@ const files = import.meta.glob("./sections/*.tsx", {
 }) as Record<string, string>;
 
 // Прайс-лист и «Каталог и прайс» пишут знак валюты: там выбирают любой тип.
-const ANY = ["PriceWindow.tsx", "Prices.tsx"];
+// «Обмен с 1С» не выбирает тип, а перечисляет все и спрашивает назначение каждого (D-336).
+const ANY = ["OnecPart.tsx", "PriceWindow.tsx", "Prices.tsx"];
 
 test("у каждого выбора типа цен есть строка о типах не в тенге", () => {
   const picks = Object.entries(files)

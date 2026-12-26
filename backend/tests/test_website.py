@@ -238,7 +238,7 @@ def test_site_gets_the_price_per_kg_not_per_1c_unit(client, make_user, site, nam
     product = Product.objects.create(onec_ref="p1", name=name, name_key="проба", unit=unit,
                                      pack_size=size and Decimal(size), pack_unit=pack,
                                      synced_at=timezone.now())  # fmt: skip
-    kind = PriceType.objects.create(onec_ref="t1", name="Сайт")
+    kind = PriceType.objects.create(use="sale", onec_ref="t1", name="Сайт")
     Price.objects.create(product=product, price_type=kind, value=Decimal("23000.00"),
                          period=timezone.localdate())  # fmt: skip
     Site.objects.filter(pk=1).update(price_type_id=kind.pk)
@@ -257,7 +257,7 @@ def test_product_without_a_1c_price_keeps_the_price_of_the_form(client, make_use
     """Цены выбранного типа у товара нет: связь стоит, на сайт идёт цена формы (T62, круг 76)."""
     product = Product.objects.create(onec_ref="p1", name="Мак", name_key="мак", unit="кг",
                                      synced_at=timezone.now())  # fmt: skip
-    kind = PriceType.objects.create(onec_ref="t1", name="Сайт")
+    kind = PriceType.objects.create(use="sale", onec_ref="t1", name="Сайт")
     Site.objects.filter(pk=1).update(price_type_id=kind.pk)
     login(client, make_user, Role.DIRECTOR)
     draft = client.get(URL).json()["draft"]
@@ -272,7 +272,7 @@ def test_director_publishes_a_version_with_crm_prices(client, make_user, site):
     product = Product.objects.create(onec_ref="p1", name="Начинка яблоко (10кг)",
                                      name_key="начинка яблоко 10кг", unit="кг",
                                      synced_at=timezone.now())  # fmt: skip
-    kind = PriceType.objects.create(onec_ref="t1", name="Сайт")
+    kind = PriceType.objects.create(use="sale", onec_ref="t1", name="Сайт")
     Price.objects.create(product=product, price_type=kind, value=Decimal("1390.00"),
                          period=timezone.localdate())  # fmt: skip
     Site.objects.filter(pk=1).update(price_type_id=kind.pk)
@@ -306,7 +306,7 @@ def test_a_new_1c_price_is_not_on_the_site_until_someone_publishes(client, make_
     """На сайте стоит цена дня публикации, а CRM писала, что правок нет (круг 81)."""
     product = Product.objects.create(onec_ref="p1", name="Мак", name_key="мак", unit="кг",
                                      synced_at=timezone.now())  # fmt: skip
-    kind = PriceType.objects.create(onec_ref="t1", name="Сайт")
+    kind = PriceType.objects.create(use="sale", onec_ref="t1", name="Сайт")
     price = Price.objects.create(product=product, price_type=kind, value=Decimal(1390),
                                  period=timezone.localdate())  # fmt: skip
     Site.objects.filter(pk=1).update(price_type_id=kind.pk)

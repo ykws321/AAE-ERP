@@ -401,6 +401,8 @@ def overview(now=None) -> dict:
         ],
         # Склады 1С и их режим документов (S35, D-113).
         "warehouses": catalog.warehouses(),
+        # Типы цен 1С и их назначение (D-336).
+        "price_types": catalog.price_uses(),
     }
 
 
@@ -409,6 +411,13 @@ def set_warehouse_docs(*, warehouse_id: int, docs: str, request) -> None:
     row = catalog.set_warehouse_docs(warehouse_id, docs)
     record("onec.warehouse_docs", request=request, obj=row,
            data={"name": row.name, "docs": row.docs})  # fmt: skip
+
+
+def set_price_use(*, price_type_id: int, use: str, request) -> None:
+    """Назначение типа цен 1С. Журнал пишет тип и новое назначение."""
+    row = catalog.set_price_use(price_type_id, use)
+    record("onec.price_use", request=request, obj=row,
+           data={"name": row.name, "price_use": row.use})  # fmt: skip
 
 
 def issue_for_console(*, name: str, base: str = Base.MAIN, request) -> str:
