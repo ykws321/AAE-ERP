@@ -6,7 +6,7 @@ import pytest
 from django.core.management import call_command
 from django.utils import timezone
 
-from apps.accounts import totp
+from apps.accounts import service, totp
 from apps.accounts.models import Role, User
 from apps.audit.models import AuditLog
 
@@ -100,7 +100,9 @@ def test_5_wrong_codes_end_the_attempt_and_count_as_failures(client, make_user):
     post_json(client, LOGIN_URL, {"email": owner.email, "password": PASSWORD})
     for _ in range(4):
         assert post_json(client, CODE_URL, {"code": wrong_code()}).json() == {"error": "bad_code"}
-    assert post_json(client, CODE_URL, {"code": wrong_code()}).json() == {"error": "code_expired"}
+    # 5-й отказ говорит, сколько ждать. «Время вышло» было неправдой (D-362).
+    last = post_json(client, CODE_URL, {"code": wrong_code()})
+    assert (last.status_code, last.json()) == (429, {"error": "too_many_attempts"})
     assert post_json(client, CODE_URL, {"code": code()}).json() == {"error": "code_expired"}
     assert post_json(client, CODE_URL, {}).json() == {"error": "bad_request"}
     # 5 неверных кодов — 5 неверных попыток входа: лимит адреса закрывает и пароль.
@@ -164,6 +166,22 @@ def test_lost_phone_reset_by_the_owner_or_on_the_server(client, make_user):
     owner.refresh_from_db()
     assert owner.totp_on is None and owner.totp_token == ""
     assert AuditLog.objects.filter(action="access.totp_reset").count() == 2
+
+
+def test_code_reset_opens_the_login_at_once(client, make_user):
+    """5 неверных кодов закрыли вход. Код сбросили — человек входит сразу, а не через 15 минут."""
+    owner = make_user(email="owner@example.kz", role=Role.PLATFORM_OWNER)
+    boss = make_user(email="boss@example.kz", role=Role.DIRECTOR)
+    for person in (boss, owner):
+        post_json(client, LOGIN_URL, {"email": person.email, "password": PASSWORD})
+        for _ in range(5):
+            post_json(client, CODE_URL, {"code": wrong_code()})
+        assert do_login(client, person.email).status_code == 429
+    call_command("reset_second_factor", owner.email)
+    assert do_login(client, owner.email).status_code == 200
+    # Владелец без кода сначала настраивает свой: сброс делаем от его имени напрямую.
+    service.totp_reset(owner, boss.pk)
+    assert do_login(client, boss.email).json()["second_factor_setup"] is True
 
 
 def test_manager_without_the_code_works_as_before(client, make_user, settings):

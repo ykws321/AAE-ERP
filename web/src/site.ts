@@ -14,7 +14,6 @@ export type SiteProduct = {
   kg: number | string | null;
   price: number | string | null;
   hex: string;
-  mat: string;
   photo: string;
   hidden: boolean;
   crm: number | null;
@@ -29,7 +28,6 @@ export type SiteTask = {
   title: string;
   short: string;
   cap: string;
-  what: string;
   base: string;
   hex: string;
   scene: string;
@@ -58,7 +56,6 @@ export type SiteSchema = {
   contacts: SiteField[];
   company: SiteField[];
   texts: SiteTextField[];
-  materials: string[];
   flows: string[];
   scenes: string[];
   limits: Record<string, number>;
@@ -220,7 +217,6 @@ export function newProduct(draft: SiteContent): SiteProduct {
     kg: null,
     price: null,
     hex: "#8a6a4a",
-    mat: "paste",
     photo: "",
     hidden: true,
     crm: null,
@@ -248,7 +244,6 @@ export function newTask(draft: SiteContent): SiteTask {
     title: "",
     short: "",
     cap: "",
-    what: "",
     base: "",
     hex: "#8a6a4a",
     scene: "",

@@ -374,4 +374,8 @@ def test_owner_sets_a_new_password_for_an_employee(client, owner, make_user):
     assert do_login(Client()).status_code == 401
     assert do_login(Client(), password=NEW_PASSWORD).status_code == 200
     log = AuditLog.objects.get(action="access.password_reset")
-    assert (log.actor_email, log.object_id, log.data) == (OWNER, str(employee.id), {})
+    assert (log.actor_email, log.object_id, log.data) == (
+        OWNER,
+        str(employee.id),
+        {"email": employee.email},
+    )

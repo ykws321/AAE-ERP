@@ -580,16 +580,6 @@ function ProductForm(props: {
           options={props.draft.cats.map((cat) => ({ value: cat.id, label: cat.name || s.noName }))}
           onChange={(value) => set("cat", value)}
         />
-        <Choice
-          label={s.fields.mat}
-          value={product.mat}
-          problem={at("mat")}
-          options={schema.materials.map((key) => ({
-            value: key,
-            label: t.siteMaterials[key] ?? key,
-          }))}
-          onChange={(value) => set("mat", value)}
-        />
         <ColorLine
           value={product.hex}
           problem={at("hex")}
@@ -855,7 +845,7 @@ function TaskForm(props: {
 }) {
   const { task, index, schema, problems } = props;
   const at = (field: string) => problems.get(`tasks.${index}.${field}`);
-  const text = (field: "title" | "short" | "cap" | "what" | "base") => (
+  const text = (field: "title" | "short" | "cap" | "base") => (
     <Line
       label={s.fields[field]}
       value={task[field]}
@@ -875,7 +865,6 @@ function TaskForm(props: {
         {text("title")}
         {text("short")}
         {text("cap")}
-        {text("what")}
         {text("base")}
         <Choice
           label={s.fields.scene}

@@ -53,6 +53,9 @@ ul{list-style:none;padding:0}
 .btn--lime::before{background:#fff}
 
 /* ---------- hero */
+/* the photos of the hero come first (palette.js) */
+.wait [style*="background-image"]{background-image:none!important}
+
 /* --wall: the height of the bands; --reach: how far a drip hangs below them, a share of --wall (read by palette.js).
    The title stands so low that a drip only touches the top of its first line.
    --open: how much wider than its neighbours a band under the pointer is (read by shared/wall.js). */

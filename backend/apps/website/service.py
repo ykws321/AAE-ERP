@@ -95,7 +95,7 @@ def schema() -> dict:
             {key: field[key] for key in ("key", "max", "format", "layouts")}
             for field in content.SCHEMA["texts"]
         ],
-        "materials": list(content.SCHEMA["materials"]),
+        "materials": [],  # читает вкладка, открытая до обновления (D-218)
         "flows": list(content.SCHEMA["flows"]),
         "scenes": list(content.SCHEMA["scenes"]),
         "limits": content.LIMITS,
@@ -463,11 +463,10 @@ def _field_guide() -> str:
         lines.append(f"- {field['key']}: {field['label']}; max {field['max']}; "
                      f"макеты {', '.join(field['layouts'])}")  # fmt: skip
     lines.append("Поля товара: id, cat (id группы), name, short, note, pack, kg (число), "
-                 "price (не менять), hex (#rrggbb), mat (" + ", ".join(content.SCHEMA["materials"])
-                 + "), photo, hidden (true/false)")  # fmt: skip
+                 "price (не менять), hex (#rrggbb), photo, hidden (true/false)")  # fmt: skip
     lines.append("Поля группы (cats): id, name, band (id товара для полосы), flow ("
                  + ", ".join(content.SCHEMA["flows"]) + ")")  # fmt: skip
-    lines.append("Поля подборки (tasks): id, title, short, cap, what, base, hex, scene ("
+    lines.append("Поля подборки (tasks): id, title, short, cap, base, hex, scene ("
                  + ", ".join(key or '""' for key in content.SCHEMA["scenes"])
                  + "), groups: [{name, ids: [id товара]}]")  # fmt: skip
     return "\n".join(lines)

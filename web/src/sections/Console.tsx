@@ -537,10 +537,14 @@ function LoginsBlock() {
                   {t.console.loginLine(row.failures, row.addresses, formatStamp(row.last_at))}
                 </small>
               </div>
-              <span className={row.locked ? "badge bad" : "badge"}>
-                {row.locked ? t.console.loginLocked : t.console.loginOpen}
+              <span className={row.locked || row.held ? "badge bad" : "badge"}>
+                {row.locked
+                  ? t.console.loginLocked
+                  : row.held
+                    ? t.console.loginHeld
+                    : t.console.loginOpen}
               </span>
-              {row.locked && (
+              {(row.locked || row.held) && (
                 <button
                   className="ghost compact"
                   type="button"

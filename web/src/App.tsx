@@ -200,7 +200,7 @@ const GROUP_ICONS: Record<string, LucideIcon> = {
 type State =
   | { kind: "loading" }
   | { kind: "failed" }
-  | { kind: "anonymous" }
+  | { kind: "anonymous"; why?: string }
   | { kind: "locked"; typed?: boolean }
   | { kind: "setup"; code: boolean }
   | { kind: "user"; me: Me };
@@ -334,13 +334,15 @@ function Root() {
           <ErrorLine text={t.loadError} onRetry={() => setTurn((value) => value + 1)} />
         </div>
       )}
-      {state.kind === "anonymous" && <LoginForm onLogin={(me) => setState({ kind: "user", me })} />}
+      {state.kind === "anonymous" && (
+        <LoginForm why={state.why} onLogin={(me) => setState({ kind: "user", me })} />
+      )}
       {state.kind === "locked" && (
         <LockScreen
           typed={state.typed ?? false}
           onOpen={(me) => setState({ kind: "user", me })}
-          onLogout={() => {
-            void logout().finally(() => setState({ kind: "anonymous" }));
+          onLogout={(why) => {
+            void logout().finally(() => setState({ kind: "anonymous", why }));
           }}
         />
       )}
@@ -401,13 +403,20 @@ function BrandLine() {
   );
 }
 
-function LoginForm({ onLogin }: { onLogin: (me: Me) => void }) {
+// Пароль набран русскими буквами: точки в поле этого не показывают, а причина чаще всего в этом.
+const layoutHint = (password: string) =>
+  /\p{Script=Cyrillic}/u.test(password) ? ` ${t.login.layout}` : "";
+
+// Код этих отказов ничего не даёт: экран возвращается к паролю и говорит почему.
+const CODE_OVER = ["code_expired", "too_many_attempts", "email_locked"];
+
+function LoginForm({ onLogin, why = "" }: { onLogin: (me: Me) => void; why?: string }) {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   // Пароль верен, вход ждёт код приложения (второй фактор).
   const [asking, setAsking] = useState(false);
   const [code, setCode] = useState("");
-  const [error, setError] = useState("");
+  const [error, setError] = useState(why);
   const [busy, setBusy] = useState(false);
 
   async function submit(event: FormEvent) {
@@ -424,7 +433,9 @@ function LoginForm({ onLogin }: { onLogin: (me: Me) => void }) {
       setCode("");
       setBusy(false);
     } catch (problem) {
-      setError(errorText(problem instanceof ApiError ? problem.code : "server_error"));
+      const known = problem instanceof ApiError ? problem.code : "server_error";
+      const hint = known === "invalid_credentials" ? layoutHint(password) : "";
+      setError(errorText(known) + hint);
       setBusy(false);
     }
   }
@@ -438,7 +449,7 @@ function LoginForm({ onLogin }: { onLogin: (me: Me) => void }) {
     } catch (problem) {
       const known = problem instanceof ApiError ? problem.code : "server_error";
       setError(errorText(known));
-      if (known === "code_expired") {
+      if (CODE_OVER.includes(known)) {
         setAsking(false);
         setPassword("");
       }
@@ -462,6 +473,7 @@ function LoginForm({ onLogin }: { onLogin: (me: Me) => void }) {
           <button className="primary" type="submit" disabled={busy}>
             {busy ? t.login.wait : t.login.codeSubmit}
           </button>
+          <p className="muted login-help">{t.login.codeHelp}</p>
           <button
             className="link"
             type="button"
@@ -507,13 +519,18 @@ function LoginForm({ onLogin }: { onLogin: (me: Me) => void }) {
         <button className="primary" type="submit" disabled={busy}>
           {busy ? t.login.wait : t.login.submit}
         </button>
+        <p className="muted login-help">{t.login.help}</p>
       </form>
     </main>
   );
 }
 
 // Экран блокировки (S95): данных под ним нет. Открывает код приложения, без него — пароль.
-function LockScreen(props: { typed: boolean; onOpen: (me: Me) => void; onLogout: () => void }) {
+function LockScreen(props: {
+  typed: boolean;
+  onOpen: (me: Me) => void;
+  onLogout: (why?: string) => void;
+}) {
   const [lock, setLock] = useState<LockState | null>(null);
   const [secret, setSecret] = useState("");
   const [error, setError] = useState("");
@@ -546,11 +563,12 @@ function LockScreen(props: { typed: boolean; onOpen: (me: Me) => void; onLogout:
       props.onOpen(await unlock(secret));
     } catch (problem) {
       const code = problem instanceof ApiError ? problem.code : "server_error";
-      if (code === "unauthorized") {
-        onLogout();
+      if (code === "unauthorized" || code === "unlock_ended") {
+        // 5 неверных ответов закрыли вход: экран входа говорит об этом сам.
+        onLogout(code === "unlock_ended" ? errorText(code) : undefined);
         return;
       }
-      setError(code === "wrong_password" ? t.lock.wrong : errorText(code));
+      setError(code === "wrong_password" ? t.lock.wrong + layoutHint(secret) : errorText(code));
       setSecret("");
       setBusy(false);
     }
@@ -592,7 +610,12 @@ function LockScreen(props: { typed: boolean; onOpen: (me: Me) => void; onLogout:
         <button className="primary" type="submit" disabled={busy || !lock}>
           {busy ? t.login.wait : t.lock.submit}
         </button>
-        <button className="link" type="button" onClick={onLogout}>
+        {lock && (
+          <p className="muted login-help">
+            {lock.factor === "code" ? t.login.codeHelp : t.login.help}
+          </p>
+        )}
+        <button className="link" type="button" onClick={() => onLogout()}>
           {t.lock.leave}
         </button>
       </form>

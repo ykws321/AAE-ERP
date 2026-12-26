@@ -1,5 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { PAGE_CSP, canonicalUrl, checkLead, contactHref, embedJson, merge, renderParagraphs, renderText } from "../worker/core.js";
 import defaults from "../content.json" with { type: "json" };
 
@@ -70,4 +71,15 @@ test("page policy lets in Cloudflare analytics and nothing else new", () => {
   assert.match(PAGE_CSP, /script-src 'self' https:\/\/challenges\.cloudflare\.com https:\/\/static\.cloudflareinsights\.com;/);
   assert.match(PAGE_CSP, /connect-src 'self' https:\/\/challenges\.cloudflare\.com https:\/\/cloudflareinsights\.com;/);
   assert.doesNotMatch(PAGE_CSP, /unsafe-eval|\*/);
+});
+
+// 26.12: the new hero stopped to read the motion of a band, and 2 more fields had no reader since 04.12. People went on
+// filling them in the CRM («Сайт» → «Товары», «Подборки»).
+test("the site reads every field that the CRM lets people edit", () => {
+  const read = (name) => readFileSync(new URL(`../public/${name}`, import.meta.url), "utf8");
+  const code = ["shared/data.js", "palette/palette.js", "task/kit.js", "task/task.js"].map(read).join("\n");
+  for (const part of ["cats", "products", "tasks"]) {
+    const fields = new Set(defaults[part].flatMap(Object.keys)); assert.ok(fields.size >= 4, part);
+    for (const field of fields) assert.match(code, new RegExp(`\\.${field}\\b`), `${part}: ${field}`);
+  }
 });

@@ -138,6 +138,13 @@
     filter var(--fast) var(--ease);
 }
 
+/* Кто поможет войти: мелко под кнопкой, не спорит с полями (D-362). */
+.login .login-help {
+  margin: 0;
+  font-size: var(--t-s);
+  text-wrap: pretty;
+}
+
 /* Вход — отдельный экран с 1 делом: поля и кнопка крупнее, чем в разделах. */
 .login .primary {
   min-height: 48px;

@@ -106,7 +106,7 @@ def test_five_wrong_answers_end_the_session(client, manager, clock):
     do_login(client)
     clock(hours=4)
     codes = [post_json(client, UNLOCK, {"secret": "ne-tot-parol"}).json() for _ in range(5)]
-    assert codes == [{"error": "wrong_password"}] * 4 + [{"error": "unauthorized"}]
+    assert codes == [{"error": "wrong_password"}] * 4 + [{"error": "unlock_ended"}]
     assert client.get(ME).status_code == 401
     assert post_json(client, UNLOCK, {"secret": PASSWORD}).status_code == 401
     # Попытки идут в общий лимит входа: новый вход тоже ждёт.
