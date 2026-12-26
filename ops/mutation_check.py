@@ -467,11 +467,8 @@ MUTATIONS = [
         'if _card(row["client_id"])',
     ),
     ("apps/reports/metrics.py", "if before < limit), ABC_LIMITS[-1][0])", "if before < limit))"),
-    (
-        "apps/orders/service.py",
-        "for row in _before_crm(ledger.first_sales()):",
-        "for row in ledger.first_sales():",
-    ),
+    ("apps/orders/service.py", "for row in _before_crm(sales):", "for row in sales:"),
+    ("apps/orders/service.py", "bought(ledger.first_sales(docs))", "bought(ledger.first_sales())"),
     ("apps/orders/service.py", 'Min(Least("created_at", "shipped_at"))', 'Min("shipped_at")'),
     ("apps/orders/service.py", 'and row["client_id"] in (None, key[0])', ""),
     ("apps/orders/service.py", "            free[order] -= 1\n", ""),

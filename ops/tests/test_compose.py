@@ -63,6 +63,14 @@ class Healthchecks(unittest.TestCase):
         for name in ("db", "gateway-db"):
             self.assertGreaterEqual(grace(text, name), 60, name)
 
+    def test_page_answers_while_the_server_starts(self):
+        # Обновление 26.12: Caddy ждал сервер 19 с, адрес CRM молчал. Служба заданий ждёт: ей нужна
+        # база после миграций.
+        text = COMPOSE.read_text(encoding="utf-8")
+        waits = r"depends_on:\n(?: +#.*\n)* +backend:\n +condition: (\w+)"
+        self.assertEqual(re.findall(waits, part(text, "web")), ["service_started"])
+        self.assertEqual(re.findall(waits, part(text, "worker")), ["service_healthy"])
+
     def test_check_reads_only_its_service(self):
         text = "  a:\n    x: 1\n  b:\n    healthcheck:\n      timeout: 5s\nvolumes:\n"
         self.assertEqual(health(text, "a"), {})

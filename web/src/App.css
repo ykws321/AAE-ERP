@@ -938,6 +938,7 @@
     gap: 8px;
     padding: 10px 10px 0;
     overflow-x: auto;
+    overscroll-behavior-x: contain;
     scrollbar-width: none;
   }
 

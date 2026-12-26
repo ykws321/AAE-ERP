@@ -164,6 +164,25 @@ def test_documents_filter_keeps_the_book_of_1c(staff, gw):  # noqa: F811
                                                    pure.pk: date(2026, 10, 2)}  # fmt: skip
 
 
+def test_documents_filter_reads_first_purchases_from_its_own_base(client, staff, gw):  # noqa: F811
+    """База с продажами вторая: «все» читает её, «с документами» — официальную (круг 147)."""
+    known, half = card("Клиент 2 баз"), card("Связан в 1 базе")
+    for base, day in ((Base.MAIN, date(2026, 10, 2)), (Base.SECOND, date(2026, 9, 1))):
+        sold(party("Клиент 2 баз", known, base), day, 100, base=base)
+        sold(party("Без карточки", base=base), day, 100, base=base)
+    sold(party("Связан в 1 базе", half), date(2026, 10, 3), 100)
+    ordered(half, staff["m1"], START, 1000)
+    # Клиент с карточкой покупал и раньше, без документов: он не новый. У покупателя без карточки
+    # в 2 базах 2 номера: его первый день — по базе отбора.
+    found = orders.first_shipments(docs="with")
+    assert (found.pop(known.pk), found.pop(half.pk)) == (date(2026, 9, 1), date(2026, 10, 3))
+    assert list(found.values()) == [date(2026, 10, 2)] and min(found) < 0
+    period = {"day_from": "2026-10-01", "day_to": "2026-11-30", "docs": "with"}
+    chat.login(client, staff["head"])
+    data = get(client, "sales", **period).json()
+    assert (tiles(data)["shipped_orders"], tiles(data)["new_clients"]) == (4, 2)
+
+
 def test_goods_demand_and_forecast_start_from_1c(client, staff, gw, glaze, monkeypatch):  # noqa: F811
     today = timezone.localdate()
     other = goods("Орех", "Орехи")

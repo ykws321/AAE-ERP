@@ -363,7 +363,8 @@ jobs:
         # Клиент проверяет сертификат по корню Caddy, как браузер сотрудника после staff.ps1.
         run: |
           printf 'CADDY_CERTS=local_certs\nCADDY_DEFAULT_SNI=default_sni 127.0.0.1\nSITE_ADDRESS=localhost, 127.0.0.1\nCSRF_TRUSTED_ORIGINS=https://localhost:18443\n' >> .env
-          docker compose up -d --wait web
+          # Caddy сервер не ждёт (compose.yml): проверке ниже нужны оба.
+          docker compose up -d --wait backend web
           docker compose cp web:/data/caddy/pki/authorities/local/root.crt /tmp/crm-root.crt
           curl --fail --silent --cacert /tmp/crm-root.crt https://localhost:18443/api/v1/health
           curl --fail --silent --cacert /tmp/crm-root.crt https://localhost:18443/ | grep -q '<div id="root">'

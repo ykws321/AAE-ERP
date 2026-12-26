@@ -3459,13 +3459,18 @@ def first_shipments(*, docs: str = "") -> dict[int, date]:
         .annotate(first=Min("shipped_at")).order_by()
     )  # fmt: skip
     found = {row["client_id"]: timezone.localtime(row["first"]).date() for row in rows}
-    own = set(found)
+
+    def bought(sales, among=None):
+        for row in _before_crm(sales):
+            client = _buyer(row)
+            if among is None or client in among:
+                found[client] = min(found.get(client, row["day"]), row["day"])
+
+    # Отбор читает свою базу 1С, а «все продажи» — вторую: у покупателя без карточки там другой
+    # номер, и новых клиентов «с документами» было 19 вместо 1058 (T62, круг 147).
     if docs:
-        own |= {_buyer(row) for row in _before_crm(ledger.first_sales(docs))}
-    for row in _before_crm(ledger.first_sales()):
-        client = _buyer(row)
-        if not docs or client in own:
-            found[client] = min(found.get(client, row["day"]), row["day"])
+        bought(ledger.first_sales(docs))
+    bought(ledger.first_sales(), among=set(found) if docs else None)
     return found
 
 

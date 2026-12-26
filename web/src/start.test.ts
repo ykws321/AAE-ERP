@@ -104,6 +104,8 @@ test("нет связи: вместо ошибки браузера — стра
   expect(answer.status).toBe(503);
   const text = await answer.text();
   expect(text).toContain("CRM открывается только в сети офиса");
+  // 24.12 ПК с CRM спал 70 минут, а страница винила Wi-Fi: в офисе он был цел (T62, круг 149).
+  expect(text).toContain("ПК, на\u00a0котором стоит CRM, выключен, спит или обновляется");
   expect(text).toContain("Повторить");
   expect(answer.headers.get("Content-Security-Policy")).toContain("default-src 'none'");
 });
