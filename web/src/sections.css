@@ -5817,8 +5817,9 @@ div.order-note small {
 div.order-note > button {
   margin-top: 8px;
 }
-/* Подсказки этапа нет: запись не прилипает к ленте шагов. */
-.order-steps + .order-note {
+/* Подсказки этапа нет или она красная, без отступа: запись не прилипает к строке выше. */
+.order-steps + .order-note,
+.late-line + .order-note {
   margin-top: 12px;
 }
 /* Когда и куда везти (T75): значок, день с местом, «Изменить» у края. */

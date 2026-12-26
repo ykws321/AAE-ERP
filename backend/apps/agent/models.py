@@ -67,7 +67,8 @@ class Draft(models.Model):
     reason = models.CharField("причина передачи", max_length=20, blank=True)
     text = models.TextField(blank=True)
     note = models.CharField("сводка для менеджера", max_length=500, blank=True)
-    instruction = models.CharField("правка менеджера", max_length=500, blank=True)
+    # Правку говорят голосом до 3 минут: это до 2 700 знаков (D-355).
+    instruction = models.CharField("правка менеджера", max_length=3000, blank=True)
     # Ответ, который сотрудник отправил на самом деле. Нужен для обучения агента.
     final_text = models.TextField(blank=True)
     # Файлы базы, которые агент предлагает приложить: [{"id": 12, "title": "Прайс"}] (S30).

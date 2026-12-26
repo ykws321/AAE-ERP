@@ -196,7 +196,7 @@ export default function DraftPanel(props: {
                 <LongText
                   line
                   value={instruction}
-                  limit={500}
+                  limit={3000}
                   placeholder={t.agent.instructionHint}
                   onChange={(event) => setInstruction(event.target.value)}
                 />
