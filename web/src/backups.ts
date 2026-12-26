@@ -17,7 +17,7 @@ export function backupLine(state: BackupState): string {
   return [
     formatMoment(state.last_ok_at),
     t.chat.size(state.size),
-    t.console.backupCopies(state.copies, state.keep),
+    t.console.backupCopies(state.copies, formatDate(state.oldest_on ?? null)),
   ].join(DOT);
 }
 

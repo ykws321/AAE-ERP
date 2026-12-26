@@ -35,8 +35,17 @@ from apps.website import service as website
 
 MB = 1024 * 1024
 STRINGS = Path(__file__).resolve().parents[2] / "web" / "src" / "strings.ts"
+BACKUPS = (STRINGS.parents[2] / "ops" / "backups.sh").read_text(encoding="utf-8")
+
+
+def _backup(name: str) -> int:
+    return int(re.search(rf"\{{BACKUP_{name}:-(\d+)\}}", BACKUPS).group(1))
+
+
 # Правило сервера и кусок текста экрана, который его называет. {} — число.
 RULES = {
+    "новые копии базы": (_backup("LAST"), "Хранятся {} новых копий"),
+    "дни копий базы": (_backup("KEEP"), "по 1 копии за каждый из {} дней."),
     "блокировка экрана": (settings.IDLE_LOCK_MINUTES // 60, "{} часа без действий. Введите"),
     "пауза входа": (settings.LOGIN_FAILURE_WINDOW_MINUTES, "Повторите вход через {} минут."),
     "«Смотреть как»": (viewing.MINUTES // 60, "экран сотрудника на {} час."),

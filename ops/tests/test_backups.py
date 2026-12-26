@@ -187,11 +187,27 @@ class Backup(unittest.TestCase):
         fresh.mkdir()
         two_days_ago = time.time() - 2 * 86400
         os.utime(stale, (two_days_ago, two_days_ago))
-        copy = self.make_copy(BACKUP_KEEP="2")
+        copy = self.make_copy(BACKUP_KEEP="2", BACKUP_LAST="1")
         self.assertEqual(
             self.copies(),
             sorted([".partial-2999-01-01_0000", "2000-01-03_0000", "2000-01-04_0000", copy.name]),
         )
+
+    def test_many_copies_in_one_day_do_not_push_out_the_days_before(self):
+        """26.12: за сутки 14 обновлений, у каждого своя копия — и все 14 копий были за 1 день."""
+        self.backups.mkdir()
+        old = [f"2000-01-{day:02}_{hour}" for day in range(1, 11) for hour in ("0230", "1200")]
+        today = [f"2000-02-01_{hour:02}00" for hour in range(20)]
+        for name in old + today:
+            (self.backups / name).mkdir()
+            (self.backups / name / "done").write_text("x", encoding="utf-8")
+        copy = self.make_copy()  # правило службы без настроек: 14 дней и 5 новых
+        days = [f"2000-01-{day:02}_1200" for day in range(1, 11)]
+        self.assertEqual(self.copies(), sorted([*days, *today[-4:], copy.name]))
+        # 4 дня вместе с сегодняшним, а 2 новые копии и так среди них.
+        copy.rename(self.backups / "2000-02-02_0000")
+        copy = self.make_copy(BACKUP_KEEP="4", BACKUP_LAST="2")
+        self.assertEqual(self.copies(), [days[-1], today[-1], "2000-02-02_0000", copy.name])
 
     def test_restore_needs_confirm(self):
         copy = self.make_copy()
@@ -253,6 +269,25 @@ class Backup(unittest.TestCase):
                 self.assertIn("копия не сделана", result.stdout)
                 self.assertEqual(self.status()["error"], code)
                 self.assertEqual([p.name for p in self.backups.iterdir() if p.is_dir()], [])
+
+    def test_loop_works_by_the_new_version_of_the_script(self):
+        """Служба живёт неделями: обновление CRM меняет файл, а не процесс."""
+        script = self.root / "backups.sh"
+        shutil.copy(SCRIPT, script)
+        self.fake(
+            "sleep",
+            SLEEP.replace(
+                "exit 0",
+                f"""printf '#!/usr/bin/env bash\\necho новая версия: $1\\n' >"{script}.n"
+mv "{script}.n" "{script}"
+exit 0""",
+            ),
+        )
+        result = subprocess.run(
+            ["bash", str(script), "loop"], env=self.env, capture_output=True, text=True, timeout=60
+        )
+        self.assertEqual(result.returncode, 99, result.stdout + result.stderr)
+        self.assertIn("новая версия: once", result.stdout)
 
     def test_loop_makes_a_copy(self):
         self.fake("sleep", SLEEP)

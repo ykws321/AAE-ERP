@@ -25,7 +25,11 @@ function state(extra: Partial<BackupState>): BackupState {
 describe("карточка резервных копий", () => {
   it("называет время, размер и число последней целой копии", () => {
     expect(backupLine(state({}))).toBe(
-      `${formatMoment(AT)}\u00a0· 5,5\u00a0МБ\u00a0· копий хранится:\u00a03 из 14`,
+      `${formatMoment(AT)}\u00a0· 5,5\u00a0МБ\u00a0· копий хранится:\u00a03`,
+    );
+    // 14 копий за 1 день — не 14 дней назад (D-359).
+    expect(backupLine(state({ copies: 17, oldest_on: "2026-12-13" }))).toContain(
+      "копий хранится:\u00a017, самая ранняя\u00a0— 13.12.2026",
     );
     expect(backupBadge(state({}))).toBe("state-working");
     expect(backupProblem(state({}))).toBe("");

@@ -1018,6 +1018,7 @@ export interface BackupState {
   last_ok_name: string;
   size: number;
   copies: number;
+  oldest_on?: string | null;
   keep: number;
   disk: { free: number; total: number; low: boolean } | null;
 }
