@@ -4,6 +4,7 @@ import logging
 import signal
 import sys
 import threading
+import time
 
 from django.core.management.base import BaseCommand
 from django.db import close_old_connections
@@ -13,6 +14,9 @@ from apps.jobs import service
 log = logging.getLogger(__name__)
 TICK = 5  # секунд между шагами службы: отметка, зависшие задания, задания с периодом
 IDLE = 1  # секунд ждёт поток, когда готовых заданий нет
+# Секунд на начатые задания при остановке, 1 срок на все потоки. «Печатает…» идёт до 25 секунд.
+# Docker ждёт службу дольше: stop_grace_period в compose.yml.
+FINISH = 30
 
 
 class Command(BaseCommand):
@@ -34,6 +38,8 @@ class Command(BaseCommand):
         stop = threading.Event()
         for name in (signal.SIGTERM, signal.SIGINT):
             signal.signal(name, lambda *_: stop.set())
+        while not stop.is_set() and not self.step(self.adopt):
+            stop.wait(IDLE)  # база ещё не отвечает
         pool = [
             threading.Thread(target=self.loop, args=(stop,), daemon=True) for _ in range(threads)
         ]
@@ -42,8 +48,16 @@ class Command(BaseCommand):
         while not stop.is_set():
             self.step(service.tick)
             stop.wait(TICK)
+        until = time.monotonic() + FINISH
         for thread in pool:  # поток заканчивает своё задание
-            thread.join(timeout=30)
+            thread.join(timeout=max(0, until - time.monotonic()))
+
+    def adopt(self) -> bool:
+        """Задания, оборванные вместе с прежней службой, идут сразу. Служба у CRM одна."""
+        count = service.recover(started=True)
+        if count:
+            log.warning("jobs: прежняя служба оборвала заданий: %s", count)
+        return True
 
     def step(self, action) -> bool:
         """Шаг службы. Ошибка шага (база не отвечает) не роняет службу."""

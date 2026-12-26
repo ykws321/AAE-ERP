@@ -1,4 +1,4 @@
-"""Проверки здоровья служб в compose.yml выдерживают занятый ПК (T61)."""
+"""Службы в compose.yml выдерживают занятый ПК (T61) и заканчивают дело при остановке (T62)."""
 
 import re
 import unittest
@@ -7,12 +7,22 @@ from pathlib import Path
 COMPOSE = Path(__file__).resolve().parents[2] / "compose.yml"
 
 
-def health(text: str, service: str) -> dict[str, int]:
+def part(text: str, service: str) -> str:
     block = re.search(rf"^  {service}:\n(.*?)(?=^  \S|^\S|\Z)", text, re.M | re.S)
-    if not block or "healthcheck:" not in block.group(1):
+    return block.group(1) if block else ""
+
+
+def health(text: str, service: str) -> dict[str, int]:
+    block = part(text, service)
+    if "healthcheck:" not in block:
         return {}
-    rows = re.findall(r"^      (interval|timeout|start_period): (\d+)s$", block.group(1), re.M)
+    rows = re.findall(r"^      (interval|timeout|start_period): (\d+)s$", block, re.M)
     return {name: int(value) for name, value in rows}
+
+
+def grace(text: str, service: str) -> int:
+    row = re.search(r"^    stop_grace_period: (\d+)s$", part(text, service), re.M)
+    return int(row.group(1)) if row else 0
 
 
 class Healthchecks(unittest.TestCase):
@@ -37,10 +47,28 @@ class Healthchecks(unittest.TestCase):
         self.assertLessEqual(places, 60)
         self.assertEqual(flags["keep-alive"], "0")
 
+    def test_services_finish_their_work_on_stop(self):
+        # ПК 26.12: без срока Docker убивал службу через 3 с, а «печатает…» перед сообщением идёт
+        # до 25 с. Обновление обрывало отправку клиенту и запрос сотрудника.
+        text = COMPOSE.read_text(encoding="utf-8")
+        backend = COMPOSE.parent / "backend"
+        worker = (backend / "apps/jobs/management/commands/runjobs.py").read_text(encoding="utf-8")
+        finish = int(re.search(r"^FINISH = (\d+)$", worker, re.M).group(1))
+        self.assertGreaterEqual(finish, 30)
+        self.assertGreaterEqual(grace(text, "worker"), finish + 5)
+        # gunicorn даёт начатым запросам 30 с, если --graceful-timeout не задан.
+        self.assertNotIn("--graceful-timeout", (backend / "Dockerfile").read_text(encoding="utf-8"))
+        self.assertGreaterEqual(grace(text, "backend"), 35)
+        # База пишет всё на диск до выхода. Убитая база на старте разбирает журнал.
+        for name in ("db", "gateway-db"):
+            self.assertGreaterEqual(grace(text, name), 60, name)
+
     def test_check_reads_only_its_service(self):
         text = "  a:\n    x: 1\n  b:\n    healthcheck:\n      timeout: 5s\nvolumes:\n"
         self.assertEqual(health(text, "a"), {})
         self.assertEqual(health(text, "b"), {"timeout": 5})
+        text = "  a:\n    x: 1\n  b:\n    stop_grace_period: 5s\nvolumes:\n"
+        self.assertEqual((grace(text, "a"), grace(text, "b"), grace(text, "c")), (0, 5, 0))
 
 
 if __name__ == "__main__":

@@ -211,11 +211,15 @@ def work_once(now: datetime | None = None) -> bool:
     return True
 
 
-def recover(now: datetime | None = None) -> int:
-    """Задание «идёт» дольше STALE: служба упала. Оно идёт в очередь или закрывается с ошибкой."""
+def recover(now: datetime | None = None, *, started: bool = False) -> int:
+    """Задание «идёт» дольше STALE: служба упала. Оно идёт в очередь или закрывается с ошибкой.
+
+    started — служба только поднялась: всё, что «идёт», оборвано вместе с прежней службой. Ждать
+    STALE нельзя: оборванное задание держит свою полосу, номер WhatsApp молчит 10 минут."""
     now = now or timezone.now()
     count = 0
-    for job in Job.objects.filter(state=State.RUNNING, started_at__lt=now - STALE):
+    rows = Job.objects.filter(state=State.RUNNING)
+    for job in rows if started else rows.filter(started_at__lt=now - STALE):
         spec = HANDLERS.get(job.kind)
         if spec is None or job.attempts >= spec.attempts:
             _close(job, State.FAILED, "stale")
