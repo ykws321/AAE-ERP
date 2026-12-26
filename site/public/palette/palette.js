@@ -35,12 +35,23 @@ const toast = (msg) => { const t = $('#toast'); t.textContent = msg; if (toastTw
 /* The page is built in steps. Between 2 steps the browser draws and answers a touch, so no step holds a phone for long.
    A hidden tab draws no frames: there the next step comes by the timer. */
 const turn = () => new Promise((next) => { setTimeout(next, 120); requestAnimationFrame(() => setTimeout(next)); });
+/* The browser itself says that the first words are on the screen: a frame asked for is not a frame shown, a busy phone
+   shows it later. A hidden tab shows nothing, and an old browser does not say: there 1 step is enough. */
+const painted = () => new Promise((next) => {
+  if (document.hidden || !(window.PerformanceObserver && (PerformanceObserver.supportedEntryTypes || []).includes('paint'))) return turn().then(next);
+  setTimeout(next, 800);
+  new PerformanceObserver((list, me) => { if (list.getEntriesByName('first-contentful-paint').length) { me.disconnect(); next(); } }).observe({ type: 'paint', buffered: true });
+});
 
 async function init() {
   gsap.registerPlugin(ScrollTrigger, Flip);
   /* the net is for the photos of the hero first: while they come, the small textures below it are not asked for
      (.wait of palette.css); their colours are there from the start */
   document.documentElement.classList.add('wait');
+
+  /* The first frame, the name of the company, goes before the 5 big photos: they took the whole net of a phone, and the
+     words came after them */
+  await painted();
 
   /* ---------- build: hero bands, 1 band = 1 group of the catalogue */
   const small = innerWidth < 900;

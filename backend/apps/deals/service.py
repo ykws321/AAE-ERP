@@ -1086,8 +1086,10 @@ def my_day(user, scope: str = "mine", limit: int = LIST_LIMIT) -> dict:
         "terms": _wait_terms(user).select_related("client", "owner").order_by("stage_at", "id"),
         "overdue": tasks.filter(due_at__lt=now),
         "today": tasks.filter(due_at__gte=now, due_at__lt=end),
-        "leads": rows.filter(pk__in=leads).exclude(owner=None).order_by("stage_at"),
-        "idle": rows.filter(pk__in=idle.values("pk")).exclude(owner=None).order_by("stage_at"),
+        "leads": rows.filter(pk__in=leads).exclude(owner=None).order_by("stage_at", "id"),
+        "idle": rows.filter(pk__in=idle.values("pk"))
+        .exclude(owner=None)
+        .order_by("stage_at", "id"),
     }
     return {
         **{name: list(query[:limit]) for name, query in lists.items()},
@@ -1126,7 +1128,9 @@ def load() -> list[dict]:
         })  # fmt: skip
     # Отключённый без сделок, но с заказами и образцами: работа стояла, и её не видел никто.
     gone = User.objects.exclude(is_active=True, role__in=OWNER_ROLES)
-    for person in gone.exclude(pk__in=[row["user_id"] for row in out]).order_by("first_name"):
+    for person in gone.exclude(pk__in=[row["user_id"] for row in out]).order_by(
+        "first_name", "email"
+    ):
         if any(_rest(person.pk).values()):
             out.append({"user_id": person.pk, "name": person.get_full_name() or person.email,
                         "active": False, "open": 0, "overdue": 0, "today": 0})  # fmt: skip
@@ -1466,7 +1470,7 @@ def board(user, funnel: str, scope: str = "mine", limit: int = LIST_LIMIT) -> di
                 "deals": list(
                     live.filter(stage=code)
                     .annotate(has_task=_with_task(), waits=_waits(), back=_returned())
-                    .order_by("due_at", "stage_at")[:limit]
+                    .order_by("due_at", "stage_at", "id")[:limit]
                 ),
             }
             for code in funnels.stages(funnel)
@@ -1547,7 +1551,7 @@ def told_in(deal: Deal, rows) -> tuple[dict, dict]:
 def tasks_of(deal: Deal) -> list[Task]:
     """Открытые задачи сделки и 5 последних закрытых."""
     rows = deal.tasks.select_related("assignee")
-    closed = rows.exclude(state=Task.State.OPEN).order_by("-done_at")[:5]
+    closed = rows.exclude(state=Task.State.OPEN).order_by("-done_at", "-id")[:5]
     return [*rows.filter(state=Task.State.OPEN), *closed]
 
 

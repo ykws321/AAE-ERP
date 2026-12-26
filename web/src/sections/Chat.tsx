@@ -43,7 +43,9 @@ import {
   canForward,
   chooseHint,
   copyText,
+  heldAbove,
   joinTexts,
+  meets,
   noNumbersText,
   opensUp,
   plainText,
@@ -514,6 +516,7 @@ function Feed(props: {
   const [feed, setFeed] = useState<ChatFeed | null>(null);
   const [older, setOlder] = useState<ChatMessage[]>([]);
   const [more, setMore] = useState(true);
+  const fed = useRef<ChatMessage[]>([]); // прошлая страница ленты
   const [text, setText] = useState(() => draftText(dialogId));
   const [error, setError] = useState("");
   // Лента читается раз в 5 секунд: своя ошибка уходит с первым ответом, а «не отправлено» стоит,
@@ -544,7 +547,11 @@ function Feed(props: {
       getJson<ChatFeed>(`${API}/dialogs/${dialogId}/messages`)
         .then((data) => {
           if (!active) return;
+          const before = fed.current;
+          fed.current = data.items;
           setFeed(data);
+          setOlder((rows) => heldAbove([...rows, ...before], data.items));
+          if (before.length > 0 && !meets(before, data.items)) setMore(true);
           setLost("");
           // Человек открыл диалог: счётчик новых сообщений идёт в 0.
           if (data.dialog.unread > 0) {
@@ -585,7 +592,10 @@ function Feed(props: {
       const page = await getJson<ChatFeed>(`${API}/dialogs/${dialogId}/messages`, {
         before: first.id,
       });
-      setOlder((rows) => [...page.items, ...rows]);
+      // Пока страница шла, лента могла начаться заново: чужое место она не занимает.
+      setOlder((rows) =>
+        (rows[0] ?? fed.current[0])?.id === first.id ? [...page.items, ...rows] : rows,
+      );
       if (page.items.length === 0) setMore(false);
     } catch (problem) {
       setError(problemText(problem));

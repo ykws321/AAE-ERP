@@ -167,8 +167,10 @@ def view(start, end, *, owner_id: int | None = None) -> dict:
             return any(found[order_id]["owner_id"] == owner_id for order_id in pay["part"])
         return pay["client_id"] is not None and owners.get(pay["client_id"]) == owner_id
 
+    # Свежая оплата стоит первой, как в других списках с датой: за «Показать ещё» она пряталась
+    # от человека, который пришёл проверить сегодняшний день (T62, круг 143).
     rows = []
-    for pay in pays:
+    for pay in reversed(pays):
         if not start <= pay["day"] <= end or not own_pay(pay):
             continue
         # Оплата за заказы 2 менеджеров: чужой номер менеджер не видит и не откроет.

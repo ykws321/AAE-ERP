@@ -181,6 +181,9 @@ def test_payment_finds_its_order_by_sale_number_then_amount(db, people, cafe):  
         "00008": ("", "", ""),
         "00009": ("", "", ""),
     }
+    # Свежая оплата первая: человек проверяет сегодняшний день, а не начало периода (T62, круг 143).
+    listed = [row["pay_doc"] for row in found["payments"]]
+    assert (listed[0], listed[-1]) == ("00009", "00007")
     waiting = {row["order"]: row["pay_number"] for row in found["waiting"]}
     # Отсрочка до отгрузки оплату не ждёт; оплаченный заказ — тоже.
     assert waiting == {by_number.pk: "00002", by_amount.pk: "00005", twin_a.pk: "",

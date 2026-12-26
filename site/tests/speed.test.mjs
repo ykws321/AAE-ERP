@@ -40,6 +40,7 @@ test("the page is built in steps, and the preloader opens it when it is whole", 
   const marks = ["build: hero bands", "hero: the bands and what runs out", "build: marquee", "build: task scene", "build: statement", "build: catalogue", "smooth scroll", "catalogue: tiles rise"].map((m) => at("---------- " + m));
   assert.deepEqual(marks, [...marks].sort((a, b) => a - b), "the photos of the hero are asked for first");
   for (let i = 1; i < marks.length; i++) if (i !== 1) assert.ok(js.slice(marks[i - 1], marks[i]).includes("await turn();"), `a step before mark ${i}`);
+  assert.ok(js.slice(at("classList.add('wait')"), marks[0]).includes("await painted();"), "the first frame goes before the photos: they took the whole net of a phone, and the words came after them");
   const end = js.lastIndexOf("await turn();"); assert.ok(at("intro.play()") > end && at("$('.pre').remove()") > end && at("window.__wall = wall") < end, "nothing is built after the page is shown");
   assert.match(js, /getContext\('2d', \{ willReadFrequently: true \}\)/, "the grain is not read back from the graphics card");
 });
@@ -59,6 +60,27 @@ test("a step waits for a frame, and a hidden tab, which draws none, goes on by t
     return done && t;
   };
   assert.ok(await run(true) < 40); assert.equal(await run(false), 120);
+});
+
+test("the photos wait for the words on the screen, not for a frame that was asked for", async () => {
+  const src = read("palette/palette.js").match(/const painted = [\s\S]+?\n\}\);/)[0];
+  const run = async ({ at = Infinity, other = false, types = ["paint"], hidden = false, none = false }) => {
+    const timers = []; let done = 0, off = 0, asked;
+    class PerformanceObserver {
+      static supportedEntryTypes = types;
+      constructor(f) { this.f = f; }
+      observe(o) { asked = o; const say = (name) => this.f({ getEntriesByName: (n) => n === name ? [1] : [] }, this); if (other) timers.push([5, () => say("first-paint")]); if (at < Infinity) timers.push([at, () => say("first-contentful-paint")]); }
+      disconnect() { off++; }
+    }
+    const window = none ? {} : { PerformanceObserver };
+    const painted = vm.runInNewContext(`${src} painted`, { window, PerformanceObserver, document: { hidden }, turn: () => new Promise((next) => timers.push([16, next])), setTimeout: (f, ms) => timers.push([ms, f]) });
+    painted().then(() => { done = 1; }); let t = 0;
+    while (timers.length && !done) { timers.sort((a, b) => a[0] - b[0]); const [ms, f] = timers.shift(); t = ms; f(); for (let i = 0; i < 5; i++) await null; }
+    return [done && t, off, asked && asked.buffered];
+  };
+  assert.deepEqual(await run({ at: 300, other: true }), [300, 1, true], "the background alone is not the words");
+  assert.deepEqual(await run({}), [800, 0, true], "a browser that never says does not hold the page");
+  assert.equal((await run({ hidden: true }))[0], 16, "a hidden tab shows nothing"); assert.equal((await run({ types: ["mark"] }))[0], 16); assert.equal((await run({ none: true }))[0], 16);
 });
 
 test("the choices that are not taken can be read: 3 to 1 on every colour of the content", () => {

@@ -52,7 +52,7 @@ test("bands: the old way is gone whole: no footage, no lip stills, no second pho
   assert.match(readFileSync(file("/_l/palette.html"), "utf8"), /<script defer src="\/shared\/wall\.js">[\s\S]*<script defer src="\/palette\/palette\.js"/, "wall.js is read before palette.js");
 });
 
-// The company logo (D-166, D-170): the whole mark (leaf, hand and «aae» with margins) is the tab icon, the preloader,
+// The company logo (D-166, D-170): the whole mark (leaf, hand and «aae» with margins) is the tab icon (aae-icon.png), the preloader,
 // the header logo, og:image and Organization.logo; the footer shows the mark without its green square, as a mask in
 // the colour of the layout, so no green label sits on a green or lime footer.
 test("company logo: the whole mark in the head, the sign in both footers", () => {
@@ -61,6 +61,7 @@ test("company logo: the whole mark in the head, the sign in both footers", () =>
   assert.equal(mark.toString("ascii", 1, 4), "PNG");
   assert.deepEqual([mark.readUInt32BE(16), mark.readUInt32BE(20)], [512, 512], "square mark, sharp on a 3x screen");
   const light = png("/media/aae-mark-s.webp"); assert.deepEqual(webpSize(light), [312, 312], "104 px on a 3x phone"); assert.ok(light.length < 8 * 1024, `the logo of the page: ${light.length} bytes`);
+  const icon = png("/media/aae-icon.png"); assert.deepEqual([icon.readUInt32BE(16), icon.readUInt32BE(20)], [96, 96], "the tab icon"); assert.ok(icon.length < 3 * 1024, `the browser asks for it before the title is drawn: ${icon.length} bytes`);
   assert.equal(sign.toString("ascii", 1, 4), "PNG");
   assert.equal(sign[25], 6, "the sign is RGBA: its alpha is the mask");
   const css = readFileSync(file("shared/site.css"), "utf8");
@@ -70,7 +71,7 @@ test("company logo: the whole mark in the head, the sign in both footers", () =>
   for (const page of ["_l/palette.html", "_l/task.html"]) {
     const html = readFileSync(file(page), "utf8");
     assert.doesNotMatch(html, /aae-label/, `${page}: no green label on the site`);
-    assert.match(html, /<link rel="icon" href="\/media\/aae-mark\.png">/, `${page}: tab icon`);
+    assert.match(html, /<link rel="icon" href="\/media\/aae-icon\.png" sizes="96x96" type="image\/png">/, `${page}: tab icon`);
     assert.match(html, /class="head__logo"[^>]*><img src="\/media\/aae-mark-s\.webp"/, `${page}: header logo`);
     assert.match(html, /class="foot__brand"><i class="foot__sign" role="img" aria-label="Логотип AlmatyAgroExport"><\/i>/, `${page}: footer sign`);
     assert.match(html, /property="og:image" content="https:\/\/almatyagroexport\.kz\/media\/aae-mark\.png"/, `${page}: og:image`);
