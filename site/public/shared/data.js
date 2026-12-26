@@ -2,7 +2,6 @@
    Скрипты макетов берут товары, группы, подборки и подписи только отсюда. */
 (() => {
   'use strict';
-  document.documentElement.classList.add('js');
   let c = {};
   const el = document.getElementById('site-data');
   try { c = el ? JSON.parse(el.textContent) : {}; } catch (e) { c = {}; }

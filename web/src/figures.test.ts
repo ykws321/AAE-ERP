@@ -74,8 +74,12 @@ test("тесный отступ колонок — только где табл�
   const at = (rule: string) => flat.indexOf(rule);
   // Места мало — сначала мельче буквы, потом зазор (круг 48): 6 px остались самым узким таблицам.
   const nine = ".report-table:has(th:nth-child(9)) :is(th, td)";
-  const wide = `@container (max-width: 799px) { ${nine} { padding-inline: 4px; font-size: var(--t-s); } }`;
-  const narrow = `@container (max-width: 719px) { .report-table:not(dialog *):has(th:nth-child(7)) :is(th, td) { font-size: var(--t-s); } ${nine} { padding-inline: 3px; } }`;
+  // «Рынок»: 8 колонок сумм не входили и в 742 px, поэтому мелкие буквы начинаются с 799 (круг 142).
+  const seven =
+    ".report-table:not(dialog *):has(th:nth-child(7)) :is(th, td) { font-size: var(--t-s); }";
+  const wide = `@container (max-width: 799px) { ${seven} ${nine} { padding-inline: 4px; font-size: var(--t-s); } }`;
+  const eight = ".report-table:has(th:nth-child(8)) :is(th, td) { padding-inline: 4px; }";
+  const narrow = `@container (max-width: 719px) { ${eight} ${nine} { padding-inline: 3px; } }`;
   expect(at(wide)).toBeGreaterThan(0);
   // У правил 1 вес: побеждает последнее, узкое место — ниже.
   expect(at(narrow)).toBeGreaterThan(at(wide));

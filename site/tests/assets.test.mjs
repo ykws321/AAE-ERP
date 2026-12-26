@@ -49,7 +49,7 @@ test("bands: the old way is gone whole: no footage, no lip stills, no second pho
   for (const id of ["rasp", "apple"]) for (const end of [".mp4", "-a.webp", "-b.webp", "-lip.webp"]) assert.equal(existsSync(file(`/media/flow/${id}${end}`)), false, id + end);
   assert.equal(existsSync(file("/shared/fx.js")), false);
   assert.doesNotMatch(readFileSync(file("/_l/palette.html"), "utf8"), /fx\.js|flow\.js/);
-  assert.match(readFileSync(file("/_l/palette.html"), "utf8"), /<script src="\/shared\/wall\.js">[\s\S]*<script src="\/palette\/palette\.js"/, "wall.js is read before palette.js");
+  assert.match(readFileSync(file("/_l/palette.html"), "utf8"), /<script defer src="\/shared\/wall\.js">[\s\S]*<script defer src="\/palette\/palette\.js"/, "wall.js is read before palette.js");
 });
 
 // The company logo (D-166, D-170): the whole mark (leaf, hand and «aae» with margins) is the tab icon, the preloader,
@@ -60,6 +60,7 @@ test("company logo: the whole mark in the head, the sign in both footers", () =>
   const mark = png("/media/aae-mark.png"), sign = png("/media/aae-sign.png");
   assert.equal(mark.toString("ascii", 1, 4), "PNG");
   assert.deepEqual([mark.readUInt32BE(16), mark.readUInt32BE(20)], [512, 512], "square mark, sharp on a 3x screen");
+  const light = png("/media/aae-mark-s.webp"); assert.deepEqual(webpSize(light), [312, 312], "104 px on a 3x phone"); assert.ok(light.length < 8 * 1024, `the logo of the page: ${light.length} bytes`);
   assert.equal(sign.toString("ascii", 1, 4), "PNG");
   assert.equal(sign[25], 6, "the sign is RGBA: its alpha is the mask");
   const css = readFileSync(file("shared/site.css"), "utf8");
@@ -70,13 +71,13 @@ test("company logo: the whole mark in the head, the sign in both footers", () =>
     const html = readFileSync(file(page), "utf8");
     assert.doesNotMatch(html, /aae-label/, `${page}: no green label on the site`);
     assert.match(html, /<link rel="icon" href="\/media\/aae-mark\.png">/, `${page}: tab icon`);
-    assert.match(html, /class="head__logo"[^>]*><img src="\/media\/aae-mark\.png"/, `${page}: header logo`);
+    assert.match(html, /class="head__logo"[^>]*><img src="\/media\/aae-mark-s\.webp"/, `${page}: header logo`);
     assert.match(html, /class="foot__brand"><i class="foot__sign" role="img" aria-label="Логотип AlmatyAgroExport"><\/i>/, `${page}: footer sign`);
     assert.match(html, /property="og:image" content="https:\/\/almatyagroexport\.kz\/media\/aae-mark\.png"/, `${page}: og:image`);
     const ld = JSON.parse(html.match(/<script type="application\/ld\+json">(.+?)<\/script>/)[1]);
     assert.equal(ld.logo, "https://almatyagroexport.kz/media/aae-mark.png", `${page}: Organization.logo`);
   }
-  assert.match(readFileSync(file("_l/palette.html"), "utf8"), /<img class="pre__logo" src="\/media\/aae-mark\.png"/, "palette: preloader logo");
+  assert.match(readFileSync(file("_l/palette.html"), "utf8"), /<img class="pre__logo" src="\/media\/aae-mark-s\.webp"/, "palette: preloader logo");
 });
 
 test("tile price: the sum and «за кг» stay on one line on every screen (owner 07.12)", () => {
