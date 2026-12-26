@@ -28,6 +28,7 @@ import {
   ErrorLine,
   FaultLine,
   HeadAction,
+  LongText,
   Modal,
   MoreButton,
   PageHint,
@@ -666,9 +667,9 @@ function LaunchForm(props: {
           <>
             <label className="field">
               {p.intro}
-              <input
-                type="text"
-                maxLength={200}
+              <LongText
+                line
+                limit={200}
                 value={intro}
                 onChange={(event) => setIntro(event.target.value)}
               />
@@ -925,9 +926,9 @@ function RunCard(props: { run: AgentRun; onReviewed: (run: AgentRun) => void }) 
         <div className="agent-review">
           <label className="field">
             {p.reviewNote}
-            <input
-              type="text"
-              maxLength={300}
+            <LongText
+              line
+              limit={300}
               value={note}
               onChange={(event) => setNote(event.target.value)}
             />
@@ -1211,9 +1212,9 @@ function LessonCard(props: {
         <form className="form" onSubmit={submit}>
           <label className="field">
             {l.lessonText}
-            <textarea
+            <LongText
               rows={3}
-              maxLength={300}
+              limit={300}
               value={text}
               onChange={(event) => setText(event.target.value)}
               required

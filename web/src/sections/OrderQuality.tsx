@@ -7,6 +7,7 @@ import { validLine } from "../library";
 import { fileLook } from "../links";
 import { t } from "../strings";
 import type { Addressee, Order, QualityFile } from "../types";
+import { LongText } from "../ui";
 import RecipientField from "./RecipientField";
 
 const q = t.orders.quality;
@@ -171,9 +172,9 @@ export function QualityForm(props: {
       {files.length > MAX_FILES && <p className="form-hint">{q.limit(MAX_FILES)}</p>}
       <label className="field">
         <span>{t.orders.sendCaption}</span>
-        <textarea
+        <LongText
           rows={3}
-          maxLength={1000}
+          limit={1000}
           value={note}
           onChange={(event) => setNote(event.target.value)}
         />

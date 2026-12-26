@@ -26,6 +26,7 @@ import {
   Empty,
   ErrorLine,
   FaultLine,
+  LongText,
   Modal,
   PageHint,
   Reading,
@@ -768,9 +769,9 @@ function PurchaseWindow(props: { row: PurchaseTask; onClose: () => void; onDone:
         <p className="form-hint">{made ? d.purchaseEditHint : d.purchaseHint}</p>
         <label className="field">
           <span>{d.purchaseNote}</span>
-          <textarea
+          <LongText
             rows={2}
-            maxLength={200}
+            limit={200}
             value={note}
             onChange={(event) => setNote(event.target.value)}
           />
@@ -947,9 +948,9 @@ function SupplyWindow(props: {
         <p className="form-hint">{no ? d.supplyNoHint : d.supplyHint}</p>
         <label className="field">
           <span>{no ? d.supplyReason : d.supplyNote}</span>
-          <textarea
+          <LongText
             rows={2}
-            maxLength={200}
+            limit={200}
             required={no}
             value={note}
             onChange={(event) => setNote(event.target.value)}

@@ -12,7 +12,7 @@ import type {
   PriceSetup,
   PriceTemplate,
 } from "../types";
-import { Empty, ErrorLine, Modal, Reading, SectionLink } from "../ui";
+import { Empty, ErrorLine, LongText, Modal, Reading, SectionLink } from "../ui";
 import PriceTypeFit from "./PriceTypeFit";
 
 const API = "/api/v1/prices";
@@ -155,9 +155,9 @@ export default function PriceListWindow(props: {
             </fieldset>
             <label className="field">
               {p.caption}
-              <textarea
+              <LongText
                 rows={2}
-                maxLength={1000}
+                limit={1000}
                 value={caption}
                 onChange={(event) => setCaption(event.target.value)}
               />

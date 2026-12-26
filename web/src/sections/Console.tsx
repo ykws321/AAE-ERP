@@ -19,6 +19,7 @@ import {
   ErrorLine,
   FaultLine,
   KeptOption,
+  LongText,
   Modal,
   PasswordField,
   Reading,
@@ -172,9 +173,9 @@ function WorkHours(props: { policy: AgentPolicy; onSaved: (policy: AgentPolicy) 
       <p className="form-hint">{t.agent.waitHint}</p>
       <label className="field">
         {t.agent.handoffText}
-        <textarea
+        <LongText
           rows={2}
-          maxLength={300}
+          limit={300}
           value={handoff}
           onChange={(event) => setHandoff(event.target.value)}
         />

@@ -49,6 +49,7 @@ User = get_user_model()
 OWNER_ROLES = (Role.MANAGER, Role.TEAM_LEAD, Role.SALES_HEAD)
 BUSINESS = "production"  # «Тип производства»: тот же ответ, что «Деятельность» в карточке клиента
 LIST_LIMIT = 50
+TASK_MAX = 200  # знаков в названии задачи
 TASK_DAYS = 730  # срок задачи человек ставит от сегодня и не дальше 2 лет
 RETURN_DAYS = 180  # «заказ будет» и «отложить» — не дальше полугода
 # Компания написала первой: столько дней ждём ответа клиента, потом решает менеджер (D-259).
@@ -858,6 +859,15 @@ def _doer(*people, to_head: bool = False):
     return head or working or next((one for one in people if one is not None), None)
 
 
+def short_title(text: str) -> str:
+    """Название задачи, которую ставит CRM. Длинный текст кончается многоточием на целом слове:
+    менеджер видит, что это не всё (D-352)."""
+    text = " ".join(text.split())
+    if len(text) <= TASK_MAX:
+        return text
+    return text[:TASK_MAX].rsplit(" ", 1)[0][: TASK_MAX - 1].rstrip() + "…"
+
+
 def agent_task(
     client_id: int | None, title: str, *, minutes: int = 30, to_head=False, fallback=None
 ) -> Task | None:
@@ -876,7 +886,7 @@ def agent_task(
     if deal is None:
         return None
     assignee = _doer(deal.owner, fallback, to_head=to_head)
-    task = Task.objects.create(deal=deal, assignee=assignee, title=" ".join(title.split())[:200],
+    task = Task.objects.create(deal=deal, assignee=assignee, title=short_title(title),
                                due_at=timezone.now() + timedelta(minutes=minutes))  # fmt: skip
     record("deals.task_added", obj=deal, data={"task": task.pk, "by": "agent"})
     return task
@@ -2143,7 +2153,7 @@ def chain_task(deal_id: int, title: str, *, to_head: bool = False) -> int | None
     if deal is None:
         return None
     assignee = _doer(deal.owner, to_head=to_head)
-    task = Task.objects.create(deal=deal, assignee=assignee, title=" ".join(title.split())[:200],
+    task = Task.objects.create(deal=deal, assignee=assignee, title=short_title(title),
                                due_at=timezone.now() + timedelta(days=1))  # fmt: skip
     record("deals.task_added", obj=deal, data={"task": task.pk, "by": "chain"})
     return task.pk

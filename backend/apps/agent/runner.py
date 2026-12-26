@@ -322,7 +322,7 @@ def _act(launch: Launch, dialog, message, policy, result: dict) -> Run:
             run.reason = run.reason or missed
         if launch.skill == "complaint":
             channels.hand_to_human(dialog)
-            deals.agent_task(dialog.client_id, f"Жалоба клиента: {result['note']}"[:200],
+            deals.agent_task(dialog.client_id, f"Жалоба клиента: {result['note']}",
                              minutes=24 * 60, to_head=True,
                              fallback=dialog.channel.owner)  # fmt: skip
     run.save()

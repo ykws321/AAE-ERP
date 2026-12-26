@@ -9,13 +9,14 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
-import type { ComponentProps, CSSProperties, ReactNode } from "react";
+import type { ChangeEvent, ComponentProps, CSSProperties, ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { CircleHelp, Ellipsis, Eye, EyeOff, Link, X } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import { splitActions } from "./actions";
 import { askFirst, setAsker } from "./ask";
 import type { Question } from "./ask";
+import { textLimit } from "./compose";
 import { DAY_FIRST, DAY_LAST, formatCount, formatMoment, groupSum, wholeDay } from "./format";
 import { Guard } from "./Guard";
 import { isFinal, LIST_MAX, usePhone, usePickedInView, useRoom } from "./hooks";
@@ -962,6 +963,43 @@ export function WordList({ id, words }: { id: string; words: string[] }) {
         <option key={word} value={word} />
       ))}
     </datalist>
+  );
+}
+
+// Текст с пределом (D-352). Своё maxLength браузер выполняет молча: конец вставленного текста
+// пропадает, и клиенту ушёл бы обрывок. Здесь лишнее остаётся в поле, счётчик краснеет, а форма
+// не отправляется. Предел считает и сервер: знаки, а не пары кодов, без пробелов по краям.
+type LongTextProps = Omit<ComponentProps<"textarea">, "maxLength" | "value" | "onChange"> & {
+  limit: number;
+  value: string;
+  onChange: (event: ChangeEvent<HTMLTextAreaElement | HTMLInputElement>) => void;
+  // Поле в 1 строку: тема письма, адрес доставки.
+  line?: boolean;
+  list?: string;
+};
+export function LongText({ limit, line, list, rows, ...rest }: LongTextProps) {
+  const box = useRef<HTMLTextAreaElement & HTMLInputElement>(null);
+  const id = useId();
+  const length = [...rest.value.trim()].length;
+  const { show, over } = textLimit(length, limit);
+  const text = over > 0 ? t.textOver(limit, over) : "";
+  useLayoutEffect(() => box.current?.setCustomValidity(text), [text]);
+  const field = {
+    ...(rest as ComponentProps<"input"> & ComponentProps<"textarea">),
+    ref: box,
+    "aria-invalid": over > 0 || undefined,
+    "aria-describedby": show ? id : rest["aria-describedby"],
+  };
+  return (
+    <>
+      {line ? <input type="text" list={list} {...field} /> : <textarea rows={rows} {...field} />}
+      {show && (
+        <small id={id} className={over > 0 ? "text-limit over" : "text-limit"}>
+          {over > 0 && <span role="alert">{text}</span>}
+          <span className="num">{t.chat.textCount(length, limit)}</span>
+        </small>
+      )}
+    </>
   );
 }
 

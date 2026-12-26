@@ -3808,7 +3808,8 @@ p.qr-done {
   border: 2px dashed var(--accent);
   border-radius: var(--r-m);
 }
-/* Счётчик знаков у поля ответа: виден с 80 % предела, за пределом — красный. */
+/* Счётчик знаков у поля ответа и у текста с пределом: виден с 80 % предела, за ним — красный. */
+.text-limit,
 .composer-limit {
   display: flex;
   gap: 12px;
@@ -3817,9 +3818,15 @@ p.qr-done {
   font-size: var(--t-s);
   color: var(--ink-2);
 }
+.text-limit.over,
 .composer-limit.over {
   justify-content: space-between;
   color: var(--danger);
+}
+.text-limit .num,
+.composer-limit .num {
+  flex: none;
+  white-space: nowrap;
 }
 .composer-row {
   display: flex;

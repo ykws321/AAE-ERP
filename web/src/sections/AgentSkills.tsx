@@ -9,7 +9,7 @@ import { problemText, useAgain } from "../hooks";
 import { t } from "../strings";
 import { windowSaved } from "../typed";
 import type { AgentSkill, AgentSkills, AgentSkillVersion } from "../types";
-import { ErrorLine, FaultLine, HeadAction, Modal, Reading } from "../ui";
+import { ErrorLine, FaultLine, HeadAction, LongText, Modal, Reading } from "../ui";
 import type { Fault } from "../ui";
 
 const API = "/api/v1/agent/skills";
@@ -208,19 +208,19 @@ function SkillWindow(props: {
               <p className="form-hint">{p.newVersionHint}</p>
               <label className="field">
                 {p.skillText}
-                <textarea
+                <LongText
                   rows={12}
                   required
-                  maxLength={20000}
+                  limit={20000}
                   value={text}
                   onChange={(event) => setText(event.target.value)}
                 />
               </label>
               <label className="field">
                 {p.skillNote}
-                <input
-                  type="text"
-                  maxLength={300}
+                <LongText
+                  line
+                  limit={300}
                   value={note}
                   onChange={(event) => setNote(event.target.value)}
                 />
@@ -368,19 +368,19 @@ function NewSkill(props: { onClose: (made: AgentSkill | null) => void }) {
         </label>
         <label className="field">
           {p.skillText}
-          <textarea
+          <LongText
             rows={12}
             required
-            maxLength={20000}
+            limit={20000}
             value={text}
             onChange={(event) => setText(event.target.value)}
           />
         </label>
         <label className="field">
           {p.skillNote}
-          <input
-            type="text"
-            maxLength={300}
+          <LongText
+            line
+            limit={300}
             value={note}
             onChange={(event) => setNote(event.target.value)}
           />

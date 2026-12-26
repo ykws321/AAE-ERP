@@ -3,6 +3,7 @@
 from datetime import date, timedelta
 from decimal import Decimal
 
+import pytest
 from django.utils import timezone
 
 from apps.audit.models import AuditLog
@@ -14,6 +15,7 @@ from apps.ledger.models import Counterparty, Sale, SaleLine
 from apps.orders import service as orders
 from apps.orders.models import Line, Order, Terms
 from apps.printing import service as printing
+from config.errors import ApiProblem
 
 from .test_auto_messages import line, people, sent_texts  # noqa: F401
 from .test_campaigns import person
@@ -22,7 +24,7 @@ NOW = timezone.now
 
 
 def product(name, *, seen=None, base="main", **fields):
-    return Product.objects.create(onec_ref=f"ref-{name}-{base}", base=base, code=name[:5],
+    return Product.objects.create(onec_ref=f"ref-{name}-{base}"[:36], base=base, code=name[:5],
                                   name=name, name_key=name.lower(), synced_at=NOW(),
                                   first_seen_at=seen, **fields)  # fmt: skip
 
@@ -68,6 +70,40 @@ def test_new_products_skip_services_copies_and_old_names(db):
     product("Старый код", seen=NOW(), is_active=False)
     product("Вчерашний", seen=since - timedelta(minutes=1))
     assert [item["name"] for item in catalog.new_products(since, NOW())] == ["Сироп клён"]
+
+
+def test_long_names_shorten_the_list_and_not_the_message(people, line, noon):  # noqa: F811
+    """10 длинных названий не влезли в 1000 знаков: короче становится список, а не конец
+    сообщения. Раньше конец срезался молча (D-352)."""
+    enable("new_product", noon - timedelta(days=1))
+    long = " ".join(["для слоёных изделий"] * 10)
+    for index in range(12):
+        product(f"Глазурь {index:02d} {long}", seen=noon - timedelta(hours=1))
+    assert service.event_round(noon) == ["new_product"]
+    text = Campaign.objects.get(origin="new_product").text
+    assert len(text) <= 1000
+    assert text.endswith("Хотите образец? Ответьте на это сообщение.")
+    named = text.count("Глазурь ")
+    assert 1 <= named < 10 and f"изделий и ещё {12 - named}." in text
+
+
+def test_the_list_shortens_only_past_the_limit():
+    fresh = [{"name": "Какао"}, {"name": "Сироп"}]
+    for tail, listed in ((988, "Какао, Сироп"), (989, "Какао и ещё 1")):
+        assert service._news("{товары}" + "а" * tail, fresh) == listed + "а" * tail
+
+
+def test_draft_longer_than_the_limit_is_not_launched(client, people, line, noon):  # noqa: F811
+    """Свой текст на 1000 знаков и 1 длинное название: черновик целый, запуск просит сократить."""
+    enable("new_product", noon - timedelta(days=1))
+    AutoMessage.objects.filter(kind="new_product").update(text="а" * 980 + " {товары} Конец")
+    product("Глазурь " + "для слоёных изделий " * 5, seen=noon - timedelta(hours=1))
+    service.event_round(noon)
+    draft = Campaign.objects.get(origin="new_product")
+    assert draft.text.endswith("Конец") and len(draft.text) > 1000
+    with pytest.raises(ApiProblem) as refused:
+        service.launch(people["marketer"], draft.pk)
+    assert refused.value.code == "too_long"
 
 
 def test_new_products_make_one_draft_a_day_after_ten(people, line, noon):  # noqa: F811

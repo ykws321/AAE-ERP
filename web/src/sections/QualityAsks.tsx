@@ -6,7 +6,7 @@ import { filesMoved, problemText, useAgain, usePulse } from "../hooks";
 import { FILE_TYPES } from "../library";
 import { t } from "../strings";
 import type { LibraryFile, WantedPaper } from "../types";
-import { Empty, ErrorLine, FaultLine, Modal, Reading } from "../ui";
+import { Empty, ErrorLine, FaultLine, LongText, Modal, Reading } from "../ui";
 import type { Fault } from "../ui";
 
 const API = "/api/v1/library/wanted";
@@ -160,9 +160,9 @@ function RefuseWindow(props: { row: WantedPaper; onClose: () => void; onDone: ()
         </p>
         <label className="field">
           <span>{a.reason}</span>
-          <textarea
+          <LongText
             rows={3}
-            maxLength={300}
+            limit={300}
             value={note}
             onChange={(event) => setNote(event.target.value)}
           />

@@ -6,6 +6,7 @@ import { placeHref } from "../links";
 import { shipDay, shipLate, shipPlace } from "../orders";
 import { t } from "../strings";
 import type { Order } from "../types";
+import { LongText } from "../ui";
 import OutLink from "./OutLink";
 
 const s = t.orders.shipping;
@@ -85,9 +86,10 @@ export function ShipForm(props: {
       {way === "delivery" && (
         <label className="field">
           <span>{s.address}</span>
-          <input
+          <LongText
+            line
             required
-            maxLength={300}
+            limit={300}
             list={list}
             autoComplete="off"
             value={place}

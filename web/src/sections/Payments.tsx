@@ -10,7 +10,7 @@ import { t } from "../strings";
 import type { Me } from "../api";
 import { useKept } from "../place";
 import type { PayCheck, PayChecks } from "../types";
-import { DayField, Empty, ErrorLine, FaultLine, OnecLate, SectionHead } from "../ui";
+import { DayField, Empty, ErrorLine, FaultLine, LongText, OnecLate, SectionHead } from "../ui";
 import type { Fault } from "../ui";
 import ClientName from "./ClientName";
 import OrderName from "./OrderName";
@@ -255,9 +255,9 @@ function PayRow(props: {
           </label>
           <label className="day-field pay-note">
             <span>{p.note}</span>
-            <input
-              type="text"
-              maxLength={NOTE_MAX}
+            <LongText
+              line
+              limit={NOTE_MAX}
               value={note}
               onChange={(event) => setNote(event.target.value)}
             />

@@ -123,6 +123,7 @@ import {
   FilePick,
   GoneProduct,
   KeptOption,
+  LongText,
   Modal,
   MoneyInput,
   OnecLate,
@@ -893,9 +894,9 @@ function DraftEditor(props: {
       </p>
       <label className="field">
         <span>{o.note}</span>
-        <textarea
+        <LongText
           rows={2}
-          maxLength={500}
+          limit={500}
           value={fields.note}
           onChange={(event) => setField("note", event.target.value)}
         />
@@ -2027,9 +2028,9 @@ function ActionWindow(props: {
             )}
             <label className="field">
               <span>{o.decideNote}</span>
-              <textarea
+              <LongText
                 rows={3}
-                maxLength={500}
+                limit={500}
                 value={note}
                 onChange={(e) => setNote(e.target.value)}
               />
@@ -2076,8 +2077,9 @@ function ActionWindow(props: {
             </label>
             <label className="field">
               <span>{o.cancelNote}</span>
-              <input
-                maxLength={255}
+              <LongText
+                line
+                limit={255}
                 value={note}
                 onChange={(event) => setNote(event.target.value)}
               />
@@ -2153,9 +2155,9 @@ function ActionWindow(props: {
             </label>
             <label className="field">
               <span>{o.sendCaption}</span>
-              <textarea
+              <LongText
                 rows={3}
-                maxLength={1000}
+                limit={1000}
                 value={note}
                 onChange={(e) => setNote(e.target.value)}
               />
@@ -2196,9 +2198,9 @@ function ActionWindow(props: {
             <p className="muted">{o.missingHint}</p>
             <label className="field">
               <span>{o.missingNote}</span>
-              <textarea
+              <LongText
                 rows={2}
-                maxLength={200}
+                limit={200}
                 value={note}
                 onChange={(e) => setNote(e.target.value)}
               />
@@ -2250,9 +2252,9 @@ function ActionWindow(props: {
             <p className="muted">{o.shipHint}</p>
             <label className="field">
               <span>{o.shipNote}</span>
-              <textarea
+              <LongText
                 rows={2}
-                maxLength={500}
+                limit={500}
                 value={note}
                 onChange={(e) => setNote(e.target.value)}
               />

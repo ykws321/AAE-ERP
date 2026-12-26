@@ -64,6 +64,7 @@ import {
   HeadAction,
   KeptOption,
   ListMore,
+  LongText,
   Modal,
   OnecLate,
   Reading,
@@ -413,9 +414,10 @@ function CampaignEditor(props: {
         {mailbox && (
           <label className="field">
             {c.subject}
-            <input
+            <LongText
+              line
               required
-              maxLength={MAX_SUBJECT}
+              limit={MAX_SUBJECT}
               value={subject}
               onChange={(event) => setSubject(event.target.value)}
             />
@@ -424,10 +426,10 @@ function CampaignEditor(props: {
         )}
         <label className="field">
           {c.text}
-          <textarea
+          <LongText
             rows={4}
             required
-            maxLength={1000}
+            limit={1000}
             value={text}
             onChange={(event) => setText(event.target.value)}
           />
@@ -435,9 +437,9 @@ function CampaignEditor(props: {
         </label>
         <label className="field">
           {c.textB}
-          <textarea
+          <LongText
             rows={3}
-            maxLength={1000}
+            limit={1000}
             value={textB}
             onChange={(event) => setTextB(event.target.value)}
           />
@@ -577,10 +579,10 @@ function ReturnWindow(props: {
         <p className="form-hint">{c.giveBackHint}</p>
         <label className="field">
           {c.giveBackNote}
-          <textarea
+          <LongText
             rows={3}
             required
-            maxLength={500}
+            limit={500}
             value={note}
             onChange={(event) => setNote(event.target.value)}
           />
@@ -881,10 +883,10 @@ function AutoEditor(props: {
         </label>
         <label className="field">
           {c.text}
-          <textarea
+          <LongText
             rows={4}
             required
-            maxLength={1000}
+            limit={1000}
             value={text}
             onChange={(event) => setText(event.target.value)}
           />
@@ -1034,10 +1036,10 @@ function ChainActionFields(props: {
       )}
       <label className="field chain-text">
         {c.chainText}
-        <textarea
+        <LongText
           rows={2}
           required
-          maxLength={1000}
+          limit={action.do === "task" ? 200 : 1000}
           value={action.text}
           onChange={(event) => props.onChange({ ...action, text: event.target.value })}
         />

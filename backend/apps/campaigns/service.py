@@ -316,7 +316,9 @@ def _fields(data: dict) -> dict:
     _known_fields(text, text_b)
     target = _target(data)
     channel = _channel(data.get("channel_id"))
-    subject = " ".join(str(data.get("subject") or "").split())[:MAX_SUBJECT]
+    subject = " ".join(str(data.get("subject") or "").split())
+    if len(subject) > MAX_SUBJECT:
+        raise ApiProblem(422, "too_long")
     # Письмо без темы попадает в спам чаще: у кампании с ящика тема обязательна (S75).
     if channel["kind"] == "email" and not subject:
         raise ApiProblem(422, "subject_required")
@@ -354,6 +356,8 @@ def launch(user, campaign_id: int, *, request=None) -> Campaign:
             raise ApiProblem(409, "campaign_stage")
         need_seen(request, campaign.updated_at)
         _known_fields(campaign.text, campaign.text_b)
+        if len(campaign.text) > MAX_TEXT:  # черновик системы с длинным названием товара
+            raise ApiProblem(422, "too_long")
         # Черновик мог лежать долго: его город, товар и группы проверяем заново.
         found = audience(_target(_target_of(campaign)), campaign.channel_id)["dialogs"]
         if not found:
@@ -1084,6 +1088,19 @@ def _price_text(client_id: int) -> str | None:
     return "\n".join(lines)
 
 
+def _news(template: str, fresh: list[dict]) -> str:
+    """Текст о новинках. Длинные названия не влезли в предел — короче становится список, а не
+    конец сообщения: он срезался молча, и клиент получил бы обрывок (D-352)."""
+    names = [item["name"] for item in fresh[:NEW_LIST]]
+    while True:
+        more = len(fresh) - len(names)
+        listed = ", ".join(names) + (f" и ещё {more}" if more else "")
+        text = template.replace("{товары}", listed)
+        if len(text) <= MAX_TEXT or len(names) == 1:
+            return text
+        names.pop()
+
+
 def event_round(now: datetime | None = None) -> list[str]:
     """Раз в 5 минут с 10:00: новинки 1С дают 1 черновик в день, личный прайс — 1 в месяц.
 
@@ -1106,10 +1123,7 @@ def event_round(now: datetime | None = None) -> list[str]:
             fresh = catalog.new_products(max(row.enabled_at, last) if last else row.enabled_at, now)
             if not fresh:
                 continue
-            names = [item["name"] for item in fresh[:NEW_LIST]]
-            more = len(fresh) - len(names)
-            listed = ", ".join(names) + (f" и ещё {more}" if more else "")
-            name, text = f"Новинки {local:%d.%m.%Y}", row.text.replace("{товары}", listed)
+            name, text = f"Новинки {local:%d.%m.%Y}", _news(row.text, fresh)
         else:
             month = local.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
             if made.filter(created_at__gte=month).exists():
@@ -1119,7 +1133,7 @@ def event_round(now: datetime | None = None) -> list[str]:
         if channel_id is None:
             continue
         campaign = Campaign.objects.create(name=name, segment="active", channel_id=channel_id,
-                                           text=text[:MAX_TEXT], origin=row.kind)  # fmt: skip
+                                           text=text, origin=row.kind)  # fmt: skip
         # Время черновика — время обхода: по нему «1 в день» и «1 в месяц».
         Campaign.objects.filter(pk=campaign.pk).update(created_at=now)
         record("campaigns.event_draft", obj=campaign, data={"kind": row.kind})
@@ -1161,8 +1175,10 @@ def _chain_action(raw, *, nested: bool) -> dict:
     if not isinstance(raw, dict) or raw.get("do") not in CHAIN_ACTIONS:
         raise ApiProblem(422, "bad_steps")
     text = str(raw.get("text") or "").strip()
-    if not text or len(text) > MAX_TEXT:
+    if not text:
         raise ApiProblem(422, "bad_steps")
+    if len(text) > (deals.TASK_MAX if raw["do"] == "task" else MAX_TEXT):
+        raise ApiProblem(422, "too_long")
     action = {"do": raw["do"], "text": text}
     if raw["do"] == "task":
         if raw.get("to", "owner") not in CHAIN_TO:

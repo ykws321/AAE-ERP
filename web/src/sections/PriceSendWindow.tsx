@@ -15,7 +15,7 @@ import type {
   PriceSpec,
 } from "../types";
 import { nameText } from "../dialogName";
-import { ErrorLine, Modal, OnecLate, SearchCut, SearchNote } from "../ui";
+import { ErrorLine, LongText, Modal, OnecLate, SearchCut, SearchNote } from "../ui";
 import PriceTypeFit from "./PriceTypeFit";
 import RecipientField from "./RecipientField";
 
@@ -167,9 +167,9 @@ export default function PriceSendWindow(props: {
         </fieldset>
         <label className="field">
           {p.caption}
-          <textarea
+          <LongText
             rows={3}
-            maxLength={1000}
+            limit={1000}
             value={caption}
             onChange={(event) => setTyped(event.target.value)}
           />
