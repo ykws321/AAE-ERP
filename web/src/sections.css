@@ -6246,11 +6246,11 @@ p.order-debt .muted {
     flex-basis: 0;
   }
   /* Главного действия нет — рядом 2 равных. Не помещаются — каждое своим рядом: подпись
-     кнопки не рвётся на 2 строки. */
+     кнопки не рвётся на 2 строки. Отказ переносится: в 1 строку он уходил за край (T62, круг 141). */
   .order-actions:not(:has(> .primary)) {
     flex-wrap: wrap;
   }
-  .order-actions:not(:has(> .primary)) > :not([aria-haspopup]) {
+  .order-actions:not(:has(> .primary)) > :not([aria-haspopup], .error) {
     flex: 1 0 auto;
     justify-content: center;
     white-space: nowrap;

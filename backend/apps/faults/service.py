@@ -1,14 +1,21 @@
-"""Сбои экрана (T92, D-365): упал раздел или окно CRM — владелец платформы узнаёт сам, без снимка.
+"""Сбои CRM (T92, T100): упал экран или сервер ответил ошибкой — владелец платформы узнаёт сам.
 
 Экран шлёт место, текст ошибки браузера и версию. Повтор того же сбоя растит счётчик.
 Текст ошибки может нести данные клиента: в запись идёт только то, что пишет сам браузер.
+Ошибка сервера (код 500) идёт без текста вовсе: маршрут, вид ошибки и место в коде (D-366).
 """
 
+import logging
 import re
+import sys
+import traceback
 from datetime import datetime, timedelta
+from pathlib import Path
 
+from django.conf import settings
 from django.db import transaction
 from django.db.models import F
+from django.http import UnreadablePostError
 from django.utils import timezone
 
 from .models import ScreenFault
@@ -19,6 +26,11 @@ MAX_ROWS = 200
 SHOWN = 20
 # Беда «Моего дня»: сбой был за последние сутки.
 FRESH = timedelta(days=1)
+
+# Место сбоя, который случился на сервере. С экрана такое место не приходит.
+SERVER = "server"
+
+log = logging.getLogger(__name__)
 
 PLACE = re.compile(r"[a-z_]{1,30}(/[a-z0-9_-]{1,30})?", re.ASCII)
 BUILD = re.compile(r"[\w./ -]{1,120}", re.ASCII)
@@ -40,12 +52,44 @@ def clean(text: str) -> str:
 
 def report(user, place: str, cause: str, build: str, now: datetime | None = None) -> None:
     """Сбой с экрана сотрудника. Место и версия не по образцу — пустые: сам сбой важнее."""
-    now = now or timezone.now()
-    place = place if PLACE.fullmatch(place) else ""
+    place = place if PLACE.fullmatch(place) and place != SERVER else ""
     build = build if BUILD.fullmatch(build) else ""
+    _keep(user, place, clean(cause), build, now or timezone.now())
+
+
+def on_server_error(sender, request=None, **kwargs) -> None:
+    """Запрос закончился кодом 500. Человек видит «CRM не отвечает», причина оставалась в журнале
+    контейнера, а его никто не читает (T100). Запись не удалась — ответ на запрос важнее."""
+    problem = sys.exc_info()[1]
+    # Связь телефона оборвалась посреди файла: это не ошибка CRM.
+    if problem is None or isinstance(problem, UnreadablePostError):
+        return
+    try:
+        user = getattr(request, "user", None)
+        user = user if user is not None and user.is_authenticated else None
+        _keep(user, SERVER, server_cause(request, problem), "", timezone.now())
+    except Exception:
+        log.exception("сбой сервера не записан")
+
+
+def server_cause(request, problem: BaseException) -> str:
+    """«GET orders/<order_id> · ValueError · apps/orders/service.py:12»: без текста и номеров."""
+    found = getattr(request, "resolver_match", None)
+    route = found.route.removeprefix("api/v1/") if found else ""
+    # Последний шаг в своём коде: библиотека под ним причину не называет.
+    where = ""
+    for step in traceback.extract_tb(problem.__traceback__):
+        path = Path(step.filename)
+        if any(path.is_relative_to(settings.BASE_DIR / own) for own in ("apps", "config")):
+            where = f"{path.relative_to(settings.BASE_DIR).as_posix()}:{step.lineno}"
+    parts = [f"{request.method} {route}".strip(), type(problem).__name__, where]
+    return " · ".join(part for part in parts if part)[:300]
+
+
+def _keep(user, place: str, cause: str, build: str, now: datetime) -> None:
     with transaction.atomic():
         row, made = ScreenFault.objects.get_or_create(
-            place=place, cause=clean(cause),
+            place=place, cause=cause,
             defaults={"build": build, "first_at": now, "last_at": now, "last_by": user},
         )  # fmt: skip
         if not made:

@@ -92,6 +92,22 @@ describe("итог действия в окне", () => {
     showInWindow(null, true);
   });
 
+  // «Поиск компаний»: отметили компанию, нажали «Не подходит», отказ — кнопка ушла под полосу
+  // «Написать первым: 1» (T62, круг 141).
+  it("полоса выбранных строк не закрывает кнопку под отказом", () => {
+    const under = (bar: string) => {
+      document.body.innerHTML = `<main><p id="line">Ошибка</p><button>Не подходит</button>${bar}</main>`;
+      const shown = line(document.body);
+      Object.defineProperty(shown.nextElementSibling, "offsetHeight", { value: 44 });
+      const held = document.querySelector(".pick-bar");
+      if (held) Object.defineProperty(held, "offsetHeight", { value: 60 });
+      showInWindow(shown, true);
+      return shown.style.scrollMarginBottom;
+    };
+    expect(under("")).toBe("56px");
+    expect(under('<div class="pick-bar"></div>')).toBe("140px");
+  });
+
   // «Нажмите ещё раз», а кнопка ушла под край экрана (T62, круг 110).
   it("под строкой остаётся место для кнопки, которую надо нажать ещё раз", () => {
     const at = (page: boolean, below: string, height: number) => {

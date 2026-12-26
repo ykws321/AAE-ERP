@@ -565,7 +565,7 @@ function LoginsBlock() {
   );
 }
 
-// Сбои экрана (T92, D-365): что не открылось у сотрудников. Строка прежней версии — уже могло
+// Сбои CRM (T92, T100): что не открылось у сотрудников и где сервер ответил ошибкой. Строка прежней версии — уже могло
 // быть исправлено обновлением.
 function ScreensBlock() {
   const [state, setState] = useState<ScreenFaults | null>(null);
@@ -601,9 +601,12 @@ function ScreensBlock() {
                   </small>
                   <small>{t.fell.cause([row.place, row.cause].filter(Boolean).join(DOT))}</small>
                 </div>
-                <span className={now ? "badge bad" : "badge"}>
-                  {now ? t.console.screenNow : t.console.screenOld}
-                </span>
+                {/* Сбой сервера версии экрана не знает. */}
+                {row.build && (
+                  <span className={now ? "badge bad" : "badge"}>
+                    {now ? t.console.screenNow : t.console.screenOld}
+                  </span>
+                )}
               </li>
             );
           })}

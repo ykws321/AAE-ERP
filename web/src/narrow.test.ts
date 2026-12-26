@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 import { expect, test } from "vitest";
 import sectionsCss from "./sections.css?raw";
 import clients from "./sections/Clients.tsx?raw";
@@ -54,4 +55,31 @@ test("277 px: подпись меню, срок документа и номер
   expect(css).toMatch(/\n {2}\.badge \{[^}]*overflow-wrap: break-word/);
   // Страницу можно увеличить пальцами: запрета в index.html нет.
   expect(page).not.toMatch(/user-scalable|maximum-scale/);
+});
+
+/** Отборы всех правил, где текст стоит в 1 строку: и общих, и внутри @media. */
+const oneLine = [sectionsCss, appCss].flatMap((css) =>
+  [...css.replaceAll(/\/\*[\s\S]*?\*\//g, "").matchAll(/([^{}]+)\{([^{}]*)\}/g)]
+    .filter(([, , body]) => body.includes("white-space: nowrap"))
+    .map(([, selector]) => selector.trim()),
+);
+
+// Полоса без главной кнопки держала в 1 строку всех своих детей: «CRM не ответила. Проверьте…»
+// уходила за край телефона, и человек не видел, что делать (T62, круг 141).
+test("отказ в полосе действий переносится, кнопка рядом стоит в 1 строку", () => {
+  expect(oneLine.length).toBeGreaterThan(20);
+  const bars = ["order-actions", "actions", "toolbar", "head-actions"];
+  for (const main of ["", '<button class="primary">Да</button>'])
+    for (const bar of bars) {
+      document.body.innerHTML = `<dialog class="modal"><div class="modal-body section-head">
+        <div class="${bar}">${main}<button class="ghost">Остановить</button>
+        <p class="error" role="alert">Отказ</p></div></div></dialog>`;
+      const fault = document.querySelector(".error")!;
+      const held = oneLine.filter((selector) => fault.closest(selector));
+      expect(held, `${bar} ${main}`).toEqual([]);
+    }
+  document.body.innerHTML = `<div class="order-actions"><button class="ghost">Нет</button></div>`;
+  const button = document.querySelector("button")!;
+  expect(oneLine.some((selector) => button.matches(selector))).toBe(true);
+  document.body.innerHTML = "";
 });

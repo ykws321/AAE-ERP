@@ -13,7 +13,7 @@ const [width, height] = size.split("x").map(Number);
 const phone = width <= 860;
 const role = email.split("@")[0].replace(/^audit-/, "");
 const DELAY = 1500;
-const WAITS = /Загрузка|Читаю|Собираю|Ищу/;
+const WAITS = /Загрузка|Читаю|Собираю|Ищу|Агент пишет черновик/;
 const FAILS = /CRM не отвечает|Нет связи/;
 // Счётчики меню, «обмен стоит» и сверку прав спрашивает оболочка в фоне: данных экрана в них нет.
 const SHELL = /\/(me|chat\/unread|claims\/waiting|library\/due|exchange\/late)$/;
