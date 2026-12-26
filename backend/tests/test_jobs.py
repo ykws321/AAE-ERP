@@ -1,14 +1,16 @@
 """Фоновые задания: очередь, полосы, ключи, повторы, зависшие задания, задания с периодом."""
 
+import signal
 import threading
 from datetime import timedelta
 
 import pytest
 from django.core.management import call_command
-from django.db import close_old_connections
+from django.db import OperationalError, close_old_connections
 from django.utils import timezone
 
 from apps.jobs import service
+from apps.jobs.management.commands import runjobs
 from apps.jobs.models import Beat, Job
 
 State = Job.State
@@ -36,6 +38,23 @@ def kinds(monkeypatch):
 
 def state(job):
     return Job.objects.get(pk=job.pk)
+
+
+@pytest.fixture
+def worker(monkeypatch):
+    """Настоящая служба: заданий с периодом нет, шаги короткие, сигналы вернутся на место."""
+    for kind in list(service.HANDLERS):
+        monkeypatch.delitem(service.HANDLERS, kind)
+    monkeypatch.setattr(runjobs, "TICK", 0.05)
+    monkeypatch.setattr(runjobs, "IDLE", 0.05)
+    keep = {name: signal.getsignal(name) for name in (signal.SIGTERM, signal.SIGINT)}
+    # Служба, которая не взяла задание, иначе работала бы вечно: тест обязан упасть, а не висеть.
+    guard = threading.Timer(15, signal.raise_signal, [signal.SIGTERM])
+    guard.start()
+    yield lambda threads: call_command("runjobs", threads=threads)
+    guard.cancel()
+    for name, old in keep.items():
+        signal.signal(name, old)
 
 
 @pytest.mark.django_db
@@ -248,6 +267,8 @@ def test_stale_job_returns_or_fails(kinds):
     assert (state(once).state, state(once).error) == (State.FAILED, "stale")  # повтор опасен
     assert seen == ["stale"] and state(fresh).state == State.RUNNING
     assert service.recover(now) == 0
+    # Служба поднялась заново: оборванное минуту назад задание не держит полосу 10 минут.
+    assert service.recover(now, started=True) == 1 and state(fresh).state == State.QUEUED
 
 
 @pytest.mark.django_db
@@ -349,6 +370,80 @@ def test_command_once_runs_due_jobs(kinds):
     call_command("runjobs", once=True)
     assert [state(job).state for job in due] == [State.DONE] * 3
     assert state(wait).state == State.QUEUED and service.alive() is True
+
+
+@pytest.mark.django_db(transaction=True)
+def test_new_worker_takes_the_broken_job_and_finishes_it_on_stop(worker, kinds, monkeypatch):
+    """Обновление CRM посреди отправки: прежняя служба убита, новая берёт её задание сразу, а сама
+    при остановке заканчивает начатое и нового не берёт."""
+    seen = []
+
+    def work(payload):
+        seen.append(("начал", payload["n"]))
+        signal.raise_signal(signal.SIGTERM)
+        threading.Event().wait(0.3)
+        seen.append(("закончил", payload["n"]))
+
+    kinds("t.lane", work)
+    broken, after = (service.enqueue("t.lane", {"n": n}, lane="wa1") for n in (1, 2))
+    Job.objects.filter(pk=broken.pk).update(
+        state=State.RUNNING, started_at=timezone.now(), attempts=1
+    )
+    real, calls = service.recover, []
+
+    def recover(*args, **how):
+        calls.append(how)
+        if len(calls) == 1:
+            raise OperationalError("база ещё поднимается")
+        return real(*args, **how)
+
+    monkeypatch.setattr(service, "recover", recover)
+    worker(2)
+    assert calls[:2] == [{"started": True}] * 2
+    assert seen == [("начал", 1), ("закончил", 1)]
+    assert (state(broken).state, state(broken).attempts) == (State.DONE, 2)
+    assert (state(after).state, state(after).attempts) == (State.QUEUED, 0)
+
+
+@pytest.mark.django_db(transaction=True)
+def test_stop_has_one_deadline_for_all_threads(worker, kinds, monkeypatch):
+    """Docker ждёт 40 секунд. 4 долгих дела по 30 секунд подряд — служба убита, не остановлена."""
+    free, busy = threading.Event(), threading.Barrier(4)
+
+    def hang(payload):
+        if busy.wait(20) == 0:
+            signal.raise_signal(signal.SIGTERM)
+        free.wait(30)
+
+    kinds("t.hang", hang)
+    waits = []
+
+    class Clock:
+        now = 100.0
+
+        @classmethod
+        def monotonic(cls):
+            return cls.now
+
+    class Thread(threading.Thread):
+        def join(self, timeout=None):
+            if timeout is None:
+                return super().join(20)
+            waits.append(timeout)
+            Clock.now += timeout  # поток не закончил: срок прошёл
+
+    monkeypatch.setattr(runjobs, "time", Clock)
+    monkeypatch.setattr(runjobs.threading, "Thread", Thread)
+    for _ in range(4):
+        service.enqueue("t.hang")
+    before = set(threading.enumerate())
+    try:
+        worker(4)
+    finally:
+        free.set()
+        for thread in set(threading.enumerate()) - before:
+            thread.join()
+    assert waits == [runjobs.FINISH, 0, 0, 0]
 
 
 def test_handler_kind_has_one_function():

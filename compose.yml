@@ -4,12 +4,15 @@
 # Значения берутся из файла .env (образец: .env.example).
 # mem_limit: предел памяти службы. Служба с ошибкой не забирает память всего ПК (слабый сервер офиса).
 # Пределы = замер 04.12.2026 с запасом в 3 раза: CRM без голосовых 0,9 ГБ, модели голосовых 2,7 ГБ.
+# stop_grace_period: сколько Docker ждёт службу при обновлении. Без него этот ПК убивал её через 3 с
+# (замер 26.12): сообщение клиенту обрывалось посреди «печатает…», запрос сотрудника терялся.
 name: aae-crm
 
 services:
   db:
     image: postgres:17
     restart: unless-stopped
+    stop_grace_period: 90s
     mem_limit: 1g
     environment:
       POSTGRES_DB: ${DB_NAME:-aae_crm}
@@ -26,6 +29,7 @@ services:
   backend:
     build: ./backend
     restart: unless-stopped
+    stop_grace_period: 40s
     depends_on:
       db:
         condition: service_healthy
@@ -80,6 +84,7 @@ services:
     build: ./backend
     restart: unless-stopped
     command: ["python", "manage.py", "runjobs"]
+    stop_grace_period: 40s
     mem_limit: 768m
     depends_on:
       backend:
@@ -262,6 +267,7 @@ services:
     image: postgres:17
     profiles: ["whatsapp"]
     restart: unless-stopped
+    stop_grace_period: 90s
     mem_limit: 512m
     environment:
       POSTGRES_DB: gateway
