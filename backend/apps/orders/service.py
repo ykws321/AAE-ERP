@@ -1966,6 +1966,7 @@ def send(user, order_id: int, *, file_id: int | None = None, caption: str = "",
 
     Документ 1С на этапе «Документы» переводит заказ дальше: документы у клиента.
     """
+    caption = channels.caption_text(caption)
     with transaction.atomic():
         order = get_order(user, order_id, lock=True)
         _need_work(user, order)
@@ -2116,6 +2117,7 @@ def send_quality(user, order_id: int, *, file_ids: list[int], caption: str = "",
                  contact_id: int | None = None, channel_id: int | None = None,
                  request=None) -> Order:  # fmt: skip
     """Документы о качестве клиенту в его диалог. Заказ стоит на том же этапе."""
+    caption = channels.caption_text(caption)
     with transaction.atomic():
         order = _quality_order(user, order_id)
         papers = library.quality(order.lines.values_list("product_id", flat=True))

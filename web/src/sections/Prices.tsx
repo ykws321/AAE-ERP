@@ -32,7 +32,16 @@ import { saveFile } from "../papers";
 import { t } from "../strings";
 import { toggleId } from "../messages";
 import type { PricePreview, PriceSetup, PriceSpec, PriceTemplate } from "../types";
-import { Empty, ErrorLine, FaultLine, HeadAction, NoteLine, OnecLate, SectionHead } from "../ui";
+import {
+  Empty,
+  ErrorLine,
+  FaultLine,
+  HeadAction,
+  LongText,
+  NoteLine,
+  OnecLate,
+  SectionHead,
+} from "../ui";
 import type { Fault } from "../ui";
 import PriceSendWindow from "./PriceSendWindow";
 import PriceHistory from "./PriceHistory";
@@ -352,9 +361,9 @@ function Builder(props: {
           )}
           <label className="field">
             {p.note}
-            <textarea
+            <LongText
               rows={2}
-              maxLength={500}
+              limit={500}
               value={spec.note}
               placeholder={p.notePlaceholder}
               onChange={(event) => change({ note: event.target.value })}

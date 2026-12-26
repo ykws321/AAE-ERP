@@ -59,7 +59,16 @@ import type {
 } from "../site";
 import { errorText, t } from "../strings";
 import { dropUndo, offerUndo } from "../undo";
-import { Empty, ErrorLine, FaultLine, Modal, NoteLine, Reading, SectionHead } from "../ui";
+import {
+  Empty,
+  ErrorLine,
+  FaultLine,
+  LongText,
+  Modal,
+  NoteLine,
+  Reading,
+  SectionHead,
+} from "../ui";
 import type { Fault, Note } from "../ui";
 import ClientName from "./ClientName";
 import LinkedText from "./LinkedText";
@@ -1103,12 +1112,12 @@ function AgentPart({
           if (text.trim()) send();
         }}
       >
-        <textarea
+        <LongText
           rows={3}
           aria-label={s.agentHead}
           placeholder={s.agentPlaceholder}
           value={text}
-          maxLength={1000}
+          limit={1000}
           onChange={(event) => setText(event.target.value)}
         />
         <button

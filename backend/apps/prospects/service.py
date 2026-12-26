@@ -43,8 +43,15 @@ def _need(user, action: str) -> None:
 
 
 def _words(text: str) -> list[str]:
-    return [part for part in (" ".join(item.split()) for item in str(text or "").split(","))
-            if part][:30]  # fmt: skip
+    parts = (" ".join(item.split()) for item in str(text or "").split(","))
+    return [part for part in parts if part]
+
+
+def _whole(text: str, limit: int) -> str:
+    """Текст критериев целиком. Срезанный список городов молча сужал поиск (D-352)."""
+    if len(text) > limit:
+        raise ApiProblem(422, "too_long")
+    return text
 
 
 # ---------- Критерии ----------
@@ -52,9 +59,9 @@ def _words(text: str) -> list[str]:
 
 def _clean_version(data: dict) -> dict:
     cities, rubrics = _words(data.get("cities")), _words(data.get("rubrics"))
-    clean = {"cities": ", ".join(cities)[:500], "rubrics": ", ".join(rubrics)[:500],
+    clean = {"cities": _whole(", ".join(cities), 500), "rubrics": _whole(", ".join(rubrics), 500),
              "need_whatsapp": bool(data.get("need_whatsapp", True)),
-             "note": " ".join(str(data.get("note") or "").split())[:300]}  # fmt: skip
+             "note": _whole(" ".join(str(data.get("note") or "").split()), 300)}  # fmt: skip
     rating = data.get("min_rating")
     if rating in (None, ""):
         clean["min_rating"] = None

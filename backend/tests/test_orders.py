@@ -512,6 +512,8 @@ def test_prepaid_order_goes_documents_payment_shipment_and_closes(client, people
     order = confirmed(client, people, kinds, shop, cafe)
     number = order["id"]
     # Копия заказа клиенту для подтверждения: этап не меняется.
+    long = post_json(client, f"{API}/{number}/send", {"caption": "я" * 1001})
+    assert (long.status_code, long.json()) == (422, {"error": "too_long"})
     copy = post_json(client, f"{API}/{number}/send", {"caption": "Ваш заказ"}).json()
     assert copy["stage"] == "reserve" and copy["files"][0]["kind"] == "order"
     message = Message.objects.get(kind="file")

@@ -59,6 +59,7 @@ history_loaded = Signal()
 # Человек ответил клиенту: агент молчит в этом диалоге столько часов.
 HUMAN_QUIET = timedelta(hours=12)
 PAGE = 50
+MAX_CAPTION = 1000  # подпись к файлу из заказа и к прайсу
 MAX_TEXT = 4000
 # Фоновое задание: расшифровка голосового сразу после его прихода.
 TRANSCRIBE = "channels.transcribe"
@@ -1952,6 +1953,14 @@ def _with_phone(phone: str):
         raise ApiProblem(422, "no_mobile_phone")
     chat_id = f"{digits.group(1)}@s.whatsapp.net"
     return chat_id, Dialog.objects.filter(Q(phone=phone) | Q(chat_id=chat_id))
+
+
+def caption_text(value) -> str:
+    """Подпись к файлу, который CRM готовит сама: заказ, счёт, прайс, сертификат."""
+    text = str(value or "").strip()
+    if len(text) > MAX_CAPTION:
+        raise ApiProblem(422, "too_long")
+    return text
 
 
 def recipients(user, client_id: int) -> list[dict]:

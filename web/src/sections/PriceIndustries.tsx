@@ -10,7 +10,7 @@ import { t } from "../strings";
 import { same } from "../typed";
 import { offerUndo } from "../undo";
 import type { PriceHint, PriceHints, PriceIndustry, PriceProduct, PriceSetup } from "../types";
-import { ErrorLine, FaultLine, HeadAction, Modal, Reading, TextField } from "../ui";
+import { ErrorLine, FaultLine, HeadAction, LongText, Modal, Reading, TextField } from "../ui";
 import type { Fault } from "../ui";
 import PriceProductPicker from "./PriceProductPicker";
 
@@ -130,8 +130,9 @@ function IndustryEditor(props: {
         <TextField label={p.industryName} value={name} onChange={setName} required />
         <label className="field">
           {p.keywords}
-          <textarea
+          <LongText
             rows={3}
+            limit={2000}
             value={keywords}
             onChange={(event) => setKeywords(event.target.value)}
           />

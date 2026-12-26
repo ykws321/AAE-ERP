@@ -1266,6 +1266,22 @@ MUTATIONS = [
         "        if _on_sale().filter(pk__in=after).count() > SUBSTITUTES_MAX:",
         "        if False:",
     ),
+    # Длинный текст не режется молча (D-352).
+    (
+        "apps/campaigns/service.py",
+        "        if len(text) <= MAX_TEXT or len(names) == 1:\n",
+        "        if True:\n",
+    ),
+    (
+        "apps/deals/service.py",
+        '    return text[:TASK_MAX].rsplit(" ", 1)[0][: TASK_MAX - 1].rstrip() + "…"',
+        "    return text[:TASK_MAX]",
+    ),
+    (
+        "apps/prospects/service.py",
+        '    if len(text) > limit:\n        raise ApiProblem(422, "too_long")\n    return text',
+        "    return text[:limit]",
+    ),
     # Список внутри записи: чужое добавленное остаётся, чужое убранное не возвращается (D-351).
     ("config/edits.py", "if item in have or item not in seen]", "]"),
     ("config/edits.py", "if item not in seen and item not in asked]", "if False]"),

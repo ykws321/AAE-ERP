@@ -46,7 +46,6 @@ SORTS = ("group", "name")
 FORMATS = ("pdf", "xlsx")
 MAX_TITLE = 160
 MAX_NOTE = 500
-MAX_CAPTION = 1000
 MAX_INDUSTRIES = 20
 MAX_GROUPS = 300
 MAX_PRICE_TYPES = 3
@@ -638,9 +637,7 @@ def send(user, *, raw_spec, title, fmt, client_id: int | None = None,
     spec = clean_spec(raw_spec, user=user, base=template.spec if template else None)
     title = _title(title)
     fmt = _format(fmt)
-    caption = str(caption or "").strip()
-    if len(caption) > MAX_CAPTION:
-        raise ApiProblem(422, "too_long")
+    caption = channels.caption_text(caption)
     if dialog_id is None and client_id is None:
         raise ApiProblem(422, "recipient_required")
     doc, data, name = make_file(user, spec=spec, title=title, fmt=fmt)

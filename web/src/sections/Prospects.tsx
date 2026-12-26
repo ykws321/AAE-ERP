@@ -25,6 +25,7 @@ import {
   FaultLine,
   FilePick,
   HeadAction,
+  LongText,
   Modal,
   MoreButton,
   NoteLine,
@@ -489,12 +490,17 @@ function CriteriaWindow(props: {
         <div className="pair">
           <label className="field">
             {p.cities}
-            <input maxLength={500} value={cities} onChange={(e) => setCities(e.target.value)} />
+            <LongText line limit={500} value={cities} onChange={(e) => setCities(e.target.value)} />
             <small className="form-hint">{p.citiesHint}</small>
           </label>
           <label className="field">
             {p.rubrics}
-            <input maxLength={500} value={rubrics} onChange={(e) => setRubrics(e.target.value)} />
+            <LongText
+              line
+              limit={500}
+              value={rubrics}
+              onChange={(e) => setRubrics(e.target.value)}
+            />
             <small className="form-hint">{p.rubricsHint}</small>
           </label>
         </div>
@@ -544,7 +550,7 @@ function CriteriaWindow(props: {
         </label>
         <label className="field">
           {p.note}
-          <input maxLength={300} value={note} onChange={(e) => setNote(e.target.value)} />
+          <LongText line limit={300} value={note} onChange={(e) => setNote(e.target.value)} />
         </label>
         <p className="form-hint">{p.versionHint}</p>
         {full?.history && full.history.length > 0 && (
@@ -689,10 +695,10 @@ function TouchWindow(props: {
         </label>
         <label className="field">
           {p.text}
-          <textarea
+          <LongText
             rows={5}
             required
-            maxLength={1000}
+            limit={1000}
             value={text}
             onChange={(e) => setText(e.target.value)}
           />

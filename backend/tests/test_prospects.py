@@ -163,6 +163,24 @@ def test_the_city_may_be_written_in_kazakh(client, people, listed):
         "Кондитерская Мёд", "Пекарня Вторая", "Кондитерская Наша"}  # fmt: skip
 
 
+def test_long_lists_of_places_are_not_cut(client, people):
+    """Список городов резался на 500 знаках и на 30 словах молча: часть городов не искалась
+    (D-352)."""
+    login(client, people["head"])
+    towns = [f"Г{index:02d}" for index in range(60)]
+    rules = {**RULES, "name": "Много городов", "cities": ",".join(towns)}
+    assert post_json(client, f"{URL}/criteria", rules).status_code == 200
+    saved = CriteriaVersion.objects.latest("id")
+    assert saved.cities == ", ".join(towns)
+    row = {"name": "Проба", "city": "Г59", "rubric": "", "rating": None, "reviews": None,
+           "followers": None, "branches": None, "whatsapp": "", "phone": ""}  # fmt: skip
+    assert "city" not in prospects.evaluate(row, CriteriaVersion(cities=saved.cities))[2]
+    for field, size in (("cities", 501), ("rubrics", 501), ("note", 301)):
+        long = {**RULES, "name": "Длинно", field: "я" * size}
+        answer = post_json(client, f"{URL}/criteria", long)
+        assert (answer.status_code, answer.json()) == (422, {"error": "too_long"}), field
+
+
 def test_bad_file_says_why(client, people, listed):
     login(client, people["head"])
     for name, data, code in (

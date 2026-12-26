@@ -28,6 +28,7 @@ import {
   ErrorLine,
   FaultLine,
   ListMore,
+  LongText,
   Modal,
   NoteLine,
   Reading,
@@ -231,7 +232,12 @@ function ClaimFacts(props: {
       <TextField label={c.batch} value={batch} onChange={setBatch} />
       <label className="field">
         {c.problem}
-        <textarea rows={3} value={problem} onChange={(event) => setProblem(event.target.value)} />
+        <LongText
+          rows={3}
+          limit={2000}
+          value={problem}
+          onChange={(event) => setProblem(event.target.value)}
+        />
       </label>
       {props.refused}
       <div className="actions">
@@ -532,8 +538,9 @@ export function ClaimWindow(props: {
               >
                 <label className="field">
                   {c.checkHint}
-                  <textarea
+                  <LongText
                     rows={3}
+                    limit={2000}
                     value={text}
                     onChange={(event) => setText(event.target.value)}
                   />

@@ -25,6 +25,7 @@ import {
   ErrorLine,
   FaultLine,
   ListMore,
+  LongText,
   Modal,
   NoteLine,
   Reading,
@@ -334,7 +335,12 @@ export function SampleWindow(props: {
                   >
                     <label className="field">
                       {s.techHint}
-                      <textarea rows={3} value={tech} onChange={(e) => setTech(e.target.value)} />
+                      <LongText
+                        rows={3}
+                        limit={1000}
+                        value={tech}
+                        onChange={(e) => setTech(e.target.value)}
+                      />
                     </label>
                     <FaultLine fault={fault} at="tech" />
                     <div className="actions">

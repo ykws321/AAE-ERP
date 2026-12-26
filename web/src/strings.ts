@@ -1071,6 +1071,9 @@ export const t = {
   close: "Закрыть",
   leaveTyped: { title: "Закрыть окно?", ...lostTyped },
   back: "Назад",
+  // Длинный текст (D-352): лишнее видно в поле, а не срезано.
+  textOver: (max: number, over: number) =>
+    `Поле вмещает до ${formatCount(max)} знаков. Лишних:\u00a0${formatCount(over)}.`,
   // Закрыть форму без записи. «Назад» — только шаг назад и отказ от опасного действия.
   cancel: "Отмена",
   retry: "Повторить",
