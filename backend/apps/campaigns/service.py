@@ -468,6 +468,34 @@ def join_clients(source_id: int, target_id: int) -> None:
         extra.delete()
 
 
+def hold_after_restore() -> dict:
+    """База восстановлена из копии: кому уже написали после неё, CRM не знает (D-361).
+
+    Кампании стоят, автосообщения и цепочки выключены. Включит их человек: тогда они идут по новым
+    событиям. Шаги цепочек, срок которых пришёл, пропущены — они могли уйти до сбоя."""
+    now = timezone.now()
+    running = Campaign.objects.filter(status=Campaign.Status.RUNNING)
+    Recipient.objects.filter(campaign__in=running, state=Recipient.State.PENDING).update(
+        state=Recipient.State.SKIPPED, reason="stopped"
+    )
+    for run in ChainRun.objects.filter(state=ChainRun.State.RUNNING).select_related("chain"):
+        steps = run.chain.steps
+        while run.step < len(steps) and now >= run.started_at + timedelta(
+            days=steps[run.step]["day"]
+        ):
+            run.log.append({"step": run.step, "did": "skip", "at": now.isoformat(),
+                            "reason": "restored", "message": None})  # fmt: skip
+            run.step += 1
+        if run.step >= len(steps):
+            run.state, run.finished_at = ChainRun.State.DONE, now
+        run.save(update_fields=["step", "log", "state", "finished_at"])
+    return {
+        "campaigns": running.update(status=Campaign.Status.STOPPED, finished_at=now),
+        "autos": AutoMessage.objects.filter(enabled=True).update(enabled=False),
+        "chains": Chain.objects.filter(enabled=True).update(enabled=False),
+    }
+
+
 def _had_ad(client_id: int, now: datetime) -> bool:
     """Клиент получил рекламу за 7 дней: сообщение кампании, цепочки или рекламное
     автосообщение."""

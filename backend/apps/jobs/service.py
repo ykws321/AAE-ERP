@@ -123,6 +123,13 @@ def cancel(job_id: int) -> bool:
     return done == 1
 
 
+def drop(kind: str) -> int:
+    """Все живые задания вида уходят из очереди. Зовётся, пока служба заданий стоит (D-361)."""
+    return Job.objects.filter(kind=kind, state__in=LIVE).update(
+        state=State.CANCELLED, finished_at=timezone.now()
+    )
+
+
 def alive_keys(keys: list[str]) -> set[str]:
     """Ключи из списка, по которым есть живое задание."""
     if not keys:

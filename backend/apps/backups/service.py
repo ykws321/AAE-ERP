@@ -5,14 +5,22 @@
 """
 
 import json
+import logging
 import re
 import shutil
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
 from django.conf import settings
+from django.db import connection, transaction
 from django.utils import timezone
 
+from apps.agent import service as agent
+from apps.audit.service import record
+from apps.campaigns import service as campaigns
+from apps.channels import service as channels
+
+log = logging.getLogger(__name__)
 # Копия делается 1 раз в сутки. Нет новой копии дольше 26 часов: служба копий стоит.
 STALE = timedelta(hours=26)
 # Свободно меньше 20 ГБ — владелец видит предупреждение (D-246). Копия и обновление берут до
@@ -148,3 +156,42 @@ def overview(now: datetime | None = None) -> dict:
     else:
         view["state"] = "ok"
     return view
+
+
+# ---------- Первый запуск после восстановления (D-361) ----------
+
+# Метку пишет скрипт копий рядом с файлами людей: в базе её стёрло бы само восстановление.
+RESTORED = ".restored"
+# Заказ № 343 потерянного дня уже у клиента и в 1С. Новый заказ не берёт его номер.
+NUMBERS_AHEAD = 1000
+
+
+def after_restore() -> dict | None:
+    """База вернулась во вчера, а клиенты — нет: всё, что CRM пишет им сама, встаёт до человека.
+
+    Без метки ничего не делает. Зовёт запуск сервера: служба заданий стартует после него."""
+    mark = Path(settings.MEDIA_ROOT) / RESTORED
+    try:
+        name = mark.read_text(encoding="utf-8").strip()[:40]
+    except FileNotFoundError:
+        return None
+    with transaction.atomic():
+        held = {
+            "copy": name,
+            **campaigns.hold_after_restore(),
+            "messages": channels.hold_after_restore(),
+        }
+        agent.hold_after_restore()
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "SELECT setval(format('%%I.%%I', schemaname, sequencename)::regclass,"
+                " coalesce(last_value, 0) + %s) FROM pg_sequences"
+                " WHERE schemaname = current_schema()",
+                [NUMBERS_AHEAD],
+            )
+        record("backups.restored", data=held)
+    try:
+        mark.unlink()
+    except OSError as problem:  # следующий запуск остановит рассылки ещё раз
+        log.error("backups: метка восстановления не удалена: %s", type(problem).__name__)
+    return held

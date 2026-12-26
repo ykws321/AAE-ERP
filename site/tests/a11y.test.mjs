@@ -42,6 +42,11 @@ test("277 px: the price stands under the product name", () => {
   assert.match(narrow("palette/palette.css"), /"sw txt add" "sw pack add" "sw price add"/);
   assert.match(narrow("task/task.css"), /\.leg em\{grid-column:2\}/);
   assert.match(narrow("task/task.css"), /"b n a" "b p a" "b k a"/);
+  // Поле заявки сжимается вместе с окном: своя ширина поля больше 229 px и выводила его за край.
+  const form = read("shared/site.css");
+  for (const rule of [".lead__card,.lead__done{position", ".lead__f{display"]) {
+    assert.match(form.slice(form.indexOf(rule)).split("}")[0], /grid-template-columns:minmax\(0,1fr\)/, rule);
+  }
 });
 
 test("bars that gsap moves are centred without translate", () => {
