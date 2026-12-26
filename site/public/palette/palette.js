@@ -19,7 +19,6 @@ const on = (h) => lum(h) > .62 ? '#1a1310' : '#ffffff';
 const shade = (h) => lum(h) > .62 ? 'rgba(255,255,255,.5)' : 'rgba(0,0,0,.36)';
 const pos = SITE.pos;
 
-const FX = window.AAEFX || null;
 /* Photo of the product. No photo: the colour of the product stays. */
 const tex = (p, size = 's') => SITE.photo(p, size);
 const bg = (p, size) => { const u = tex(p, size); return u ? `background-image:url(${u})` : ''; };
@@ -41,17 +40,15 @@ function init() {
 
   /* ---------- build: hero bands, 1 band = 1 group of the catalogue */
   const small = innerWidth < 900;
-  /* lite: a phone, a slow processor or the Save-Data mode: fewer flying crumbs in the hero */
+  /* lite: a phone, a slow processor or the Save-Data mode: fewer falling grains in the hero */
   const conn = navigator.connection || {};
   const lite = small || conn.saveData === true || (navigator.hardwareConcurrency || 8) <= 4;
+  $('.wall').style.setProperty('--n', SITE.cats.length);
   $('.wall').innerHTML = SITE.cats.map((c) => `<a class="band" href="#catalog" data-cat="${c.id}" data-p="${c.band}" data-flow="${c.flow}"><span class="band__tex"></span><span class="band__label"><b>${SITE.esc(c.name)}</b><i></i></span></a>`).join('');
   $$('.band').forEach((b, i) => {
     const p = byId[b.dataset.p], items = P.filter((x) => x.cat === b.dataset.cat);
     b.style.setProperty('--c', p.hex); b.style.setProperty('--on', '#fff');
-    /* a dry band shows its photo itself, so it takes the large one on a phone too (a 3x screen blurs the small one) */
-    if (tex(p)) $('.band__tex', b).style.backgroundImage = `url(${tex(p, small && b.dataset.flow === 'drip' ? 's' : 'l')})`;
     $('.band__label i', b).textContent = SITE.fromPrice(items);
-    b.cols = [css(mix(p.hex, .04)), css(mix(p.hex, .22)), css(mix(p.hex, -.2))];
     b.addEventListener('click', (e) => { e.preventDefault(); setFilter({ cat: b.dataset.cat, set: null }); go('#catalog'); });
   });
 
@@ -198,45 +195,22 @@ function init() {
     gsap.ticker.add((t) => lenis.raf(t * 1000));
   }
 
-  /* ---------- hero: a still of the product with its drips on the wet bands, crumbs with depth on the dry ones */
+  /* ---------- hero: the bands and what runs out of them are 1 layer (shared/wall.js) */
   const heroEl = $('.hero'), wallEl = $('.wall'), bandEls = $$('.band');
-  /* Frame facts of each still, in parts of the frame. lip: the row on the lower edge of the band, just above the highest
-     point of the product's own wavy lip: the band ends inside the mass, and the lip hangs below it about as far as the
-     heaps of the dry bands (owner 07.12: the wet bands ended lower than the others). prof: the lowest row of the product
-     per column (lip and drips). */
-  const FLOWS = {
-    rasp: { id: 'rasp', base: '/media/flow/', vw: 1032, vh: 1536, lip: 0.588, focus: [[.30, .504], [.56, .396]], focusSmall: .7123,
-      prof: [0.5911,0.5931,0.5957,0.6029,0.6445,0.651,0.6556,0.6582,0.6589,0.6589,0.6589,0.6569,0.6543,0.6484,0.6348,0.6029,0.597,0.5951,0.5931,0.5931,0.5931,0.5951,0.597,0.5996,0.6016,0.6035,0.6061,0.6113,0.666,0.6771,0.6829,0.6882,0.6908,0.6921,0.6921,0.6921,0.6921,0.6901,0.6882,0.6836,0.6777,0.6634,0.6263,0.6191,0.6165,0.6146,0.6165,0.6178,0.6211,0.6237,0.6263,0.6283,0.6302,0.6315,0.6335,0.6374,0.7051,0.7155,0.722,0.7272,0.7305,0.7331,0.735,0.735,0.735,0.735,0.7344,0.7331,0.7305,0.7266,0.7207,0.7103,0.6445,0.6341,0.6296,0.6263,0.6243,0.623,0.6224,0.6217,0.6204,0.6185,0.6185,0.6165,0.6178,0.6243,0.6497,0.6576,0.6621,0.6654,0.6654,0.6654,0.6654,0.6641,0.6602,0.653,0.6029,0.5964,0.5931,0.5911,0.5911,0.5931,0.5944,0.5964,0.599,0.6029,0.6081,0.6165,0.6764,0.6842,0.6888,0.6934,0.696,0.6979,0.6979,0.6979,0.6973,0.6953,0.6921,0.6868,0.6784,0.6185,0.6107,0.6074,0.6048,0.6029,0.6022,0.6009] },
-    apple: { id: 'apple', base: '/media/flow/', vw: 1032, vh: 1536, lip: 0.619, focus: [[.30, .315], [.60, .4395]], focusSmall: .0854,
-      prof: [0.6263,0.6302,0.6348,0.6393,0.6777,0.6921,0.6979,0.7018,0.7038,0.7051,0.7051,0.7044,0.7038,0.7018,0.6966,0.6895,0.6452,0.6393,0.6348,0.6315,0.6322,0.6348,0.6393,0.6413,0.6419,0.6439,0.6471,0.6523,0.6595,0.668,0.722,0.7565,0.765,0.7702,0.7741,0.7773,0.7786,0.7799,0.7799,0.7793,0.7786,0.7773,0.7747,0.7702,0.7643,0.7559,0.7279,0.6693,0.6576,0.6549,0.6497,0.6445,0.64,0.6374,0.6348,0.6296,0.627,0.6283,0.6283,0.6289,0.6289,0.6283,0.6283,0.6283,0.6315,0.6341,0.6354,0.6361,0.6406,0.6445,0.6471,0.6478,0.6504,0.6595,0.7148,0.7233,0.7285,0.7318,0.7344,0.7357,0.7357,0.7357,0.7357,0.7344,0.7318,0.7279,0.7207,0.7129,0.6608,0.6543,0.6517,0.6504,0.6471,0.6432,0.6419,0.6439,0.6439,0.6432,0.6439,0.6439,0.6439,0.6439,0.6458,0.6478,0.6484,0.6504,0.653,0.6615,0.679,0.7031,0.7122,0.7181,0.7214,0.724,0.724,0.724,0.724,0.7233,0.7207,0.7161,0.7083,0.6829,0.6536,0.6439,0.6348,0.6302,0.6276,0.6263] }
-  };
   /* reach: a drip hangs at most this share of the wall height below the band (--reach of palette.css, where the title
      stands just low enough for it) */
   const reach = parseFloat(getComputedStyle(heroEl).getPropertyValue('--reach')) || .34;
-  const flow = window.AAEFlow ? new AAEFlow.Flow(wallEl, { reduce, reach, base: '/media/flow/' }) : null;
-  if (flow) bandEls.forEach((b) => { const f = FLOWS[b.dataset.p]; if (b.dataset.flow === 'drip' && f) flow.add(b, f); });
-  /* A wet band grows on hover only as wide as its frame, so the still is never stretched. */
-  const capGrow = () => { if (!flow) return; const W = wallEl.clientWidth; flow.items.forEach((it) => { const r = Math.min(.9, flow.frameWidth(it) * .985 / W); it.band.style.setProperty('--hg', Math.max(1, Math.min(1.9, 3.2 * r / (1 - r))).toFixed(3)); }); };
-  capGrow();
-  const crumbs = FX && !reduce ? new FX.Crumbs($('.hero__dust'), heroEl, { max: lite ? 220 : 1500 }) : null;
-  /* a dry band is one photo of the product that ends in its own heap edge (HEAPS); without such a photo the band photo
-     runs on to a drawn ragged edge (fx.js Edge). The flying crumbs take the colours of the photo. */
-  const HEAPS = { cocoa: { src: '/media/band/cocoa.webp', e: .6237 }, paprika: { src: '/media/band/paprika.webp', e: .7366 }, poppy: { src: '/media/band/poppy.webp', e: .7232 } };
-  const edges = [];
-  if (FX) bandEls.forEach((b, i) => { const fl = b.dataset.flow, p = byId[b.dataset.p], hex = p.hex, hp = HEAPS[b.dataset.p]; if (fl === 'drip' && FLOWS[b.dataset.p]) return;
-    const type = fl === 'seed' ? 'seed' : 'powder'; if (crumbs) crumbs.add(b, { type, hex });
-    if (hp || tex(p)) { const e = hp ? new FX.Heap(b, hp.src, hp.e) : new FX.Edge(b, tex(p, 'l'), type, i * 5 + 2); edges.push(e);
-      e.img.addEventListener('load', () => { if (crumbs) crumbs.recolor(b, e.colors()); }, { once: true }); }
-    if (fine && crumbs) b.addEventListener('pointerenter', () => crumbs.burst(b, type === 'seed' ? 14 : 70)); });
+  const wall = new AAEWall.Wall(wallEl, { reduce, reach });
+  bandEls.forEach((b) => { const p = byId[b.dataset.p]; wall.add(b, b.dataset.p, { photo: tex(p, 'l'), hex: p.hex }); });
+  const dust = reduce ? null : new AAEWall.Dust($('.hero__dust'), wall, { rate: lite ? 3 : 5 });
   if (fine) wallEl.addEventListener('pointermove', (e) => { for (const b of bandEls) { const r = b.getBoundingClientRect(); b.style.setProperty('--mx', (e.clientX - r.left) + 'px'); b.style.setProperty('--my', (e.clientY - r.top) + 'px'); } }, { passive: true });
-  const heroFX = { start() { if (reduce) return; if (crumbs) crumbs.start(); }, stop() { if (crumbs) crumbs.stop(); } };
-  const setLines = () => { if (crumbs) crumbs.setLines($$('.hero__title .ln__in')); };
-
-  /* the canvas is drawn again only when a drip moves or a band changes its width */
-  const drawFlow = () => { if (flow) flow.draw(); for (const e of edges) e.draw(); };
-  if (flow) flow.size();
-  drawFlow(); gsap.ticker.add(drawFlow);
-  let rsz; addEventListener('resize', () => { clearTimeout(rsz); rsz = setTimeout(() => { if (flow) flow.size(); capGrow(); fitWord(); setLines(); }, 200); });
+  /* the layer is drawn again only when a drip moves or a band changes its width, and only while it is on the page */
+  let seen = true, open = false;
+  gsap.ticker.add(() => { if (seen) wall.draw(); });
+  const heroOn = (on) => { seen = on; if (dust) { if (on && open) dust.start(); else dust.stop(); } };
+  let rsz; addEventListener('resize', () => { clearTimeout(rsz); rsz = setTimeout(fitWord, 200); });
+  /* the photos are in the layer before the page is shown, but a slow net does not hold it longer than 2.5 s */
+  const loaded = Promise.race([wall.ready(), new Promise((done) => setTimeout(done, 2500))]);
 
   /* ---------- hero: intro. The preloader bars shrink into the bands. */
   let intro = { isActive: () => false };
@@ -245,25 +219,25 @@ function init() {
   gsap.set('.hero__side > *, .band__label', { y: 26, opacity: 0 });
   gsap.set(head, { yPercent: -180 });
   gsap.set('.pre__logo', { scale: .6, opacity: 0 });
-  intro = gsap.timeline({ delay: .15 });
+  intro = gsap.timeline({ delay: .15, paused: true });
+  loaded.then(() => intro.play());
   intro.to('.pre__logo', { scale: 1, opacity: 1, duration: .55, ease: 'back.out(1.8)' })
     .to('.pre__logo', { scale: .5, opacity: 0, duration: .35, ease: 'power2.in' }, '+=.3')
     .addLabel('bars', '<.05')
-    /* the bars do not stop and fade: in 1 move each goes up to the top edge and opens the page under it */
-    .to('.pre i', { height: 0, duration: 1.35, ease: 'power3.inOut', stagger: .07 }, 'bars')
+    /* the bars do not stop and fade: in 1 move each goes up past the top edge and opens the page under it */
+    .to('.pre i', { yPercent: -101, duration: 1.35, ease: 'power3.inOut', stagger: .07 }, 'bars')
     .to('.hero .ln__in', { yPercent: 0, duration: 1.15, ease: 'expo.out', stagger: .1 }, 'bars+=.6')
     .to('.hero__side > *', { y: 0, opacity: 1, duration: .8, ease: 'power3.out', stagger: .09 }, 'bars+=1')
     .set('.pre', { autoAlpha: 0 }, 'bars+=1.7')
-    .add(() => heroFX.start(), 'bars+=1.25')
-    .add(() => { if (flow) flow.play(.45); }, 'bars+=1.45')
+    .add(() => wall.play(), 'bars+=.75')
+    .add(() => { open = true; heroOn(seen); }, 'bars+=1.6')
     .to('.band__label', { y: 0, opacity: 1, duration: .8, ease: 'power3.out', stagger: .06 }, 'bars+=1.25')
-    .to(head, { yPercent: 0, duration: .9, ease: 'expo.out' }, 'bars+=1.3')
-    .add(setLines, 'bars+=2.3');
+    .to(head, { yPercent: 0, duration: .9, ease: 'expo.out' }, 'bars+=1.3');
 
   /* ---------- hero: scroll. The title lines part sideways on a computer only. A phone scrolls natively, and a shift
      bound to that scroll runs a frame behind the finger, so the words shake (snapshot of the owner, 07.12).
      scrub .6: the lines ease after the wheel instead of stepping with it. */
-  ScrollTrigger.create({ trigger: '.hero', start: 'top top', end: 'bottom top', onToggle: (s) => s.isActive ? heroFX.start() : heroFX.stop() });
+  ScrollTrigger.create({ trigger: '.hero', start: 'top top', end: 'bottom top', onToggle: (s) => heroOn(s.isActive) });
   if (fine && !small) gsap.timeline({ scrollTrigger: { trigger: '.hero', start: 'top top', end: 'bottom top', scrub: .6 } })
     .to('.hero__title .ln:nth-child(1)', { x: '-5vw', ease: 'none' }, 0)
     .to('.hero__title .ln:nth-child(2)', { x: '7vw', ease: 'none' }, 0)
@@ -327,8 +301,8 @@ function init() {
       el.addEventListener('pointerleave', () => { gsap.to(el, { x: 0, y: 0, duration: .9, ease: 'elastic.out(1,.4)', overwrite: true }); }); });
   }
 
-  (document.fonts && document.fonts.ready ? document.fonts.ready : Promise.resolve()).then(() => { fitWord(); if (flow) flow.size(); ScrollTrigger.refresh(); if (!intro.isActive()) setLines(); });
-  window.__setView = setView; window.__setTask = setTask; window.__flow = flow;
+  (document.fonts && document.fonts.ready ? document.fonts.ready : Promise.resolve()).then(() => { fitWord(); ScrollTrigger.refresh(); });
+  window.__setView = setView; window.__setTask = setTask; window.__wall = wall;
 }
 
 try { if (!window.gsap || !window.ScrollTrigger || !window.Flip) throw new Error('motion libraries did not load'); init(); } catch (e) { fail(e); }
