@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="ru">
+<html lang="ru" class="js">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -11,12 +11,13 @@
 <link rel="preload" as="image" href="/media/task/table.webp">
 <link rel="stylesheet" href="/shared/site.css">
 <link rel="stylesheet" href="/task/task.css">
-<script src="/shared/data.js"></script>
+<noscript><style>.hero__copy,.stage{visibility:visible!important}</style></noscript>
+<script defer src="/shared/data.js"></script>
 </head>
 <body>
 <div class="grain" aria-hidden="true"></div>
 <header class="head">
-  <a class="head__logo" href="#top" aria-label="AlmatyAgroExport"><img src="/media/aae-mark.png" alt="" width="32" height="32"><span data-co="name"></span></a>
+  <a class="head__logo" href="#top" aria-label="AlmatyAgroExport"><img src="/media/aae-mark-s.webp" alt="" width="32" height="32"><span data-co="name"></span></a>
   <nav aria-label="Разделы"><a href="#top" data-t="task.nav.task"></a><a href="#build" data-t="task.nav.build"></a><a href="#catalog" data-t="nav.catalog"></a><a href="#about" data-t="nav.about"></a><a href="#contacts" data-t="nav.contacts"></a></nav>
   <a class="cart" href="#catalog"><span data-t="cart.label"></span> <b data-cart-n>0</b></a>
 </header>
@@ -89,13 +90,13 @@
 </footer>
 <div class="req" id="req" role="status"><span id="reqT"></span><button class="btn btn--ink" id="reqGo" data-t="lead.send"></button></div>
 
-<script src="/vendor/gsap.min.js"></script>
-<script src="/vendor/ScrollTrigger.min.js"></script>
-<script src="/vendor/lenis.min.js"></script>
-<script src="/shared/flow.js"></script>
-<script src="/shared/head.js"></script>
-<script src="/shared/lead.js"></script>
-<script src="/task/kit.js"></script>
-<script src="/task/task.js"></script>
+<script defer src="/vendor/gsap.min.js"></script>
+<script defer src="/vendor/ScrollTrigger.min.js"></script>
+<script defer src="/vendor/lenis.min.js"></script>
+<script defer src="/shared/flow.js"></script>
+<script defer src="/shared/head.js"></script>
+<script defer src="/shared/lead.js"></script>
+<script defer src="/task/kit.js"></script>
+<script defer src="/task/task.js"></script>
 </body>
 </html>

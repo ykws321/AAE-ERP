@@ -8,6 +8,7 @@
 const fs = require("fs");
 const path = require("path");
 const { blankAnswers } = require("./blank.cjs");
+const { longAnswers } = require("./long.cjs");
 const { openBrowser, watchAnswers } = require("./browser.cjs");
 const { measure } = require("./measure.cjs");
 
@@ -48,7 +49,9 @@ const DOORS = "button, select:not(form *), input[type=checkbox]:not(form *)";
     return route.abort();
   });
   // AUDIT_BLANK=<файл схемы> — необязательные поля приходят пустыми (blank.cjs).
+  // AUDIT_LONG=1 — длинные имена и суммы (long.cjs): подпись, вопрос и отказ с ними в 1 окне.
   if (process.env.AUDIT_BLANK) await blankAnswers(page, process.env.AUDIT_BLANK);
+  const longed = process.env.AUDIT_LONG ? await longAnswers(page) : null;
   // Чтение, на которое у роли нет права: кнопка или поиск есть, а данных за ними не будет.
   const closed = new Set();
   let trailNow = "";
@@ -316,6 +319,7 @@ const DOORS = "button, select:not(form *), input[type=checkbox]:not(form *)";
     `${role} ${size} ${scheme} ${only}: нажато ${pressed}, снимков ${report.length}, записей остановлено ${stopped}, сбоев ${crashes.length}`,
   );
   if (covered.length) console.log(`представлений: ${covered.join(", ")}`);
+  if (longed) console.log(`ответов с длинными данными: ${longed()}`);
   console.log(
     `отказов проверено ${refused}, не видно на экране ${hidden.length}, молчат ${silent.length}, вопросов ${asked.size}, поисков в окнах ${looked}, без права ${closed.size}`,
   );

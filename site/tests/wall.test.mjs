@@ -8,10 +8,11 @@ import vm from "node:vm";
 const read = (p) => readFileSync(new URL("../public/" + p, import.meta.url), "utf8");
 const near = (a, b, by, text) => assert.ok(Math.abs(a - b) <= by, `${text}: ${a} is not ${b} (± ${by})`);
 
-function page({ webgl = false, open = 1, w = 1536, h = 321 } = {}) {
+function page({ card = null, log = [], errors = null, worker, timers = [], open = 1, w = 1536, h = 321 } = {}) {
+  if (worker === undefined) worker = class { constructor() { queueMicrotask(() => this.onmessage()); } terminate() {} };
   const window = {}, listeners = {}, x2d = new Proxy({}, { get: (t, k) => k in t ? t[k] : () => ({ addColorStop() {} }), set: (t, k, v) => { t[k] = v; return true; } });
-  const el = () => ({ style: {}, classList: { set: new Set(), add(c) { this.set.add(c); }, remove(c) { this.set.delete(c); }, contains(c) { return this.set.has(c); } }, setAttribute() {}, addEventListener() {}, append() {}, remove() {}, getContext: (kind) => kind === "2d" ? x2d : webgl ? {} : null });
-  vm.runInNewContext(read("shared/wall.js"), { window, document: { createElement: el }, console, performance, devicePixelRatio: 2, getComputedStyle: () => ({ getPropertyValue: () => String(open) }), addEventListener: (k, f) => { listeners[k] = f; }, requestAnimationFrame() {} });
+  const el = () => ({ style: {}, classList: { set: new Set(), add(c) { this.set.add(c); }, remove(c) { this.set.delete(c); }, contains(c) { return this.set.has(c); } }, setAttribute() {}, addEventListener() {}, append() {}, remove() {}, getContext: (kind) => kind === "2d" ? x2d : (log.push(kind), card) });
+  vm.runInNewContext(read("shared/wall.js"), { window, document: { createElement: el }, console: { error: (e) => (errors ? errors.push(e) : console.error(e)) }, performance, devicePixelRatio: 2, getComputedStyle: () => ({ getPropertyValue: () => String(open) }), addEventListener: (k, f) => { listeners[k] = f; }, requestAnimationFrame() {}, setTimeout: (f, ms) => { if (ms === 1500) timers.push(f); else setTimeout(f, ms); }, Worker: worker, Image: class { async decode() { if (/broken/.test(this.src)) throw new Error('no photo'); } } });
   const wall = Object.assign(el(), { clientWidth: w, clientHeight: h });
   const band = () => { const tex = el(); return Object.assign(el(), { tex, querySelector: () => tex }); };
   return { ...window.AAEWall, wall, band, listeners };
@@ -144,13 +145,66 @@ test("few grains, by time and not by frames: about 40 in the air, as many at 30 
 });
 
 test("a browser without WebGL shows the same photos as plain pictures; a photo that is missing leaves the site photo", async () => {
-  const p = page(), wall = new p.Wall(p.wall, {}), a = p.band(), b = p.band(), c = p.band();
+  const errors = [], p = page({ errors }), wall = new p.Wall(p.wall, {}), a = p.band(), b = p.band(), c = p.band();
   wall.add(a, "rasp"); wall.add(b, "banana", { photo: "/media/p/banana-l.webp", hex: "#e8d28a" }); wall.add(c, "poppy", { photo: "/media/p/poppy-l.webp" }).failed = true;
-  await wall.ready();
+  await wall.ready(); assert.deepEqual(errors, [], "no WebGL is not a fault");
   assert.match(a.tex.style.background, /flow\/rasp\.webp/); assert.equal(a.style.background, "none");
   assert.match(b.tex.style.backgroundImage, /banana-l/); assert.equal(b.style.background, "");
   assert.match(c.tex.style.backgroundImage, /poppy-l/, "no white band under white words"); assert.equal(c.style.background, "");
   assert.equal(p.wall.classList.contains("on"), false); assert.equal(typeof p.listeners.resize, "function", "the pictures follow the window");
+});
+
+/* a graphics card that writes down what it is asked for, and builds the program only after `wait` questions */
+function card({ parallel = true, wait = 0, built = true } = {}) {
+  const log = [], gl = new Proxy({}, { get: (t, k) => {
+    if (k === "getExtension") return (name) => parallel && name === "KHR_parallel_shader_compile" ? { COMPLETION_STATUS_KHR: "done" } : null;
+    if (k === "getProgramParameter") return (_, what) => { log.push(what); return what === "done" ? wait-- <= 0 : built; };
+    if (k === "isContextLost") return () => false;
+    if (k === "getProgramInfoLog") return () => "bad program";
+    return /^[A-Z_0-9]+$/.test(k) ? k : (...a) => { log.push(k); return {}; };
+  } });
+  return { gl, log };
+}
+
+test("the page never waits for the graphics card: the layer is asked for after the photos, its program is read when it is built", async () => {
+  const { gl, log } = card({ wait: 3 }), p = page({ card: gl, log }), wall = new p.Wall(p.wall, {});
+  for (const id of ORDER) wall.add(p.band(), id);
+  assert.deepEqual(log, [], "nothing is asked of the card while the photos come");
+  await wall.ready();
+  assert.equal(log[0], "webgl2"); assert.equal(log.filter((x) => x === "texImage2D").length, 5);
+  const end = log.indexOf("LINK_STATUS"); assert.equal(log.filter((x) => x === "done").length, 4); assert.ok(end > log.lastIndexOf("done"), "the result is read once, when it is there");
+  assert.ok(log.indexOf("getUniformLocation") > end && log.indexOf("texImage2D") > end);
+  assert.equal(wall.ok, true); assert.equal(p.wall.classList.contains("on"), true);
+  const old = card({ parallel: false }), q = page({ card: old.gl, log: old.log }), flat = new q.Wall(q.wall, {}); flat.add(q.band(), "rasp");
+  await flat.ready(); assert.equal(flat.ok, true, "a card that cannot tell when it is done is asked at once");
+});
+
+test("a worker waits for the card in place of the page; without it, or without its answer, the page goes on", async () => {
+  const { gl, log } = card(), made = []; let off = 0;
+  const p = page({ card: gl, log, worker: class { constructor(src) { made.push([src, this]); } terminate() { off++; } } }), wall = new p.Wall(p.wall, {}); wall.add(p.band(), "rasp");
+  const ready = wall.ready(); await new Promise((next) => setTimeout(next, 20)); assert.deepEqual(log, [], "the card is still busy");
+  assert.equal(made.length, 1); assert.equal(made[0][0], "/shared/free.js"); made[0][1].onmessage(); await ready; assert.deepEqual([log[0], off, wall.ok], ["webgl2", 1, true]);
+
+  for (const kind of ["error", "none", "silent"]) {
+    const { gl, log } = card(), timers = [], p = page({ card: gl, log, timers, worker: kind === "none" ? null : class { constructor() { if (kind === "error") queueMicrotask(() => this.onerror()); } terminate() {} } }), wall = new p.Wall(p.wall, {}); wall.add(p.band(), "rasp");
+    const ready = wall.ready(); if (kind === "silent") { await new Promise((next) => setTimeout(next, 20)); assert.deepEqual(log, []); timers[0](); }
+    await ready; assert.equal(wall.ok, true, kind);
+  }
+  const asked = [], free = (layer) => { vm.runInNewContext(read("shared/free.js"), { OffscreenCanvas: layer, postMessage: (v) => asked.push(v) }); };
+  free(class { getContext(kind) { asked.push(kind); } }); free(undefined); assert.deepEqual(asked, ["webgl2", 0, 0], "it answers in any browser");
+});
+
+test("a card that cannot build the program, and a photo that does not come, leave plain pictures", async () => {
+  for (const [built, src] of [[false, "/media/p/banana-l.webp"], [true, "/media/p/broken.webp"]]) {
+    const { gl, log } = card({ built }), p = page({ card: gl, log, errors: [] }), wall = new p.Wall(p.wall, {}), a = p.band(), b = p.band();
+    wall.add(a, "rasp"); wall.add(b, "banana", { photo: src });
+    await wall.ready(); const plain = !built;
+    assert.equal(wall.ok, !plain, src); assert.equal(p.wall.classList.contains("on"), !plain);
+    if (plain) assert.match(a.tex.style.background, /flow\/rasp\.webp/); else assert.equal(wall.items[1].mode, 2, "the colour of the product in the shape");
+  }
+  const { gl, log } = card(), p = page({ card: gl, log, errors: [] }), wall = new p.Wall(p.wall, {}); p.PHOTOS.rasp.src = "/media/flow/broken.webp";
+  wall.add(p.band(), "rasp"); wall.add(p.band(), "cocoa"); await wall.ready();
+  assert.deepEqual([wall.ok, wall.items[0].failed, log], [false, true, []], "without a photo of its own shape the layer is not asked for");
 });
 
 test("the words of a label do not jump under the pointer: its width is that of a band beside an open one", () => {

@@ -105,7 +105,7 @@ ul{list-style:none;padding:0}
 .task__ghost{position:absolute;left:0;right:0;bottom:-.19em;padding-left:clamp(10px,2.4vw,40px);overflow:hidden;font:800 clamp(6rem,23vw,25rem)/.92 var(--display);letter-spacing:-.045em;text-transform:uppercase;white-space:nowrap;color:rgba(255,255,255,.13);pointer-events:none}
 .task__ghost span{display:inline-block}
 .opts{margin-top:clamp(20px,4vh,42px);display:grid}
-.opt{display:flex;align-items:center;gap:.6em;width:100%;text-align:left;padding:.34em 0;font:700 clamp(1.15rem,2.7vw,2.6rem)/1.1 var(--display);letter-spacing:-.02em;opacity:.46;transition:opacity .4s,transform .6s var(--ease)}
+.opt{display:flex;align-items:center;gap:.6em;width:100%;text-align:left;padding:.34em 0;font:700 clamp(1.2rem,2.7vw,2.6rem)/1.1 var(--display);letter-spacing:-.02em;opacity:.68;transition:opacity .4s,transform .6s var(--ease)}
 .opt:hover{opacity:.9}
 .opt[aria-pressed=true]{opacity:1;transform:translateX(.5em)}
 .opt__dot{flex:none;width:.52em;height:.52em;border-radius:50%;background:#fff;scale:0;transition:scale .6s var(--ease)}

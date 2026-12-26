@@ -1,5 +1,5 @@
 // Длинные данные (T62, круг 47): имена из 1С бывают до 100 знаков, а в пробной базе — до 34.
-// Подменяет ответы сервера на чтение: база и запись не меняются. Включает AUDIT_LONG=1 в audit.cjs.
+// Подменяет ответы сервера на чтение: база и запись не меняются. Включает AUDIT_LONG=1 в audit.cjs и doors.cjs.
 const PERSON = "Кенжебекова-Абдрахманова Айгерим Сериккызы";
 const CLIENT = "ТОО «Казахстанско-Российская кондитерская фабрика Алматинские сладости»";
 const GOODS = "термостабильная с кусочками ягод и орехов для слоёных изделий, ведро 12,5 кг";
@@ -44,8 +44,9 @@ function longer(value, key, inside) {
 async function longAnswers(page) {
   let changed = 0;
   await page.route("**/api/v1/**", async (route) => {
+    // fallback, а не continue: записи у обхода кнопок обрывает его собственный обработчик.
     if (route.request().method() !== "GET" || /\/(me|csrf)$/.test(route.request().url()))
-      return route.continue();
+      return route.fallback();
     const answer = await route.fetch().catch(() => null);
     if (!answer) return route.abort().catch(() => {});
     if (!answer.ok() || !/json/.test(answer.headers()["content-type"] ?? ""))

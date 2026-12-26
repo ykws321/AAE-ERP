@@ -32,14 +32,15 @@ const go = (sel) => { const el = typeof sel === 'string' ? $(sel) : sel; if (!el
 let toastTw;
 const toast = (msg) => { const t = $('#toast'); t.textContent = msg; if (toastTw) toastTw.kill(); toastTw = gsap.timeline().fromTo(t, { opacity: 0, y: 16 }, { opacity: 1, y: 0, duration: .4, ease: 'power3.out' }).to(t, { opacity: 0, y: -8, duration: .4, ease: 'power2.in' }, '+=2.4'); };
 
-function init() {
+/* The page is built in steps. Between 2 steps the browser draws and answers a touch, so no step holds a phone for long.
+   A hidden tab draws no frames: there the next step comes by the timer. */
+const turn = () => new Promise((next) => { setTimeout(next, 120); requestAnimationFrame(() => setTimeout(next)); });
+
+async function init() {
   gsap.registerPlugin(ScrollTrigger, Flip);
   /* the net is for the photos of the hero first: while they come, the small textures below it are not asked for
      (.wait of palette.css); their colours are there from the start */
   document.documentElement.classList.add('wait');
-
-  /* grain tile */
-  { const c = document.createElement('canvas'); c.width = c.height = 160; const x = c.getContext('2d'), d = x.createImageData(160, 160); for (let i = 0; i < d.data.length; i += 4) { const v = Math.random() < .5 ? 0 : 255; d.data[i] = d.data[i + 1] = d.data[i + 2] = v; d.data[i + 3] = Math.random() * 13; } x.putImageData(d, 0, 0); $('.grain').style.backgroundImage = `url(${c.toDataURL()})`; }
 
   /* ---------- build: hero bands, 1 band = 1 group of the catalogue */
   const small = innerWidth < 900;
@@ -55,12 +56,34 @@ function init() {
     b.addEventListener('click', (e) => { e.preventDefault(); setFilter({ cat: b.dataset.cat, set: null }); go('#catalog'); });
   });
 
+  /* ---------- hero: the bands and what runs out of them are 1 layer (shared/wall.js) */
+  const heroEl = $('.hero'), wallEl = $('.wall'), bandEls = $$('.band');
+  /* reach: a drip hangs at most this share of the wall height below the band (--reach of palette.css, where the title
+     stands just low enough for it) */
+  const reach = parseFloat(getComputedStyle(heroEl).getPropertyValue('--reach')) || .34;
+  const wall = new AAEWall.Wall(wallEl, { reduce, reach, phone: innerWidth <= 560 });
+  bandEls.forEach((b, i) => { const p = byId[b.dataset.p]; wall.add(b, b.dataset.p, { flow: SITE.cats[i].flow, photo: tex(p, 'l'), hex: p.hex }); });
+  const dust = reduce ? null : new AAEWall.Dust($('.hero__dust'), wall, { rate: lite ? 3 : 5 });
+  if (fine) wallEl.addEventListener('pointermove', (e) => { for (const b of bandEls) { const r = b.getBoundingClientRect(); b.style.setProperty('--mx', (e.clientX - r.left) + 'px'); b.style.setProperty('--my', (e.clientY - r.top) + 'px'); } }, { passive: true });
+  /* the layer is drawn again only when a drip moves or a band changes its width, and only while it is on the page */
+  let seen = true, open = false;
+  gsap.ticker.add(() => { if (seen) wall.draw(); });
+  const heroOn = (on) => { seen = on; if (dust) { if (on && open) dust.start(); else dust.stop(); } };
+  /* the photos are in the layer before the page is shown, but a slow net does not hold it longer than 2.5 s */
+  const late = (ms) => new Promise((done) => setTimeout(done, ms)), photos = wall.ready();
+  const loaded = Promise.race([photos, late(2500)]);
+  Promise.race([photos, late(9000)]).then(() => document.documentElement.classList.remove('wait'));
+
+  await turn();
+
   /* ---------- build: marquee */
   $$('.mq__row').forEach((row, r) => {
     const src = r ? P.slice(7).concat(P.slice(0, 7)) : P;
     const html = '<div class="mq__in">' + src.map((p) => `<span>${SITE.esc(p.short)}</span><i style="--c:${p.hex};${bg(p)}"></i>`).join('') + '</div>';
     row.innerHTML = html + html;
   });
+
+  await turn();
 
   /* ---------- build: task scene */
   const optsEl = $('#opts');
@@ -92,6 +115,8 @@ function init() {
   setTask(0);
   $('#taskGo').addEventListener('click', (e) => { e.preventDefault(); const t = T[curTask]; setFilter({ cat: 'all', set: { title: t.title, ids: t.groups.flatMap((g) => g[1]) } }); go('#catalog'); });
 
+  await turn();
+
   /* ---------- build: statement */
   $$('#say .pl').forEach((el) => { const p = byId[el.dataset.p]; if (p) { el.style.setProperty('--c', p.hex); if (tex(p)) el.style.backgroundImage = `url(${tex(p)})`; } });
 
@@ -99,6 +124,8 @@ function init() {
   $('#galTrack').insertAdjacentHTML('beforeend', HITS.map((id) => { const p = byId[id]; return `<article class="pan" style="--c:${p.hex};--on:${on(p.hex)};--sh:${shade(p.hex)}"><div class="pan__tex" data-p="${id}"></div><p class="pan__cat">${SITE.esc(CATS[p.cat] || '')}</p><h3 class="pan__name">${SITE.esc(p.short)}</h3><div class="pan__row"><div class="pan__meta"><b>${SITE.esc(p.name)}</b><span>${SITE.esc(p.pack)} ${p.kg} кг. ${SITE.esc(p.note)}</span></div><div class="pan__buy"><div><strong>${money(p.price)}</strong><br><span>${p.price == null ? '' : 'за кг'}</span></div><button class="btn btn--light" data-add="${id}" data-lbl="1">В заявку</button></div></div></article>`; }).join(''));
 
   SITE.near($('.gal'), () => $$('.pan__tex').forEach((el) => { const u = tex(byId[el.dataset.p], 'l'); if (u) el.style.backgroundImage = `url(${u})`; }));
+
+  await turn();
 
   /* ---------- build: catalogue */
   const catEl = $('#catalog'), listEl = $('#list'), chipsEl = $('#chips');
@@ -134,6 +161,10 @@ function init() {
     if (v === 'list') gsap.fromTo('.thead', { opacity: 0 }, { opacity: 1, duration: .5, delay: .3 });
   }
   segBtns.forEach((b) => b.addEventListener('click', () => setView(b.dataset.view)));
+
+  /* grain tile. The canvas stays in the memory of the processor: a tile that is read back from the graphics card holds the page for 0.1-0.4 s */
+  { const c = document.createElement('canvas'); c.width = c.height = 160; const x = c.getContext('2d', { willReadFrequently: true }), d = x.createImageData(160, 160); for (let i = 0; i < d.data.length; i += 4) { const v = Math.random() < .5 ? 0 : 255; d.data[i] = d.data[i + 1] = d.data[i + 2] = v; d.data[i + 3] = Math.random() * 13; } x.putImageData(d, 0, 0); $('.grain').style.backgroundImage = `url(${c.toDataURL()})`; }
+  await turn();
 
   /* ---------- cart */
   const head = $('.head'), req = $('#req');
@@ -193,6 +224,8 @@ function init() {
   $('#shX').addEventListener('click', closeSheet);
   addEventListener('keydown', (e) => { if (e.key === 'Escape') closeSheet(); });
 
+  await turn();
+
   /* ---------- smooth scroll */
   if (!reduce && window.Lenis) {
     lenis = new Lenis({ lerp: .1 }); window.__lenis = lenis;
@@ -200,36 +233,15 @@ function init() {
     gsap.ticker.add((t) => lenis.raf(t * 1000));
   }
 
-  /* ---------- hero: the bands and what runs out of them are 1 layer (shared/wall.js) */
-  const heroEl = $('.hero'), wallEl = $('.wall'), bandEls = $$('.band');
-  /* reach: a drip hangs at most this share of the wall height below the band (--reach of palette.css, where the title
-     stands just low enough for it) */
-  const reach = parseFloat(getComputedStyle(heroEl).getPropertyValue('--reach')) || .34;
-  const wall = new AAEWall.Wall(wallEl, { reduce, reach, phone: innerWidth <= 560 });
-  bandEls.forEach((b, i) => { const p = byId[b.dataset.p]; wall.add(b, b.dataset.p, { flow: SITE.cats[i].flow, photo: tex(p, 'l'), hex: p.hex }); });
-  const dust = reduce ? null : new AAEWall.Dust($('.hero__dust'), wall, { rate: lite ? 3 : 5 });
-  if (fine) wallEl.addEventListener('pointermove', (e) => { for (const b of bandEls) { const r = b.getBoundingClientRect(); b.style.setProperty('--mx', (e.clientX - r.left) + 'px'); b.style.setProperty('--my', (e.clientY - r.top) + 'px'); } }, { passive: true });
-  /* the layer is drawn again only when a drip moves or a band changes its width, and only while it is on the page */
-  let seen = true, open = false;
-  gsap.ticker.add(() => { if (seen) wall.draw(); });
-  const heroOn = (on) => { seen = on; if (dust) { if (on && open) dust.start(); else dust.stop(); } };
-  let rsz; addEventListener('resize', () => { clearTimeout(rsz); rsz = setTimeout(fitWord, 200); });
-  /* the photos are in the layer before the page is shown, but a slow net does not hold it longer than 2.5 s */
-  const late = (ms) => new Promise((done) => setTimeout(done, ms)), photos = wall.ready();
-  const loaded = Promise.race([photos, late(2500)]);
-  Promise.race([photos, late(9000)]).then(() => document.documentElement.classList.remove('wait'));
-
-  /* ---------- hero: intro. The preloader bars shrink into the bands. */
+  /* ---------- hero: intro. The preloader bars shrink into the bands. It is played when the whole page is built. */
   let intro = { isActive: () => false };
-  if (reduce) $('.pre').remove(); else {
+  if (!reduce) {
   gsap.set('.hero .ln__in', { yPercent: 115 });
   gsap.set('.hero__side > *, .band__label', { y: 26, opacity: 0 });
   gsap.set(head, { yPercent: -180 });
-  gsap.set('.pre__logo', { scale: .6, opacity: 0 });
-  intro = gsap.timeline({ delay: .15, paused: true });
-  loaded.then(() => intro.play());
-  intro.to('.pre__logo', { scale: 1, opacity: 1, duration: .55, ease: 'back.out(1.8)' })
-    .to('.pre__logo', { scale: .5, opacity: 0, duration: .35, ease: 'power2.in' }, '+=.3')
+  intro = gsap.timeline({ paused: true });
+  /* the logo stands from the first frame and leaves once: hidden here and shown again, it blinked */
+  intro.to('.pre__logo', { scale: .5, opacity: 0, duration: .35, ease: 'power2.in' }, .25)
     .addLabel('bars', '<.05')
     /* the bars do not stop and fade: in 1 move each goes up past the top edge and opens the page under it */
     .to('.pre i', { yPercent: -101, duration: 1.35, ease: 'power3.inOut', stagger: .07 }, 'bars')
@@ -259,6 +271,8 @@ function init() {
   if (!reduce) { const skew = gsap.quickTo('.mq__row', 'skewX', { duration: .5, ease: 'power3' }); let back;
     ScrollTrigger.create({ trigger: '.mq', start: 'top bottom', end: 'bottom top', onUpdate: (s) => { const v = s.getVelocity(); gsap.to(mqT, { timeScale: 1 + Math.min(7, Math.abs(v) / 260), duration: .3, overwrite: true }); skew(gsap.utils.clamp(-14, 14, v / -220)); clearTimeout(back); back = setTimeout(() => { gsap.to(mqT, { timeScale: 1, duration: 1.2, overwrite: true }); skew(0); }, 140); } }); }
 
+  await turn();
+
   /* ---------- task scene: pinned, the scroll steps through the options */
   const mm = gsap.matchMedia();
   let taskST = null;
@@ -282,13 +296,24 @@ function init() {
     });
   });
 
+  await turn();
+
   /* ---------- catalogue: tiles rise in batches */
   if (!reduce) ScrollTrigger.batch(items, { start: 'top 94%', once: true, onEnter: (b) => gsap.from(b, { y: 60, opacity: 0, duration: .9, ease: 'power3.out', stagger: .07, clearProps: 'transform,opacity' }) });
 
   /* ---------- footer wordmark */
   const word = $('.foot__word b'); word.textContent = word.textContent.trim() || 'AlmatyAgroExport'; word.innerHTML = [...word.textContent].map((c) => `<span>${c}</span>`).join('');
   function fitWord() { word.style.fontSize = '100px'; const w = word.getBoundingClientRect().width, box = $('.foot__word').clientWidth; word.style.fontSize = (100 * box / w * .995) + 'px'; }
-  fitWord();
+  /* the big word of a product panel is whole at any width: at 12vw the panel cut 3 words of 6 (T62, round 142) */
+  const names = $$('.pan__name');
+  function fitNames() {
+    names.forEach((n) => { n.style.fontSize = ''; });
+    const sizes = names.map((n) => n.scrollWidth > n.clientWidth ? parseFloat(getComputedStyle(n).fontSize) * n.clientWidth / (n.scrollWidth + 1) : 0);
+    names.forEach((n, i) => { if (sizes[i]) n.style.fontSize = sizes[i] + 'px'; });
+  }
+  const fit = () => { fitWord(); fitNames(); };
+  fit();
+  let rsz; addEventListener('resize', () => { clearTimeout(rsz); rsz = setTimeout(fit, 200); });
   ScrollTrigger.create({ trigger: '.foot__word', start: 'top bottom', onToggle: (st) => { root.classList.toggle('at-foot', st.isActive); syncCart(); } });
   if (!reduce) gsap.from($$('span', word), { yPercent: 105, duration: 1.1, ease: 'expo.out', stagger: .035, scrollTrigger: { trigger: '.foot__word', start: 'top 96%', once: true } });
 
@@ -308,9 +333,13 @@ function init() {
       el.addEventListener('pointerleave', () => { gsap.to(el, { x: 0, y: 0, duration: .9, ease: 'elastic.out(1,.4)', overwrite: true }); }); });
   }
 
-  (document.fonts && document.fonts.ready ? document.fonts.ready : Promise.resolve()).then(() => { fitWord(); ScrollTrigger.refresh(); });
+  (document.fonts && document.fonts.ready ? document.fonts.ready : Promise.resolve()).then(() => { fit(); ScrollTrigger.refresh(); });
   window.__setView = setView; window.__setTask = setTask; window.__wall = wall;
+
+  /* the page is ready: the preloader opens it */
+  await turn();
+  if (reduce) $('.pre').remove(); else loaded.then(() => intro.play());
 }
 
-try { if (!window.gsap || !window.ScrollTrigger || !window.Flip) throw new Error('motion libraries did not load'); init(); } catch (e) { fail(e); }
+try { if (!window.gsap || !window.ScrollTrigger || !window.Flip) throw new Error('motion libraries did not load'); init().catch(fail); } catch (e) { fail(e); }
 })();

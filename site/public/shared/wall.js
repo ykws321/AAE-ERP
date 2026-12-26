@@ -147,41 +147,70 @@ void main(){ vec4 c = textureLod(tex, vuv, lod);
        plain pictures: they do not jerk. */
     constructor(wall, { reduce = false, reach = .34, phone = false } = {}) {
       this.phone = phone; this.wall = wall; this.reduce = reduce; this.reach = reach; this.items = []; this.sig = ''; this.ok = false; this.t0 = reduce ? -Infinity : Infinity;
+    }
+    /* the layer itself. false: there is no WebGL, or it would be drawn without the graphics card */
+    open() {
       const cv = this.cv = document.createElement('canvas'); cv.className = 'wall__cv'; cv.setAttribute('aria-hidden', 'true');
       const gl = this.gl = cv.getContext('webgl2', { alpha: true, premultipliedAlpha: true, antialias: false, depth: false, powerPreference: 'high-performance', failIfMajorPerformanceCaveat: true });
-      if (!gl) return;
-      const pr = gl.createProgram();
+      if (!gl) return false;
+      const pr = this.pr = gl.createProgram();
       for (const [type, src] of [[gl.VERTEX_SHADER, VS], [gl.FRAGMENT_SHADER, FS]]) { const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s); gl.attachShader(pr, s); }
-      gl.linkProgram(pr); if (!gl.getProgramParameter(pr, gl.LINK_STATUS)) { console.error(gl.getProgramInfoLog(pr)); return; }
+      gl.linkProgram(pr);
+      cv.addEventListener('webglcontextlost', () => { this.ok = false; cv.remove(); this.wall.classList.remove('on'); this.plain(); });
+      this.wall.append(cv); return true;
+    }
+    /* The graphics card builds the program beside the page. Asked for its result too early, it holds the page for 0.3 s, so
+       the page first asks if the work is done, for 5 s at most. */
+    async build() {
+      const { gl, pr } = this, par = gl.getExtension('KHR_parallel_shader_compile');
+      for (let i = 0; par && i < 300 && !gl.getProgramParameter(pr, par.COMPLETION_STATUS_KHR); i++) await new Promise((next) => setTimeout(next, 16));
+      if (!gl.getProgramParameter(pr, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(pr) || 'the layer has no program');
       gl.useProgram(pr); this.u = {}; for (const n of ['size', 'tex', 'other', 'mode', 'hue', 'far', 'cover', 'lod', 'seed', 'wet']) this.u[n] = gl.getUniformLocation(pr, n);
       gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer()); gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, gl.createBuffer());
       for (const [name, at] of [['p', 0], ['uv', 8], ['f', 16]]) { const l = gl.getAttribLocation(pr, name); gl.enableVertexAttribArray(l); gl.vertexAttribPointer(l, name === 'f' ? 3 : 2, gl.FLOAT, false, 28, at); }
       gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA); gl.uniform1i(this.u.tex, 0); gl.uniform1i(this.u.other, 1);
-      cv.addEventListener('webglcontextlost', () => { this.ok = false; cv.remove(); wall.classList.remove('on'); this.plain(); });
-      wall.append(cv); this.ok = true;
     }
     /* band: element; id: its product; flow: the motion; photo: the product photo of the site, for a product without a
        photo here; hex */
     add(band, id, { flow = '', photo = null, hex = '#888888' } = {}) {
       const own = PHOTOS[id] && (!SHAPES[flow] || flowOf(id) === flow) ? PHOTOS[id] : null, whole = own || PHOTOS[SHAPES[flow] || SHAPES.dust], p = this.phone ? cutOf(whole) : whole;
-      const it = { band, p, wet: p.drips.length > 0, mode: own ? 0 : photo ? 1 : 2, photo, hex, tones: own ? own.tones : [hex], seed: whole === PHOTOS[SHAPES.seed], focus: .5, home: [], ready: false };
+      const it = { band, p, wet: p.drips.length > 0, mode: own ? 0 : photo ? 1 : 2, photo, hex, tones: own ? own.tones : [hex], seed: whole === PHOTOS[SHAPES.seed], focus: .5, home: [] };
       this.items.push(it);
-      if (!this.ok) return it;
-      it.load = Promise.all([this.texture(p.src).then((t) => { it.tex = t; }), it.mode === 1 ? this.texture(photo).then((t) => { it.other = t; }).catch(() => { it.mode = 2; }) : null])
-        .then(() => { it.ready = true; this.sig = ''; }).catch((e) => { console.error(e); it.failed = true; });
+      it.load = Promise.all([this.picture(p.src), it.mode === 1 ? this.picture(photo).catch(() => { it.mode = 2; }) : null])
+        .then((pics) => { it.pics = pics; }).catch((e) => { console.error(e); it.failed = true; });
       return it;
     }
-    /* all photos are in the layer (or have failed): from here the page may be shown */
-    ready() { return Promise.all(this.items.map((it) => it.load)).then(() => { if (this.ok && this.items.every((it) => it.ready)) this.wall.classList.add('on'); else { this.ok = false; this.cv.remove(); this.plain(); } }); }
-    async texture(src) {
+    /* In the first second the graphics card is busy with the first frames of the page, and a layer asked for then holds the
+       page until the card is free, 0.3-0.6 s. So a worker waits for it. No worker, or no answer in 1.5 s: the page goes on. */
+    free() {
+      return new Promise((next) => {
+        setTimeout(next, 1500);
+        try { const w = new Worker('/shared/free.js'); w.onmessage = w.onerror = () => { w.terminate(); next(); }; } catch (e) { next(); }
+      });
+    }
+    /* all photos have come (or failed), then the layer: from here the page may be shown */
+    async ready() {
+      await Promise.all([this.free(), ...this.items.map((it) => it.load)]);
+      try {
+        if (this.items.every((it) => it.pics) && this.open()) {
+          await this.build();
+          for (const it of this.items) { [it.tex, it.other] = it.pics.map((pic) => pic && this.texture(pic)); it.pics = null; }
+          this.sig = ''; this.ok = !this.gl.isContextLost();
+        }
+      } catch (e) { console.error(e); }
+      if (this.ok) this.wall.classList.add('on'); else { if (this.cv) this.cv.remove(); this.plain(); }
+    }
+    async picture(src) {
       const img = new Image(); img.fetchPriority = 'high'; img.src = src; await img.decode();
-      let pic = img; try { pic = await createImageBitmap(img, { premultiplyAlpha: 'premultiply' }); } catch (e) { /* old browser: the image itself */ }
-      const gl = this.gl, t = gl.createTexture(); gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, t);
-      gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, pic === img);
+      try { return await createImageBitmap(img, { premultiplyAlpha: 'premultiply' }); } catch (e) { return img; /* old browser: the image itself */ }
+    }
+    texture(pic) {
+      const gl = this.gl, t = gl.createTexture(), w = pic.naturalWidth || pic.width, h = pic.naturalHeight || pic.height; gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, t);
+      gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, !pic.close);
       gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, pic); gl.generateMipmap(gl.TEXTURE_2D);
       for (const [k, v] of [[gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR], [gl.TEXTURE_MAG_FILTER, gl.LINEAR], [gl.TEXTURE_WRAP_S, gl.MIRRORED_REPEAT], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE]]) gl.texParameteri(gl.TEXTURE_2D, k, v);
-      if (pic !== img) pic.close();
-      return { t, w: img.naturalWidth, h: img.naturalHeight };
+      if (pic.close) pic.close();
+      return { t, w, h };
     }
     /* no WebGL: the same photos as plain pictures, their edges as they are. A photo that is missing leaves the product
        photo of the site or the colour of the band. */

@@ -4,6 +4,7 @@ import sectionsCss from "./sections.css?raw";
 import clients from "./sections/Clients.tsx?raw";
 import appCss from "./App.css?raw";
 import page from "../index.html?raw";
+import ui from "./ui.tsx?raw";
 
 /** Тело каждого правила с этим селектором, в порядке файла. */
 const rules = (selector: string) =>
@@ -82,4 +83,34 @@ test("отказ в полосе действий переносится, кно
   const button = document.querySelector("button")!;
   expect(oneLine.some((selector) => button.matches(selector))).toBe(true);
   document.body.innerHTML = "";
+});
+
+// Имя клиента и товара — данные: «…» вместо конца имени прячет, о ком речь (T62, круг 142).
+test("имя видно целиком: карточка рядом с диалогом, товары сайта", () => {
+  for (const selector of [".panel-head h2", ".site-product-name small"]) {
+    const body = rules(selector).join("");
+    expect(body, selector).toContain("overflow-wrap: anywhere");
+    expect(body, selector).not.toMatch(/nowrap|ellipsis|overflow: hidden/);
+  }
+});
+
+// Длинное имя занимало в шапке окна 6 строк: 2 кнопки отнимали ширину у каждой (T62, круг 142).
+test("телефон: имя в шапке окна обтекает кнопки, а кнопки стоят в углу", () => {
+  const phone = sectionsCss.split("@media (max-width: 860px) {").slice(1).join("\n");
+  const rule = (selector: string) =>
+    new RegExp(`\\n  ${selector.replace(/[.()*+?>[\]:]/g, "\\$&")} \\{([^}]*)\\}`).exec(
+      phone,
+    )?.[1] ?? "";
+  expect(rule(".modal-head")).toContain("display: block");
+  expect(rule(".modal-head h2::before")).toMatch(/float: right;\s+width: 52px/);
+  expect(rule(".modal-head:has(> .card-link-said) h2::before")).toContain("width: 104px");
+  expect(rule(".modal-head > .icon-button")).toContain("position: absolute");
+  expect(rule(".modal-head > .icon-button:not(:last-child)")).toContain("+ 52px)");
+  expect(ui).toMatch(/<h2 id=\{heading\}>[^]*?<CardLink[^]*?className="icon-button"/);
+});
+
+// Имя товара в 3 строки касалось верхнего и нижнего края кнопки (T62, круг 142).
+test("подпись кнопки в несколько строк не касается её краёв", () => {
+  expect(rules(".ghost")[0]).toContain("padding: 6px 18px");
+  expect(rules(".primary.with-icon")[0]).toContain("padding: 6px 18px");
 });

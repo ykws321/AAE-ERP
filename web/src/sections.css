@@ -25,7 +25,7 @@
   align-items: center;
   justify-content: center;
   min-height: 44px;
-  padding: 0 18px;
+  padding: 6px 18px;
   margin: 0;
   font-size: var(--t-m);
 }
@@ -51,9 +51,11 @@
 .page-hint button {
   display: none;
 }
+/* 6px сверху и снизу нужны подписи в 2–3 строки: имя товара касалось краёв кнопки (T62, круг 142).
+   Кнопка в 1 строку остаётся в 44px. */
 .ghost {
   min-height: 44px;
-  padding: 0 18px;
+  padding: 6px 18px;
   font-weight: 600;
   color: var(--ink);
   background: none;
@@ -2140,13 +2142,14 @@ p.note {
   padding: 10px 12px 10px 20px;
   border-bottom: 1px solid var(--line);
 }
+/* Имя клиента целиком: в этой карточке другого места у него нет (T62, круг 142). */
 .panel-head h2 {
+  min-width: 0;
   margin: 0;
-  overflow: hidden;
   font-size: var(--t-l);
   font-weight: 600;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  line-height: 1.25;
+  overflow-wrap: anywhere;
 }
 .panel-body {
   flex: 1;
@@ -3328,7 +3331,33 @@ p.qr-done {
     animation: sheet-out var(--exit) var(--ease-in) both;
   }
   .modal-head {
-    padding: 16px max(12px, var(--notch-r)) 10px max(18px, var(--notch-l));
+    --head-end: max(12px, var(--notch-r));
+
+    display: block;
+    padding: 16px var(--head-end) 10px max(18px, var(--notch-l));
+  }
+  /* Кнопки стоят в углу, имя обтекает их. Раньше они отнимали четверть ширины у каждой строки, и
+     длинное имя клиента занимало 6 строк из 15 (T62, круг 142). */
+  .modal-head h2 {
+    min-height: 40px;
+    padding-top: 8px;
+  }
+  .modal-head h2::before {
+    float: right;
+    width: 52px;
+    height: 32px;
+    content: "";
+  }
+  .modal-head:has(> .card-link-said) h2::before {
+    width: 104px;
+  }
+  .modal-head > .icon-button {
+    position: absolute;
+    top: 16px;
+    right: var(--head-end);
+  }
+  .modal-head > .icon-button:not(:last-child) {
+    right: calc(var(--head-end) + 52px);
   }
   .modal-body {
     --modal-end: calc(18px + env(safe-area-inset-bottom));
@@ -6796,17 +6825,21 @@ button.stat-tile > span:first-child::after {
 /* Зазор считаем по месту таблицы, а не по окну: на 1024 px она шире, чем на 1179 px, где слева
    стоит колонка представлений (T62, круг 46). Места мало — сначала мельче буквы, потом зазор: при
    6 px «Ушли за период» и «Лиды», «Не отмечена» и «Оплата по счёту» читались одной фразой
-   (круг 48). Таблице в окне кампании обычных хватает. */
+   (круг 48). Таблице в окне кампании обычных хватает. «Рынок» с 8 колонками сумм не входил и в
+   742 px (круг 142). */
 @media (min-width: 861px) {
   @container (max-width: 799px) {
+    .report-table:not(dialog *):has(th:nth-child(7)) :is(th, td) {
+      font-size: var(--t-s);
+    }
     .report-table:has(th:nth-child(9)) :is(th, td) {
       padding-inline: 4px;
       font-size: var(--t-s);
     }
   }
   @container (max-width: 719px) {
-    .report-table:not(dialog *):has(th:nth-child(7)) :is(th, td) {
-      font-size: var(--t-s);
+    .report-table:has(th:nth-child(8)) :is(th, td) {
+      padding-inline: 4px;
     }
     .report-table:has(th:nth-child(9)) :is(th, td) {
       padding-inline: 3px;
@@ -8194,11 +8227,10 @@ select:not([multiple]):not([size]) {
   flex: 1;
   min-width: 0;
 }
+/* Имя товара целиком: на телефоне у 5 товаров из 15 вместо конца имени стояло «…» (T62, круг 142). */
 .site-product-name b,
 .site-product-name small {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
 }
 .site-product-name small {
   color: var(--ink-2);
