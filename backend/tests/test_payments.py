@@ -72,6 +72,7 @@ def test_rebuild_keeps_posted_customer_payments_only(db):
                 pay("bank-3", "2026-12-07", 999, deleted=True),  # помечен на удаление
                 pay("bank-4", "2026-12-07", 999, kind="ВозвратДенежныхСредствПоставщиком"),
                 pay("bank-5", "2026-12-08", 100, currency=USD),
+                pay("bank-6", "2026-12-08", 100, currency="lost-ref"),  # валюты нет в справочнике
             ],
             CASH: [
                 pay(
@@ -100,9 +101,9 @@ def test_rebuild_keeps_posted_customer_payments_only(db):
         }  # fmt: skip
     )
     stats = ledger.rebuild(payloads)
-    assert (stats["ledger_payments"], stats["ledger_paid"]) == (5, 5)
+    assert (stats["ledger_payments"], stats["ledger_paid"]) == (6, 6)
     rows = {row.onec_ref: row for row in Payment.objects.all()}
-    assert set(rows) == {"bank-1", "bank-5", "cash-1", "cash-2", "card-1"}
+    assert set(rows) == {"bank-1", "bank-5", "bank-6", "cash-1", "cash-2", "card-1"}
     bank = rows["bank-1"]
     assert (bank.kind, bank.number, bank.day, bank.total, bank.currency) == (
         "bank",
@@ -118,6 +119,7 @@ def test_rebuild_keeps_posted_customer_payments_only(db):
     assert rows["cash-1"].counterparty == bank.counterparty
     assert rows["cash-2"].counterparty is None  # касса от сотрудника — не покупатель
     assert (rows["card-1"].kind, rows["bank-5"].currency) == ("card", "840")
+    assert rows["bank-6"].currency == "?"  # неизвестная валюта — не тенге (D-353)
     again = ledger.rebuild(payloads)
     assert again["ledger_paid"] == 0  # 1С не изменилась: оплаты не пишутся заново
     ledger.rebuild(book())
@@ -206,6 +208,15 @@ def test_payments_panel_for_sales_and_accounting(client, people, cafe):  # noqa:
     assert tiles == {"pay_count": 2, "pay_total": "3750.00", "pay_matched": 1, "pay_unmatched": 1,
                      "pay_not_marked": 1, "pay_waiting": 1}  # fmt: skip
     assert [table["key"] for table in data["tables"]] == ["payments_list", "payments_wait"]
+    # 100 $ стояли в столбце «Сумма» как 100 ₸ (D-353). Сумма в валюте — в своём столбце.
+    listed = {row["pay_doc"]: (row["pay_sum"], row["pay_abroad"])
+              for row in data["tables"][0]["rows"]}  # fmt: skip
+    assert listed == {"00001": ("3750.00", ""), "00002": (None, "100\u00a0$")}
+    assert "pay_abroad" in {column["key"] for column in data["tables"][0]["columns"]}
+    Payment.objects.filter(currency="840").delete()
+    data_kzt = client.get(URL).json()
+    assert "pay_abroad" not in {column["key"] for column in data_kzt["tables"][0]["columns"]}
+    payment(2, party, "100", currency="840")
     assert data["tables"][1]["rows"][0]["order"] == mine.pk
     chat.login(client, people["other"])  # чужой менеджер: ни оплат, ни заказов
     data = client.get(URL).json()

@@ -1071,6 +1071,8 @@ export const t = {
   close: "Закрыть",
   leaveTyped: { title: "Закрыть окно?", ...lostTyped },
   back: "Назад",
+  // Тип цен 1С не в тенге (D-353).
+  foreignTypes: (names: string) => `Нет в списке: ${names}. CRM считает в тенге.`,
   // Длинный текст (D-352): лишнее видно в поле, а не срезано.
   textOver: (max: number, over: number) =>
     `Поле вмещает до ${formatCount(max)} знаков. Лишних:\u00a0${formatCount(over)}.`,
@@ -3995,6 +3997,7 @@ export const t = {
     pay_kind: "Как оплатили",
     pay_doc: "Документ\u00a01С",
     pay_sum: "Сумма",
+    pay_abroad: "Не в\u00a0тенге",
     purpose: "Назначение",
     match: "Как найден заказ",
     orders: "Заказ",
@@ -6624,6 +6627,7 @@ export const t = {
       onShelf: "На складе",
       withoutDocs: "Без документов",
       withDocs: "С\u00a0документами",
+      prices: "Цены",
     },
     stockAt: (moment: string) => `Свободный остаток 1С на ${moment}, без резерва заказов.`,
     stockNone: "Остатков 1С пока нет: коннектор их не присылал.",

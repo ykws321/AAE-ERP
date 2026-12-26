@@ -3341,6 +3341,7 @@ def setup(user) -> dict:
             {"id": kind.pk, "name": kind.name, "currency": kind.currency}
             for kind in catalog.price_types()
         ],
+        "foreign_types": catalog.foreign_types(),
         "synced_at": catalog.synced_at(),
         "can_work": has_action(user, "orders.work"),
         "can_all": has_action(user, "orders.all"),

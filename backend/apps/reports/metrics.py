@@ -95,6 +95,7 @@ CATALOG = {
     "pay_kind": "text",
     "pay_doc": "text",
     "pay_sum": "money",
+    "pay_abroad": "text",
     "purpose": "text",
     "match": "text",
     "orders": "text",

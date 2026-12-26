@@ -45,6 +45,7 @@ class SetupOut(Schema):
     industries: list[IndustryOut]
     groups: list[GroupOut]
     price_types: list[PriceTypeOut]
+    foreign_types: list[PriceTypeOut]  # не в тенге: техкарта их не берёт (D-353)
     # Названия товаров из списков «вручную» и «убраны» для окна индустрии.
     names: dict[int, str]
     synced_at: datetime | None

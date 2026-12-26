@@ -39,6 +39,9 @@ named(PriceRow, "name", seen="catalog_queue")
 EMPTY_REF = "00000000-0000-0000-0000-000000000000"
 UNITS = "Catalog_КлассификаторЕдиницИзмерения"
 CURRENCIES = "Catalog_Валюты"
+# Валюта по коду классификатора: название в 1С бывает «KZT», «тенге» и «Доллар США».
+ISO = {"398": "KZT", "643": "RUB", "840": "USD", "978": "EUR"}
+TENGE = ("KZT", "")  # пусто — 1С валюту не указала
 PRICE_TYPES = "Catalog_ТипыЦенНоменклатуры"
 PRODUCTS = "Catalog_Номенклатура"
 PRICES = "InformationRegister_ЦеныНоменклатуры"
@@ -98,7 +101,10 @@ def rebuild(payloads: Callable[..., Iterable[dict]]) -> dict:
     неактивным. Система не удаляет товар: на него ссылаются заказы.
     """
     now = timezone.now()
-    currencies = {item["Ref_Key"]: _field(item, "Description") for item in payloads(CURRENCIES)}
+    currencies = {
+        item["Ref_Key"]: ISO.get(_field(item, "Code")) or _field(item, "Description")
+        for item in payloads(CURRENCIES)
+    }
 
     types = {row.onec_ref: row for row in PriceType.objects.all()}
     live_types = set()
@@ -494,7 +500,7 @@ def match_products(text: str, *, limit: int = 6, price_type_id: int | None = Non
         if price_type_id is not None:
             rows = product.prices.filter(price_type_id=price_type_id, price_type__is_active=True)
             price = rows.select_related("price_type").first()
-            if price and (price.currency or price.price_type.currency) in ("", "KZT"):
+            if price and in_tenge(price):
                 card["цена в тенге"] = float(price.value)
         result.append(card)
     return result
@@ -778,22 +784,27 @@ def measure(product) -> tuple[Decimal, str]:
     return product.pack_size, product.pack_unit
 
 
+def in_tenge(price: Price) -> bool:
+    return (price.currency or price.price_type.currency) in TENGE
+
+
 def price_of(product: Product, price_type_id: int | None) -> tuple[Decimal | None, date | None]:
-    """Цена товара для типа цен и дата цены из 1С. Нет цены или тип выключен — (None, None).
+    """Цена товара в тенге для типа цен и дата цены из 1С. Нет цены или тип выключен —
+    (None, None). Цена в другой валюте — тоже: заказ, счёт 1С и сайт считают в тенге (D-353).
 
     Читает цены, которые уже загружены вместе с товаром (prefetch_related «prices»).
     """
     for price in product.prices.all():
-        if price.price_type_id == price_type_id and price.price_type.is_active:
+        if price.price_type_id == price_type_id and price.price_type.is_active and in_tenge(price):
             return price.value, price.period
     return None, None
 
 
 def get_price_type(price_type_id: int | None) -> PriceType | None:
-    """Активный тип цен по номеру. Нет такого типа — None."""
+    """Активный тип цен в тенге по номеру. Нет такого типа — None."""
     if price_type_id is None:
         return None
-    return PriceType.objects.filter(pk=price_type_id, is_active=True).first()
+    return PriceType.objects.filter(pk=price_type_id, is_active=True, currency__in=TENGE).first()
 
 
 def new_products(since, until) -> list[dict]:
@@ -845,8 +856,16 @@ def known_ids(ids) -> set[int]:
     return set(Product.objects.filter(pk__in=list(ids)).values_list("pk", flat=True))
 
 
-def price_types() -> list[PriceType]:
-    return list(PriceType.objects.filter(is_active=True))
+def price_types(*, foreign: bool = False) -> list[PriceType]:
+    """Типы цен в тенге. foreign — и в другой валюте: прайс-лист и «Товары» пишут её знак."""
+    rows = PriceType.objects.filter(is_active=True)
+    return list(rows if foreign else rows.filter(currency__in=TENGE))
+
+
+def foreign_types() -> list[dict]:
+    """Типы цен не в тенге: экран говорит, почему их нет в выборе (D-353)."""
+    rows = PriceType.objects.filter(is_active=True).exclude(currency__in=TENGE)
+    return [{"id": row.pk, "name": row.name, "currency": row.currency} for row in rows]
 
 
 def synced_at():

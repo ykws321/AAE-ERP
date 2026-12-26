@@ -13,6 +13,13 @@ export function stockColumns(page: StockPage): string[] {
   return [page.two_bases ? columns.onShelf : columns.withoutDocs, columns.withDocs];
 }
 
+// 5-й столбец цен уходил за край экрана (T62, круг 126): типов больше 4 — цены списком в 1 столбце.
+const PRICE_COLUMNS = 4;
+
+export function pricesInList(types: string[]): boolean {
+  return types.length > PRICE_COLUMNS;
+}
+
 // Число в ячейке остатка: меньше нуля (резерв больше остатка) — 0, числа нет — прочерк.
 export function freeText(value: string | null, unit: string): string {
   if (value === null) return t.products.noPrice;

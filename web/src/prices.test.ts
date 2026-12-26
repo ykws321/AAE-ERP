@@ -5,6 +5,8 @@ import {
   discountValue,
   droppedText,
   emptySpec,
+  foreignText,
+  inTenge,
   priceText,
   pricesHint,
   reasonText,
@@ -83,6 +85,17 @@ describe("состав прайса", () => {
 describe("строки прайса", () => {
   it("пишет цену с тенге и «по запросу» без цены", () => {
     expect(priceText("12500.00", setup.price_types[0])).toBe(`12${NBSP}500${NBSP}₸`);
+    // Тип цен не в тенге: техкарта его не берёт, экран говорит почему (D-353).
+    const kinds = ["KZT", "", "USD", "UZS"].map((currency, id) => ({
+      id,
+      name: `Т${id}`,
+      currency,
+    }));
+    expect(kinds.filter(inTenge).map((kind) => kind.id)).toEqual([0, 1]);
+    expect(foreignText(kinds.slice(2))).toBe(
+      "Нет в списке: «Т2» ($), «Т3» (UZS). CRM считает в тенге.",
+    );
+    expect([foreignText([]), foreignText(undefined)]).toEqual(["", ""]);
     expect(priceText("99.50", { id: 1, name: "USD", currency: "USD" })).toBe(`99,50${NBSP}$`);
     expect(priceText("10.00", { id: 1, name: "Без валюты", currency: "" })).toBe("10");
     expect(priceText(null, setup.price_types[0])).toBe("по запросу");

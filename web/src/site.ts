@@ -2,6 +2,7 @@
 
 import { cleanNumber, formatPack, formatQty } from "./format";
 import { t } from "./strings";
+import type { PriceKind } from "./types";
 
 export type SiteProduct = {
   id: string;
@@ -77,6 +78,7 @@ export type SiteState = {
   key_set: boolean;
   price_type_id: number | null;
   price_types: { id: number; name: string }[];
+  foreign_types?: PriceKind[]; // не в тенге: на сайт не идут (D-353)
   draft: SiteContent;
   problems: SiteProblem[];
   unpublished: string[];

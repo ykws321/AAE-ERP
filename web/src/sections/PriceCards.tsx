@@ -14,12 +14,14 @@ import {
   perItem,
   smallQty,
 } from "../pricecards";
+import { inTenge } from "../prices";
 import { formatMetric } from "../reports";
 import { t } from "../strings";
 import type { CardDraft, PriceCard, PriceCards as Cards, PriceSetup } from "../types";
 import {
   Empty,
   ErrorLine,
+  ForeignTypes,
   GoneProduct,
   HeadAction,
   KeptOption,
@@ -67,6 +69,7 @@ function CardEditor(props: {
   const [busy, setBusy] = useState(false);
   const change = (next: Partial<CardDraft>) => setDraft((current) => ({ ...current, ...next }));
   const industries = props.setup.industries;
+  const kinds = props.setup.price_types.filter(inTenge); // себестоимость — в тенге (D-353)
   const lost = new Set(start?.lines.filter((line) => line.gone).map((line) => line.product_id));
 
   async function send(path: string, body: object, seen?: string) {
@@ -120,17 +123,14 @@ function CardEditor(props: {
               }
             >
               <option value="">{c.firstType}</option>
-              <KeptOption
-                value={draft.price_type_id}
-                among={props.setup.price_types}
-                name={start?.price_type}
-              />
-              {props.setup.price_types.map((kind) => (
+              <KeptOption value={draft.price_type_id} among={kinds} name={start?.price_type} />
+              {kinds.map((kind) => (
                 <option key={kind.id} value={kind.id}>
                   {kind.name}
                 </option>
               ))}
             </select>
+            <ForeignTypes rows={props.setup.foreign_types} />
           </label>
           <label className="field">
             {c.salePrice}

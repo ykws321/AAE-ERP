@@ -118,7 +118,7 @@ def list_products(
     return {
         "total": total,
         "synced_at": service.synced_at(),
-        "price_types": [item.name for item in service.price_types()],
+        "price_types": [item.name for item in service.price_types(foreign=True)],
         **stock,
         "items": [
             {
