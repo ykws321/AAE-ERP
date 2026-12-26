@@ -322,9 +322,9 @@ def _decimal(value, *, places: Decimal, low: Decimal, high: Decimal, code: str) 
         raise ApiProblem(422, code) from None
     if not number.is_finite() or number < low or number > high:
         raise ApiProblem(422, code)
-    if number != number.quantize(places) or (places == CENT and not cents(number)):
+    if number != number.quantize(places, ROUND_HALF_UP) or (places == CENT and not cents(number)):
         raise ApiProblem(422, code)
-    return number.quantize(places)
+    return number.quantize(places, ROUND_HALF_UP)
 
 
 def parse_quantity(value) -> Decimal:

@@ -1,6 +1,7 @@
 // Заказ (S09, D-072): ввод менеджера в строки для сервера и сумма строки до ответа сервера.
 // Сервер считает сумму сам. Расчёт здесь только показывает число сразу при вводе.
 import { getJson } from "./api";
+import { now } from "./clock";
 import {
   cleanMoney,
   cleanNumber,
@@ -476,7 +477,7 @@ export function onecBillText(
   if (bill.old) return papers.length > 0 ? "" : b.old(bill.number);
   if (papers.some((file) => !file.outdated)) return "";
   // Форму печатает ПК с 1С. Нет её дольше 3 обменов — человек кладёт файл сам.
-  const late = bill.done_at !== null && Date.now() - Date.parse(bill.done_at) > LATE_FORM;
+  const late = bill.done_at !== null && now().getTime() - Date.parse(bill.done_at) > LATE_FORM;
   return late ? b.lost(bill.number) : b.done(bill.number);
 }
 
@@ -588,7 +589,7 @@ export function holdNote(
 ): string {
   if (!order.actions.includes("extend")) return "";
   if (order.reserve_released) return t.orders.hold.released;
-  const late = order.reserved_until !== null && new Date(order.reserved_until) < new Date();
+  const late = order.reserved_until !== null && new Date(order.reserved_until) < now();
   return late && order.packed_at && !order.paid_at ? t.orders.hold.box : "";
 }
 

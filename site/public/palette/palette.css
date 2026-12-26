@@ -142,7 +142,7 @@ ul{list-style:none;padding:0}
 .pan__row{position:relative;z-index:2;display:flex;align-items:flex-end;justify-content:space-between;gap:20px;flex-wrap:wrap}
 .pan__meta{display:grid;gap:2px;font-size:16px}
 .pan__meta b{font:600 clamp(1.1rem,1.55vw,1.45rem)/1.2 var(--body)}
-.pan__buy{display:flex;align-items:center;gap:16px}
+.pan__buy{display:flex;align-items:center;gap:12px 16px;flex-wrap:wrap}.pan__buy .btn{white-space:nowrap}
 .pan__buy strong{font:800 clamp(1.4rem,2.5vw,2.5rem)/1 var(--display);font-variant-numeric:tabular-nums}
 .pan__buy span{font-size:14px;opacity:.9}
 .gal__bar{position:absolute;z-index:4;left:var(--pad);right:var(--pad);bottom:14px;height:3px;border-radius:3px;background:rgba(255,255,255,.28);overflow:hidden}

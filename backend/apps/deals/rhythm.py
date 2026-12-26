@@ -79,8 +79,8 @@ def signals(purchases: list[Purchase], cfg: dict) -> list[dict]:
         now = sum((item.total for item in recent), Decimal(0)) / 3
         limit = usual * (Decimal(100) - Decimal(cfg["drop_percent"])) / Decimal(100)
         if usual > 0 and now <= limit:
-            found.append({"code": "drop", "usual": str(usual.quantize(Decimal("0.01"))),
-                          "now": str(now.quantize(Decimal("0.01")))})  # fmt: skip
+            sums = [str(x.quantize(Decimal("0.01"), ROUND_HALF_UP)) for x in (usual, now)]
+            found.append({"code": "drop", "usual": sums[0], "now": sums[1]})
         seen: dict[str, int] = {}
         for item in before:
             for group in item.groups:

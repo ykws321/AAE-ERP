@@ -4,6 +4,7 @@ import { UserRound } from "lucide-react";
 import { askFirst } from "../ask";
 import { getJson, postJson } from "../api";
 import type { Me } from "../api";
+import { now } from "../clock";
 import {
   agreedText,
   eventText,
@@ -75,7 +76,7 @@ export default function DealWindow(props: {
   const [fault, setFault] = useState<Fault>(null);
   const [again, retry] = useAgain(setError);
   const [title, setTitle] = useState("");
-  const [due, setDue] = useState(() => toLocalInput(nextDue(new Date())));
+  const [due, setDue] = useState(() => toLocalInput(nextDue(now())));
   const [losing, setLosing] = useState(false);
   const [orderOpen, setOrderOpen] = useState<number | null>(null);
   const [claimOpen, setClaimOpen] = useState<number | null>(null);

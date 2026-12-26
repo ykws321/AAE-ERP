@@ -29,6 +29,7 @@ from apps.printing import service as printing
 from config import files
 from config.edits import need_seen
 from config.errors import ApiProblem
+from config.numbers import percent
 from config.text import alphabet, cents, number_text
 from config.undo import need_undo
 
@@ -1122,7 +1123,7 @@ def card_economics(card: TechCard, products: dict, kind) -> dict:
         "unit_extra": extra,
         "unit_other": other,
         "unit_margin": margin,
-        "margin_share": (margin * 100 / card.sale_price).quantize(Decimal("0.1"), ROUND_HALF_UP),
+        "margin_share": percent(margin, card.sale_price),
         "month_units": per_month.quantize(QTY, ROUND_HALF_UP),
         "month_revenue": (card.sale_price * per_month).quantize(CENT, ROUND_HALF_UP),
         "month_profit": (margin * per_month).quantize(CENT, ROUND_HALF_UP),

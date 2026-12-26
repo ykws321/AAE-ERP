@@ -5,6 +5,7 @@ import {
   dropOthers,
   flush,
   isNoLink,
+  keep,
   othersMarks,
   OUTBOX_KEY,
   pendingFor,
@@ -64,6 +65,20 @@ describe("очередь отметок склада без связи (S64)", (
       [2, true],
       [1, false],
     ]);
+  });
+
+  it("память браузера полна: отметка не легла, и CRM не говорит «ждёт связи»", () => {
+    const mark = { order: 7, path: "/packed", body: { packed: true }, label: "Собран" } as const;
+    const full = {
+      ...memory(),
+      setItem: () => {
+        throw new DOMException("full", "QuotaExceededError");
+      },
+    };
+    expect(keep(full, mark)).toBe(false);
+    const store = memory();
+    expect(keep(store, mark)).toBe(true);
+    expect(readBox(store).marks).toHaveLength(1);
   });
 
   it("испорченное хранилище даёт пустую очередь", () => {

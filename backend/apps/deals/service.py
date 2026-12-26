@@ -2,7 +2,7 @@
 
 from collections import Counter
 from datetime import date, datetime, time, timedelta
-from decimal import Decimal, InvalidOperation
+from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 
 from django.contrib.auth import get_user_model
 from django.db import IntegrityError, transaction
@@ -1637,10 +1637,10 @@ def _clean_rhythm(data: dict) -> dict:
             if (
                 not factor.is_finite()
                 or not low <= factor <= high
-                or factor != factor.quantize(Decimal("0.1"))
+                or factor != factor.quantize(Decimal("0.1"), ROUND_HALF_UP)
             ):
                 raise ApiProblem(422, "bad_setting")
-            clean[name] = str(factor.quantize(Decimal("0.1")))
+            clean[name] = str(factor.quantize(Decimal("0.1"), ROUND_HALF_UP))
         elif name in RHYTHM_LIMITS:
             low, high = RHYTHM_LIMITS[name]
             if isinstance(value, bool) or not isinstance(value, int) or not low <= value <= high:

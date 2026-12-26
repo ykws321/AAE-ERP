@@ -21,13 +21,19 @@ export function planStatus(view: PlanView): string {
   return t.reports.planStatus[status] ?? status;
 }
 
+// Сумма в тиынах: 0,7 + 0,1 двоичными дробями — 0,7999…, и на экране пропадал тиын (T62, круг 131).
+const total = (values: string[]) =>
+  values.reduce((all, value) => all + Math.round(Number(value) * 100), 0) / 100;
+
 // Цель человека, группы или всех людей плана вместе.
 export function goalOf(lines: PlanLine[], owner: number | null, group = ""): Goal {
   const sum = (metric: string) =>
-    lines
-      .filter((line) => line.metric === metric && line.group === group)
-      .filter((line) => owner === null || line.owner_id === owner)
-      .reduce((total, line) => total + Number(line.target), 0);
+    total(
+      lines
+        .filter((line) => line.metric === metric && line.group === group)
+        .filter((line) => owner === null || line.owner_id === owner)
+        .map((line) => line.target),
+    );
   return { sum: sum("shipped_sum"), clients: sum("new_clients") };
 }
 
@@ -47,8 +53,8 @@ function lastFact(view: PlanView, today: string, owner: number | null, group: st
   const label = last.month.slice(0, 7) === today.slice(0, 7) ? p.monthSoFar(word) : word;
   if (rows.length === 0) return p.fact(label, p.noShipments);
   const goal = {
-    sum: rows.reduce((total, row) => total + Number(row.shipped_sum), 0),
-    clients: rows.reduce((total, row) => total + row.new_clients, 0),
+    sum: total(rows.map((row) => row.shipped_sum)),
+    clients: rows.reduce((all, row) => all + row.new_clients, 0),
   };
   return p.fact(label, said(goal, Boolean(group)));
 }

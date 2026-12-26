@@ -5,7 +5,7 @@ import re
 from collections import defaultdict
 from collections.abc import Callable, Iterable
 from datetime import date
-from decimal import Decimal, InvalidOperation
+from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 
 from django.db import transaction
 from django.db.models import Count, Exists, F, Max, OuterRef, Q, Sum
@@ -17,6 +17,7 @@ from config import tables
 from config.bases import Base
 from config.edits import merged
 from config.errors import ApiProblem
+from config.numbers import percent
 from config.text import all_words, alphabet, either
 
 from .models import (
@@ -972,7 +973,7 @@ def _prices(value) -> tuple[Decimal | None, Decimal | None, bool]:
     else:
         parts = [part.replace(" ", "").replace(",", ".") for part in str(value).split("/")]
     try:
-        numbers = [Decimal(part).quantize(Decimal("0.01")) for part in parts if part]
+        numbers = [Decimal(part).quantize(Decimal("0.01"), ROUND_HALF_UP) for part in parts if part]
     except InvalidOperation:
         return None, None, True
     if not 1 <= len(numbers) <= 2 or any(not n.is_finite() or n < 0 for n in numbers):
@@ -1117,12 +1118,13 @@ def _price_counts() -> dict:
     mains = _on_sale()
     total = mains.count()
     packed = mains.exclude(pack_size=None).count()
+    share = percent(packed, total)
     return {"rows": rows.count(),
             **{status: by_status.get(status, 0) for status in PriceRow.Status.values},
             "no_price": rows.filter(price=None).count(),
             "two_prices": rows.exclude(price=None).exclude(price=F("price_docs")).count(),
             "packs_from_price": mains.filter(pack_from_price=True).count(),
-            "pack_share": round(packed * 100 / total, 1) if total else None}  # fmt: skip
+            "pack_share": None if share is None else float(share)}  # fmt: skip
 
 
 def price_check(status: str = "") -> dict:

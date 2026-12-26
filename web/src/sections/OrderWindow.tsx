@@ -41,10 +41,10 @@ import {
 import { fileLook, opensInTab } from "../links";
 import {
   isNoLink,
+  keep,
   OUTBOX_EVENT,
   pendingFor,
   QUEUED,
-  queue,
   readBox,
   waits,
   withMarks,
@@ -1407,14 +1407,10 @@ export default function OrderWindow(props: {
     } catch (problem) {
       const store = storage();
       // Нет связи на складе: «Собран» и «Товара нет» ждут связи в очереди браузера (S64).
-      if (order && store && isNoLink(problem) && QUEUED.includes(path)) {
-        const mark = { path: path as MarkPath, body: body as MarkBody };
-        queue(store, {
-          order: props.orderId,
-          ...mark,
-          label: markLabel(order, mark.path, mark.body),
-          who: props.me.id,
-        });
+      const mark = { path: path as MarkPath, body: body as MarkBody };
+      const offline = order && store && isNoLink(problem) && QUEUED.includes(path);
+      const label = offline ? markLabel(order, mark.path, mark.body) : "";
+      if (offline && keep(store, { order: props.orderId, ...mark, label, who: props.me.id })) {
         setDialog(null);
         setNotice(box.queued);
       } else {
