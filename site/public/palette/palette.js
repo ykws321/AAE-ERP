@@ -34,6 +34,9 @@ const toast = (msg) => { const t = $('#toast'); t.textContent = msg; if (toastTw
 
 function init() {
   gsap.registerPlugin(ScrollTrigger, Flip);
+  /* the net is for the photos of the hero first: while they come, the small textures below it are not asked for
+     (.wait of palette.css); their colours are there from the start */
+  document.documentElement.classList.add('wait');
 
   /* grain tile */
   { const c = document.createElement('canvas'); c.width = c.height = 160; const x = c.getContext('2d'), d = x.createImageData(160, 160); for (let i = 0; i < d.data.length; i += 4) { const v = Math.random() < .5 ? 0 : 255; d.data[i] = d.data[i + 1] = d.data[i + 2] = v; d.data[i + 3] = Math.random() * 13; } x.putImageData(d, 0, 0); $('.grain').style.backgroundImage = `url(${c.toDataURL()})`; }
@@ -44,7 +47,7 @@ function init() {
   const conn = navigator.connection || {};
   const lite = small || conn.saveData === true || (navigator.hardwareConcurrency || 8) <= 4;
   $('.wall').style.setProperty('--n', SITE.cats.length);
-  $('.wall').innerHTML = SITE.cats.map((c) => `<a class="band" href="#catalog" data-cat="${c.id}" data-p="${c.band}" data-flow="${c.flow}"><span class="band__tex"></span><span class="band__label"><b>${SITE.esc(c.name)}</b><i></i></span></a>`).join('');
+  $('.wall').innerHTML = SITE.cats.map((c) => `<a class="band" href="#catalog" data-cat="${c.id}" data-p="${c.band}"><span class="band__tex"></span><span class="band__label"><b>${SITE.esc(c.name)}</b><i></i></span></a>`).join('');
   $$('.band').forEach((b, i) => {
     const p = byId[b.dataset.p], items = P.filter((x) => x.cat === b.dataset.cat);
     b.style.setProperty('--c', p.hex); b.style.setProperty('--on', '#fff');
@@ -93,7 +96,9 @@ function init() {
   $$('#say .pl').forEach((el) => { const p = byId[el.dataset.p]; if (p) { el.style.setProperty('--c', p.hex); if (tex(p)) el.style.backgroundImage = `url(${tex(p)})`; } });
 
   /* ---------- build: gallery */
-  $('#galTrack').insertAdjacentHTML('beforeend', HITS.map((id) => { const p = byId[id]; return `<article class="pan" style="--c:${p.hex};--on:${on(p.hex)};--sh:${shade(p.hex)}"><div class="pan__tex" style="${bg(p, 'l')}"></div><p class="pan__cat">${SITE.esc(CATS[p.cat] || '')}</p><h3 class="pan__name">${SITE.esc(p.short)}</h3><div class="pan__row"><div class="pan__meta"><b>${SITE.esc(p.name)}</b><span>${SITE.esc(p.pack)} ${p.kg} кг. ${SITE.esc(p.note)}</span></div><div class="pan__buy"><div><strong>${money(p.price)}</strong><br><span>${p.price == null ? '' : 'за кг'}</span></div><button class="btn btn--light" data-add="${id}" data-lbl="1">В заявку</button></div></div></article>`; }).join(''));
+  $('#galTrack').insertAdjacentHTML('beforeend', HITS.map((id) => { const p = byId[id]; return `<article class="pan" style="--c:${p.hex};--on:${on(p.hex)};--sh:${shade(p.hex)}"><div class="pan__tex" data-p="${id}"></div><p class="pan__cat">${SITE.esc(CATS[p.cat] || '')}</p><h3 class="pan__name">${SITE.esc(p.short)}</h3><div class="pan__row"><div class="pan__meta"><b>${SITE.esc(p.name)}</b><span>${SITE.esc(p.pack)} ${p.kg} кг. ${SITE.esc(p.note)}</span></div><div class="pan__buy"><div><strong>${money(p.price)}</strong><br><span>${p.price == null ? '' : 'за кг'}</span></div><button class="btn btn--light" data-add="${id}" data-lbl="1">В заявку</button></div></div></article>`; }).join(''));
+
+  SITE.near($('.gal'), () => $$('.pan__tex').forEach((el) => { const u = tex(byId[el.dataset.p], 'l'); if (u) el.style.backgroundImage = `url(${u})`; }));
 
   /* ---------- build: catalogue */
   const catEl = $('#catalog'), listEl = $('#list'), chipsEl = $('#chips');
@@ -200,8 +205,8 @@ function init() {
   /* reach: a drip hangs at most this share of the wall height below the band (--reach of palette.css, where the title
      stands just low enough for it) */
   const reach = parseFloat(getComputedStyle(heroEl).getPropertyValue('--reach')) || .34;
-  const wall = new AAEWall.Wall(wallEl, { reduce, reach });
-  bandEls.forEach((b) => { const p = byId[b.dataset.p]; wall.add(b, b.dataset.p, { photo: tex(p, 'l'), hex: p.hex }); });
+  const wall = new AAEWall.Wall(wallEl, { reduce, reach, phone: innerWidth <= 560 });
+  bandEls.forEach((b, i) => { const p = byId[b.dataset.p]; wall.add(b, b.dataset.p, { flow: SITE.cats[i].flow, photo: tex(p, 'l'), hex: p.hex }); });
   const dust = reduce ? null : new AAEWall.Dust($('.hero__dust'), wall, { rate: lite ? 3 : 5 });
   if (fine) wallEl.addEventListener('pointermove', (e) => { for (const b of bandEls) { const r = b.getBoundingClientRect(); b.style.setProperty('--mx', (e.clientX - r.left) + 'px'); b.style.setProperty('--my', (e.clientY - r.top) + 'px'); } }, { passive: true });
   /* the layer is drawn again only when a drip moves or a band changes its width, and only while it is on the page */
@@ -210,7 +215,9 @@ function init() {
   const heroOn = (on) => { seen = on; if (dust) { if (on && open) dust.start(); else dust.stop(); } };
   let rsz; addEventListener('resize', () => { clearTimeout(rsz); rsz = setTimeout(fitWord, 200); });
   /* the photos are in the layer before the page is shown, but a slow net does not hold it longer than 2.5 s */
-  const loaded = Promise.race([wall.ready(), new Promise((done) => setTimeout(done, 2500))]);
+  const late = (ms) => new Promise((done) => setTimeout(done, ms)), photos = wall.ready();
+  const loaded = Promise.race([photos, late(2500)]);
+  Promise.race([photos, late(9000)]).then(() => document.documentElement.classList.remove('wait'));
 
   /* ---------- hero: intro. The preloader bars shrink into the bands. */
   let intro = { isActive: () => false };

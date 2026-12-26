@@ -23,5 +23,5 @@ class Command(BaseCommand):
             raise CommandError("Сотрудника с этой почтой нет.")
         service.drop_totp(user)
         sessions.end(user)  # на потерянном телефоне CRM могла остаться открытой (S95)
-        record("access.totp_reset", obj=user, data={"by": "server"})
+        record("access.totp_reset", obj=user, data={"by": "server", "email": user.email})
         self.stdout.write(f"Второй фактор сброшен: {user.email}")

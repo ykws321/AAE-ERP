@@ -34,6 +34,17 @@ test("bands: every photo is there, is of the size the page uses and is sharp on 
   }
 });
 
+test("bands: the photos of a phone are there, are the columns `cut` of the whole ones and are light", () => {
+  let all = 0;
+  for (const [id, p] of PHOTOS) {
+    const [a, b] = p.cut, own = readFileSync(file(p.src.replace(".webp", "-m.webp")));
+    assert.ok(a >= 0 && a < b && b <= p.w, `${id}: the cut is inside the photo`);
+    assert.deepEqual(webpSize(own), [b - a, p.h], `${id}: made again with tools/phone_cut.py`);
+    all += own.length;
+  }
+  assert.ok(all < 700 * 1024, `5 photos of a phone: ${all >> 10} KB`);
+});
+
 test("bands: the old way is gone whole: no footage, no lip stills, no second photo of a band", () => {
   for (const id of ["rasp", "apple"]) for (const end of [".mp4", "-a.webp", "-b.webp", "-lip.webp"]) assert.equal(existsSync(file(`/media/flow/${id}${end}`)), false, id + end);
   assert.equal(existsSync(file("/shared/fx.js")), false);

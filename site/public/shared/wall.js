@@ -8,27 +8,31 @@
    - A drip runs out of the lip: its tip keeps its shape and its neck stretches (hang). There is no cross-fade.
    - A drip that a band side would cut stays up: a small swell of the lip.
    The photo grows with a band that is wider than it, so the lower part never parts from the upper one.
-   PHOTOS: facts of each photo in its px, made by site/tools/wall_edges.py. */
+   PHOTOS: facts of each photo in its px, made by site/tools/wall_edges.py. cut: the columns a phone shows; a phone loads
+   them alone (<photo>-m.webp, site/tools/phone_cut.py). */
 (() => {
   'use strict';
   const PHOTOS = {
-    rasp: { src: '/media/flow/rasp.webp', w: 1032, h: 1536, row: 903, tones: ['#580004', '#67000e', '#760917', '#811e26', '#97343e'],
+    rasp: { src: '/media/flow/rasp.webp', w: 1032, h: 1536, row: 903, cut: [350, 710], tones: ['#580004', '#67000e', '#760917', '#811e26', '#97343e'],
       drips: [[33, 116, 43, 105, 1013], [221, 367, 231, 333, 1064], [367, 675, 453, 579, 1130], [675, 771, 699, 769, 1023], [862, 988, 870, 975, 1073]],
       edge: [909,911,914,922,930,930,931,931,932,932,933,933,934,934,934,922,916,914,912,912,912,914,917,921,924,927,930,935,935,935,936,936,937,938,938,939,940,941,942,942,943,944,944,945,945,945,945,945,945,945,945,945,945,945,945,946,946,946,946,946,946,946,946,946,946,947,947,947,947,947,947,947,947,947,948,948,948,948,948,948,948,948,948,948,948,947,946,944,943,941,939,937,936,934,933,933,921,914,910,909,909,911,913,915,919,924,932,935,935,935,935,935,935,935,935,935,935,935,935,935,935,935,935,932,928,927,924,924] },
-    apple: { src: '/media/flow/apple.webp', w: 1032, h: 1536, row: 954, tones: ['#ae5801', '#c16401', '#ce6806', '#d07706', '#cb6f31'],
+    apple: { src: '/media/flow/apple.webp', w: 1032, h: 1536, row: 954, cut: [440, 800], tones: ['#ae5801', '#c16401', '#ce6806', '#d07706', '#cb6f31'],
       drips: [[36, 132, 42, 126, 1084], [201, 415, 243, 375, 1199], [559, 752, 597, 708, 1131], [814, 993, 879, 976, 1113]],
       edge: [962,966,974,981,987,987,987,987,987,987,987,987,987,987,987,987,985,979,972,969,971,975,981,984,987,987,987,987,987,987,987,987,987,987,987,987,987,987,987,987,987,987,987,987,987,987,987,987,987,987,987,987,981,978,972,965,963,966,966,967,967,966,966,965,969,974,976,978,981,987,987,987,987,987,987,987,987,987,987,987,987,987,987,987,987,987,987,987,987,987,987,987,987,987,987,989,989,988,989,990,990,990,990,990,990,990,989,989,989,989,988,988,988,988,987,987,987,987,986,986,986,986,986,982,972,966,963,962] },
-    cocoa: { src: '/media/band/cocoa.webp', w: 1000, h: 1336, row: 811, tones: ['#2b0f04', '#481100', '#4d1e0e', '#582b1a', '#703620'],
+    cocoa: { src: '/media/band/cocoa.webp', w: 1000, h: 1336, row: 811, cut: [0, 400], tones: ['#2b0f04', '#481100', '#4d1e0e', '#582b1a', '#703620'],
       drips: [],
       edge: [817,818,819,821,823,825,828,832,836,840,844,849,854,859,861,863,864,864,865,867,872,878,885,890,892,890,883,872,859,847,841,840,842,847,852,856,859,859,858,857,858,861,864,868,874,881,887,892,895,897,899,902,907,914,924,934,941,944,944,944,945,948,950,951,950,946,941,937,934,931,927,924,921,921,921,922,923,925,927,928,928,926,925,923,922,921,920,917,913,906,898,892,887,885,885,885,884,881,877,875,877,881,887,892,895,896,894,889,878,865,855,850,851,854,855,854,850,846,842,840,840,842,845,847,847,844,838,831] },
-    paprika: { src: '/media/band/paprika.webp', w: 1000, h: 1250, row: 908, tones: ['#6c1100', '#8c1903', '#aa2802', '#b83512', '#bb4a27'],
+    paprika: { src: '/media/band/paprika.webp', w: 1000, h: 1250, row: 908, cut: [330, 790], tones: ['#6c1100', '#8c1903', '#aa2802', '#b83512', '#bb4a27'],
       drips: [],
       edge: [915,917,921,924,925,925,924,925,928,933,938,941,944,946,947,949,952,957,962,966,969,972,974,976,978,978,977,974,969,965,961,959,957,955,954,953,953,953,953,954,954,954,953,951,948,945,942,940,938,936,934,935,938,941,945,948,950,951,952,952,952,953,955,955,955,955,957,960,965,971,978,982,983,980,975,973,973,974,976,977,977,976,973,968,961,955,950,945,940,935,931,929,927,926,925,923,922,922,923,925,929,932,934,935,936,939,946,953,962,968,971,971,970,968,965,962,956,950,941,934,928,925,925,926,927,926,924,921] },
-    poppy: { src: '/media/band/poppy.webp', w: 1000, h: 1250, row: 867, tones: ['#181f21', '#2b303a', '#3a3f4d', '#454d58', '#4b5463'],
+    poppy: { src: '/media/band/poppy.webp', w: 1000, h: 1250, row: 867, cut: [596, 1000], tones: ['#181f21', '#2b303a', '#3a3f4d', '#454d58', '#4b5463'],
       drips: [],
       edge: [896,905,913,917,918,918,916,916,916,919,924,929,934,938,939,937,933,927,920,913,907,902,896,893,895,903,917,929,939,943,944,943,943,944,946,948,949,948,942,933,923,915,909,908,910,914,920,927,933,938,943,948,952,956,958,958,956,953,948,943,937,932,930,930,931,933,934,934,936,940,947,956,965,973,979,981,981,981,979,976,972,963,952,941,932,926,921,919,918,918,916,914,911,910,911,911,911,909,905,901,901,903,908,915,922,928,934,938,943,946,947,946,943,938,933,928,924,920,914,906,898,892,888,885,883,880,877,875] }
   };
-  const MASK = 'paprika';   /* a band of a product that has no photo here takes the shape of this heap */
+  /* the motion of a band, set in the CRM («Сайт» → «Товары»). A product whose photo here moves in another way, or that has
+     no photo here, takes the shape of the photo named by the motion. */
+  const SHAPES = { drip: 'apple', dust: 'paprika', seed: 'poppy' };
+  const flowOf = (id) => id === SHAPES.seed ? 'seed' : PHOTOS[id].drips.length ? 'drip' : 'dust';
   const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
   const smooth = (a, b, v) => { const t = clamp((v - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
 
@@ -36,6 +40,14 @@
 
   /* the lower edge of the photo at a column (both in photo px). Past its sides the photo goes on as in a mirror. */
   const edgeAt = (p, x) => { x = x < 0 ? -x : x > p.w ? 2 * p.w - x : x; const n = p.edge.length, f = clamp(x / p.w * n - .5, 0, n - 1), i = Math.min(n - 2, Math.floor(f)); return p.edge[i] + (p.edge[i + 1] - p.edge[i]) * (f - i); };
+
+  /* The photo of a phone: the columns `cut` of the whole one, with the facts moved to them. A drip that the cut goes
+     through stays in the list: it is a drip that a band side would cut. */
+  const cutOf = (p) => {
+    const [a, b] = p.cut, w = b - a, n = p.edge.length;
+    return { ...p, src: p.src.replace('.webp', '-m.webp'), w, cut: [0, w], edge: Array.from({ length: n }, (_, i) => edgeAt(p, a + (i + .5) * w / n)),
+      drips: p.drips.filter((v) => v[1] > a && v[0] < b).map(([l, r, x, y, low]) => [l - a, r - a, x - a, y - a, low]) };
+  };
 
   /* Where a point of a drip is while the drip is l long: s px below the lip in the still, full: its whole length.
      At first it is a swell: the still pressed flat. Then its tip moves down as it is and the neck between it and the lip
@@ -110,16 +122,18 @@ void main(){ vuv = uv; vf = f; gl_Position = vec4(p.x / size.x * 2. - 1., 1. - p
      alike: that would bite pieces off them, so they fade as they are. Past the band side the mass breaks up into grains
      (noise): a lump that fades is a ghost.
      lod: the size of the photo on the screen. It is 1 for the whole band: a neck that stretches must not go blurred.
-     mode 0: the photo as it is; 1: another photo in the shape of this one; 2: 1 colour in the shape and light of it. */
+     mode 0: the photo as it is; 1: another photo in the shape of this one, a lip (wet) also in its light, else the drips
+     lie flat; 2: 1 colour in the shape and light of it. */
   const FS = `#version 300 es
 precision highp float; in vec2 vuv; in vec3 vf; out vec4 o;
-uniform sampler2D tex; uniform sampler2D other; uniform int mode; uniform vec3 hue; uniform vec3 far; uniform vec4 cover; uniform float lod; uniform bool seed;
+uniform sampler2D tex; uniform sampler2D other; uniform int mode; uniform vec3 hue; uniform vec3 far; uniform vec4 cover; uniform float lod; uniform bool seed; uniform bool wet;
 float hash(vec2 p){ p = fract(p * vec2(123.34, 345.45)); p += dot(p, p + 34.345); return fract(p.x * p.y); }
 float noise(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3. - 2. * f);
   return mix(mix(hash(i), hash(i + vec2(1, 0)), f.x), mix(hash(i + vec2(0, 1)), hash(i + vec2(1, 1)), f.x), f.y); }
 void main(){ vec4 c = textureLod(tex, vuv, lod);
   if (mode > 0 && c.a > 0.) { vec3 own = c.rgb / c.a;
-    c.rgb = c.a * (mode == 1 ? texture(other, vuv * cover.xy + cover.zw).rgb : hue * clamp(dot(own, vec3(.3, .6, .1)) / .33, .35, 1.6)); }
+    float light = clamp(dot(own, vec3(.3, .6, .1)) / .33, .35, 1.6);
+    c.rgb = c.a * (mode == 1 ? texture(other, vuv * cover.xy + cover.zw).rgb * (wet ? light : 1.) : hue * light); }
   float t = smoothstep(far.x, far.y, vf.x), side = smoothstep(far.z * .2, far.z, vf.y);
   if (side > 0.) c *= seed ? 1. - side : smoothstep(side * 1.2 - .2, side * 1.2, noise(vuv * vec2(textureSize(tex, 0)) / 7.));
   if (seed) c *= 1. - t;
@@ -128,27 +142,29 @@ void main(){ vec4 c = textureLod(tex, vuv, lod);
   const ROWS_UP = [0, .3, .45, .55, .65, .75, .84, .92, 1], ROWS_LOW = 30;
 
   class Wall {
-    /* wall: the element with the bands. reach: how far the layer goes below the wall, a share of its height. A computer
-       that would draw it without its graphics card gets the plain pictures: they do not jerk. */
-    constructor(wall, { reduce = false, reach = .34 } = {}) {
-      this.wall = wall; this.reduce = reduce; this.reach = reach; this.items = []; this.sig = ''; this.ok = false; this.t0 = reduce ? -Infinity : Infinity;
+    /* wall: the element with the bands. reach: how far the layer goes below the wall, a share of its height. phone: the
+       bands are narrow, their photos are the cut ones. A computer that would draw it without its graphics card gets the
+       plain pictures: they do not jerk. */
+    constructor(wall, { reduce = false, reach = .34, phone = false } = {}) {
+      this.phone = phone; this.wall = wall; this.reduce = reduce; this.reach = reach; this.items = []; this.sig = ''; this.ok = false; this.t0 = reduce ? -Infinity : Infinity;
       const cv = this.cv = document.createElement('canvas'); cv.className = 'wall__cv'; cv.setAttribute('aria-hidden', 'true');
       const gl = this.gl = cv.getContext('webgl2', { alpha: true, premultipliedAlpha: true, antialias: false, depth: false, powerPreference: 'high-performance', failIfMajorPerformanceCaveat: true });
       if (!gl) return;
       const pr = gl.createProgram();
       for (const [type, src] of [[gl.VERTEX_SHADER, VS], [gl.FRAGMENT_SHADER, FS]]) { const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s); gl.attachShader(pr, s); }
       gl.linkProgram(pr); if (!gl.getProgramParameter(pr, gl.LINK_STATUS)) { console.error(gl.getProgramInfoLog(pr)); return; }
-      gl.useProgram(pr); this.u = {}; for (const n of ['size', 'tex', 'other', 'mode', 'hue', 'far', 'cover', 'lod', 'seed']) this.u[n] = gl.getUniformLocation(pr, n);
+      gl.useProgram(pr); this.u = {}; for (const n of ['size', 'tex', 'other', 'mode', 'hue', 'far', 'cover', 'lod', 'seed', 'wet']) this.u[n] = gl.getUniformLocation(pr, n);
       gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer()); gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, gl.createBuffer());
       for (const [name, at] of [['p', 0], ['uv', 8], ['f', 16]]) { const l = gl.getAttribLocation(pr, name); gl.enableVertexAttribArray(l); gl.vertexAttribPointer(l, name === 'f' ? 3 : 2, gl.FLOAT, false, 28, at); }
       gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA); gl.uniform1i(this.u.tex, 0); gl.uniform1i(this.u.other, 1);
       cv.addEventListener('webglcontextlost', () => { this.ok = false; cv.remove(); wall.classList.remove('on'); this.plain(); });
       wall.append(cv); this.ok = true;
     }
-    /* band: element; id: its product; photo: the product photo of the site, for a product without a photo here; hex */
-    add(band, id, { photo = null, hex = '#888888' } = {}) {
-      const own = PHOTOS[id], p = own || PHOTOS[MASK];
-      const it = { band, p, wet: own ? own.drips.length > 0 : false, mode: own ? 0 : photo ? 1 : 2, photo, hex, tones: own ? own.tones : [hex], seed: id === 'poppy', focus: .5, home: [], ready: false };
+    /* band: element; id: its product; flow: the motion; photo: the product photo of the site, for a product without a
+       photo here; hex */
+    add(band, id, { flow = '', photo = null, hex = '#888888' } = {}) {
+      const own = PHOTOS[id] && (!SHAPES[flow] || flowOf(id) === flow) ? PHOTOS[id] : null, whole = own || PHOTOS[SHAPES[flow] || SHAPES.dust], p = this.phone ? cutOf(whole) : whole;
+      const it = { band, p, wet: p.drips.length > 0, mode: own ? 0 : photo ? 1 : 2, photo, hex, tones: own ? own.tones : [hex], seed: whole === PHOTOS[SHAPES.seed], focus: .5, home: [], ready: false };
       this.items.push(it);
       if (!this.ok) return it;
       it.load = Promise.all([this.texture(p.src).then((t) => { it.tex = t; }), it.mode === 1 ? this.texture(photo).then((t) => { it.other = t; }).catch(() => { it.mode = 2; }) : null])
@@ -158,7 +174,7 @@ void main(){ vec4 c = textureLod(tex, vuv, lod);
     /* all photos are in the layer (or have failed): from here the page may be shown */
     ready() { return Promise.all(this.items.map((it) => it.load)).then(() => { if (this.ok && this.items.every((it) => it.ready)) this.wall.classList.add('on'); else { this.ok = false; this.cv.remove(); this.plain(); } }); }
     async texture(src) {
-      const img = new Image(); img.src = src; await img.decode();
+      const img = new Image(); img.fetchPriority = 'high'; img.src = src; await img.decode();
       let pic = img; try { pic = await createImageBitmap(img, { premultiplyAlpha: 'premultiply' }); } catch (e) { /* old browser: the image itself */ }
       const gl = this.gl, t = gl.createTexture(); gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, t);
       gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, pic === img);
@@ -265,7 +281,7 @@ void main(){ vec4 c = textureLod(tex, vuv, lod);
       if (it.mode === 1) { const a = it.p.w / it.p.h, b = it.other.w / it.other.h, sx = a > b ? 1 : a / b, sy = a > b ? b / a : 1; gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, it.other.t); gl.uniform4f(this.u.cover, sx, sy, (1 - sx) / 2, (1 - sy) / 2); }
       if (it.mode === 2) { const c = parseInt(it.hex.slice(1), 16); gl.uniform3f(this.u.hue, (c >> 16) / 255, (c >> 8 & 255) / 255, (c & 255) / 255); }
       if (it.wet) gl.uniform3f(this.u.far, 1e6, 2e6, 1e6); else gl.uniform3f(this.u.far, (it.seed ? 30 : 8) * this.z, (it.seed ? 100 : 88) * this.z, side * this.z);
-      gl.uniform1i(this.u.seed, it.seed ? 1 : 0);
+      gl.uniform1i(this.u.seed, it.seed ? 1 : 0); gl.uniform1i(this.u.wet, it.wet ? 1 : 0);
       gl.drawElements(gl.TRIANGLES, idx.length, gl.UNSIGNED_SHORT, 0);
     }
     /* Draws if anything has changed. Returns true while a drip moves. */
@@ -366,5 +382,5 @@ void main(){ vec4 c = textureLod(tex, vuv, lod);
     stop() { this.run = false; }
   }
 
-  window.AAEWall = { Wall, Dust, PHOTOS, edgeAt, hang, grow, place, focusOf, bend, corner };
+  window.AAEWall = { Wall, Dust, PHOTOS, cutOf, edgeAt, hang, grow, place, focusOf, bend, corner };
 })();

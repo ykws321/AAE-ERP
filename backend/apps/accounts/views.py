@@ -10,7 +10,6 @@ from django.views.decorators.csrf import csrf_protect, ensure_csrf_cookie
 from django.views.decorators.http import require_GET, require_POST
 
 from apps.audit import service as audit
-from apps.audit.models import AuditLog
 from config import net
 from config.api import me_payload
 from config.errors import ApiProblem
@@ -24,24 +23,6 @@ from .models import Role, normalize_email
 def csrf(request):
     """Выдаёт cookie с токеном CSRF. Веб-приложение вызывает этот адрес перед входом."""
     return JsonResponse({"ok": True})
-
-
-def _too_many_failures(email: str, ip: str | None) -> bool:
-    """Считает неверные попытки для пары «почта и адрес» после последнего успешного входа."""
-    since = timezone.now() - timedelta(minutes=settings.LOGIN_FAILURE_WINDOW_MINUTES)
-    last_success = (
-        AuditLog.objects.filter(action="auth.login", actor_email=email, created_at__gte=since)
-        .order_by("-created_at")
-        .values_list("created_at", flat=True)
-        .first()
-    )
-    if last_success:
-        since = last_success
-    failures = AuditLog.objects.filter(
-        action="auth.login_failed", data__email=email, created_at__gt=since
-    )
-    failures = failures.filter(ip__isnull=True) if ip is None else failures.filter(ip=ip)
-    return failures.count() >= settings.LOGIN_FAILURE_LIMIT
 
 
 @require_POST
@@ -62,11 +43,10 @@ def login_view(request):
     if not email or not password:
         return JsonResponse({"error": "bad_request"}, status=400)
 
-    if _too_many_failures(email, audit.client_ip(request)) or service.email_locked(
-        email, request=request
-    ):
+    block = service.login_block(email, audit.client_ip(request), request=request)
+    if block:
         audit.record("auth.login_blocked", request=request, data={"email": email})
-        return JsonResponse({"error": "too_many_attempts"}, status=429)
+        return JsonResponse({"error": block}, status=429)
 
     user = authenticate(request, username=email, password=password)
     if user is None:
@@ -119,8 +99,9 @@ def login_code_view(request):
                      data={"email": user.email, "reason": "code"})  # fmt: skip
         pending["tries"] += 1
         if pending["tries"] >= CODE_TRIES:
+            # 5 неверных кодов — это не «время вышло»: человек узнаёт, сколько ждать.
             request.session.pop(PENDING, None)
-            return JsonResponse({"error": "code_expired"}, status=401)
+            return JsonResponse({"error": "too_many_attempts"}, status=429)
         request.session[PENDING] = pending
         return JsonResponse({"error": "bad_code"}, status=401)
     request.session.pop(PENDING, None)
@@ -197,7 +178,7 @@ def unlock_view(request):
     if not locked:
         return JsonResponse(me_payload(user))
     if service.email_locked(user.email, request=request):
-        return JsonResponse({"error": "too_many_attempts"}, status=429)
+        return JsonResponse({"error": "email_locked"}, status=429)
     by_code = user.totp_on is not None
     if service.check_code(user, secret) if by_code else user.check_password(secret[:200]):
         request.session.pop(UNLOCK_TRIES, None)
@@ -209,7 +190,7 @@ def unlock_view(request):
     if tries >= CODE_TRIES:
         sessions.end(user, only=request.login_session.pk)
         logout(request)
-        return JsonResponse({"error": "unauthorized"}, status=401)
+        return JsonResponse({"error": "unlock_ended"}, status=401)
     request.session[UNLOCK_TRIES] = tries
     return JsonResponse({"error": "bad_code" if by_code else "wrong_password"}, status=401)
 

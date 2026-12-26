@@ -245,8 +245,9 @@ def test_20_failures_from_many_addresses_lock_the_email(client, make_user):
     for number in range(20):
         guess(client, f"10.0.3.{number}")
     # С нового адреса и с верным паролем: почта закрыта. Другая почта входит.
+    # Блок почты держится до часа: у него свой код, «через 15 минут» было бы неправдой (D-362).
     answer = guess(client, "10.0.4.1", PASSWORD)
-    assert (answer.status_code, answer.json()) == (429, {"error": "too_many_attempts"})
+    assert (answer.status_code, answer.json()) == (429, {"error": "email_locked"})
     guess(client, "10.0.4.2", PASSWORD)
     assert AuditLog.objects.filter(action="auth.email_locked").count() == 1  # 1 запись на блок
     assert AuditLog.objects.get(action="auth.email_locked").data == {"email": EMAIL, "failures": 20}
@@ -265,6 +266,92 @@ def test_20_failures_from_many_addresses_lock_the_email(client, make_user):
     assert after["items"][0]["locked"] is False
     post_json(client, LOGOUT_URL)
     assert guess(client, "10.0.6.1", PASSWORD).status_code == 200
+
+
+def shut(client, tries=5, email=EMAIL):
+    """Человек tries раз ошибся паролем со своего компьютера."""
+    for _ in range(tries):
+        assert do_login(client, email, "wrong-password").status_code == 401
+
+
+def test_new_password_opens_the_login_at_once(client, make_user):
+    """Человек 5 раз ошибся и пошёл к директору. Новый пароль входит сразу, не через 15 минут."""
+    worker = make_user()
+    make_user(email="other@example.kz")
+    boss = make_user(email="boss@example.kz", role=Role.DIRECTOR)
+    shut(client)
+    shut(client, email="other@example.kz")
+    assert do_login(client).status_code == 429
+    do_login(client, boss.email)
+    fresh = "Novyi-parol-2027"
+    assert post_json(client, f"/api/v1/users/{worker.pk}/password", {"password": fresh}).json() == {
+        "ok": True
+    }
+    assert AuditLog.objects.get(action="access.password_reset").data == {"email": EMAIL}
+    post_json(client, LOGOUT_URL)
+    assert do_login(client, password=fresh).status_code == 200
+    # Чужая почта от этого не открылась.
+    assert do_login(client, "other@example.kz").status_code == 429
+
+
+def test_owner_sees_and_lifts_the_block_of_1_address(client, make_user):
+    """«Снять блок» снимал только блок почты, а блок адреса консоль не показывала (D-362)."""
+    make_user()
+    make_user(email="calm@example.kz")
+    make_user(email="owner@example.kz", role=Role.PLATFORM_OWNER)
+    shut(client)
+    shut(client, 4, "calm@example.kz")
+    shut(client, 1, "another@example.kz")
+    do_login(client, "owner@example.kz")
+    rows = client.get("/api/v1/console/logins").json()["items"]
+    assert [(row["email"], row["locked"], row["held"]) for row in rows] == [
+        (EMAIL, False, True),
+        ("calm@example.kz", False, False),
+        ("another@example.kz", False, False),
+    ]
+    after = post_json(client, "/api/v1/console/logins/unlock", {"email": EMAIL}).json()["items"]
+    assert [row["held"] for row in after] == [False, False, False]
+    post_json(client, LOGOUT_URL)
+    assert do_login(client).status_code == 200
+
+
+def test_held_address_goes_first_in_the_console(client, make_user):
+    """Закрытый вход стоит выше открытого, у которого ошибок больше."""
+    make_user(email="owner@example.kz", role=Role.PLATFORM_OWNER)
+    for number in range(9):
+        guess(client, f"10.0.1.{number}", email="many@example.kz")
+    shut(client)
+    do_login(client, "owner@example.kz")
+    rows = client.get("/api/v1/console/logins").json()["items"]
+    assert [(row["email"], row["failures"], row["held"]) for row in rows] == [
+        (EMAIL, 5, True),
+        ("many@example.kz", 9, False),
+    ]
+
+
+def test_locked_email_says_so_on_the_lock_screen_and_in_view_as(client, make_user, monkeypatch):
+    """Почта закрыта до часа: те же слова под замком и в «Смотреть как», не «через 15 минут»."""
+    worker = make_user()
+    boss = make_user(email="boss@example.kz", role=Role.DIRECTOR)
+    do_login(client, boss.email)
+    for number in range(20):
+        guess(Client(), f"10.0.1.{number}", email=boss.email)
+    body = {"code": "000000"}
+    answer = post_json(client, f"/api/v1/users/{worker.pk}/view", body)
+    assert (answer.status_code, answer.json()) == (429, {"error": "email_locked"})
+    monkeypatch.setattr("apps.accounts.sessions.locked", lambda request: True)
+    answer = post_json(client, "/api/auth/unlock", {"secret": "000000"})
+    assert (answer.status_code, answer.json()) == (429, {"error": "email_locked"})
+
+
+def test_1_address_block_does_not_close_the_lock_screen(client, make_user, monkeypatch):
+    """5 чужих ошибок с 1 адреса не закрывают экран тому, кто уже работает."""
+    make_user()
+    do_login(client)
+    for _ in range(5):
+        guess(Client(), "10.0.1.1")
+    monkeypatch.setattr("apps.accounts.sessions.locked", lambda request: True)
+    assert post_json(client, "/api/auth/unlock", {"secret": PASSWORD}).status_code == 200
 
 
 def test_email_lock_ends_with_the_window(client, make_user, settings):

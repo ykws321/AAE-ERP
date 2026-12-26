@@ -19,10 +19,10 @@ import Site from "./sections/Site";
 const s = t.site;
 const product = (id: string) => ({
   ...{ id, cat: "c1", name: `Товар ${id}`, short: "", note: "", pack: "", kg: null, price: null },
-  ...{ hex: "#aabbcc", mat: "", photo: "", hidden: false, crm: null },
+  ...{ hex: "#aabbcc", photo: "", hidden: false, crm: null },
 });
 const task = (id: string, ...ids: string[][]) => ({
-  ...{ id, title: `Подборка ${id}`, short: "", cap: "", what: "", base: "", hex: "#aabbcc" },
+  ...{ id, title: `Подборка ${id}`, short: "", cap: "", base: "", hex: "#aabbcc" },
   ...{ scene: "", groups: ids.map((row, at) => ({ name: `Часть ${id}${at + 1}`, ids: row })) },
 });
 const draft = (): SiteContent => ({
@@ -64,7 +64,7 @@ const site = () => ({
   versions: [{ id: 7, number: 1, note: "", at: "2026-12-26T01:00:00Z", by: "" }],
   ...{ can_publish: true, can_settings: false, photos: [] },
   schema: {
-    ...{ layouts: ["palette"], contacts: [], company: [], texts: [], materials: [], flows: [] },
+    ...{ layouts: ["palette"], contacts: [], company: [], texts: [], flows: [] },
     ...{ scenes: [], product_text: {}, cat_text: {}, task_text: {}, group_name: 40 },
     limits: { cats: 9, products: 9, tasks: 9, groups: 9, hits: 9 },
   },

@@ -100,7 +100,6 @@
    "kg": 10,
    "price": 1250,
    "hex": "#cf8418",
-   "mat": "paste",
    "photo": "/media/tex/apple",
    "hidden": false
   },
@@ -114,7 +113,6 @@
    "kg": 18,
    "price": 1480,
    "hex": "#e2bf4e",
-   "mat": "paste",
    "photo": "/media/tex/banana",
    "hidden": false
   },
@@ -128,7 +126,6 @@
    "kg": 13,
    "price": 1650,
    "hex": "#4a2416",
-   "mat": "paste",
    "photo": "/media/tex/choc",
    "hidden": false
   },
@@ -142,7 +139,6 @@
    "kg": 12,
    "price": 1120,
    "hex": "#8e1c36",
-   "mat": "jam",
    "photo": "/media/tex/rasp",
    "hidden": false
   },
@@ -156,7 +152,6 @@
    "kg": 30,
    "price": 980,
    "hex": "#b96a1f",
-   "mat": "paste",
    "photo": "/media/tex/ajam",
    "hidden": false
   },
@@ -170,7 +165,6 @@
    "kg": 20,
    "price": 1500,
    "hex": "#36190f",
-   "mat": "glaze",
    "photo": "/media/tex/gdark",
    "hidden": false
   },
@@ -184,7 +178,6 @@
    "kg": 25,
    "price": 1400,
    "hex": "#efe2c6",
-   "mat": "glaze",
    "photo": "/media/tex/gwhite",
    "hidden": false
   },
@@ -198,7 +191,6 @@
    "kg": 25,
    "price": 3900,
    "hex": "#5a3220",
-   "mat": "powder",
    "photo": "/media/tex/cocoa",
    "hidden": false
   },
@@ -212,7 +204,6 @@
    "kg": 25,
    "price": 1900,
    "hex": "#c93a10",
-   "mat": "powder",
    "photo": "/media/tex/paprika",
    "hidden": false
   },
@@ -226,7 +217,6 @@
    "kg": 20,
    "price": 2400,
    "hex": "#7d2007",
-   "mat": "powder",
    "photo": "/media/tex/smoked",
    "hidden": false
   },
@@ -240,7 +230,6 @@
    "kg": 25,
    "price": 2100,
    "hex": "#9c1c0e",
-   "mat": "powder",
    "photo": "/media/tex/chili",
    "hidden": false
   },
@@ -254,7 +243,6 @@
    "kg": 25,
    "price": 2300,
    "hex": "#e4d8c2",
-   "mat": "flakes",
    "photo": "/media/tex/coco",
    "hidden": false
   },
@@ -268,7 +256,6 @@
    "kg": 25,
    "price": 1700,
    "hex": "#cfa968",
-   "mat": "sesame",
    "photo": "/media/tex/sesame",
    "hidden": false
   },
@@ -282,7 +269,6 @@
    "kg": 25,
    "price": 2600,
    "hex": "#2c2f3c",
-   "mat": "poppy",
    "photo": "/media/tex/poppy",
    "hidden": false
   },
@@ -296,7 +282,6 @@
    "kg": 10,
    "price": 1150,
    "hex": "#4c261a",
-   "mat": "raisin",
    "photo": "/media/tex/raisin",
    "hidden": false
   }
@@ -307,7 +292,6 @@
    "title": "Торты и пирожные",
    "short": "Торты",
    "cap": "Сырьё для тортов и пирожных",
-   "what": "торт",
    "base": "бисквит",
    "hex": "#a8173b",
    "scene": "cakes",
@@ -341,7 +325,6 @@
    "title": "Хлеб и выпечка",
    "short": "Хлеб",
    "cap": "Сырьё для хлеба и выпечки",
-   "what": "выпечку",
    "base": "тесто",
    "hex": "#a2570f",
    "scene": "bread",
@@ -374,7 +357,6 @@
    "title": "Мясо и колбасы",
    "short": "Мясо",
    "cap": "Специи для мяса и колбас",
-   "what": "колбасу",
    "base": "фарш",
    "hex": "#bf3410",
    "scene": "meat",
@@ -394,7 +376,6 @@
    "title": "Кафе и рестораны",
    "short": "Кафе",
    "cap": "Сырьё для кафе и ресторанов",
-   "what": "меню",
    "base": "блюдо",
    "hex": "#2c2f3c",
    "scene": "cafe",
@@ -421,7 +402,6 @@
    "title": "Опт и магазины",
    "short": "Опт",
    "cap": "Ходовые товары для опта",
-   "what": "полку",
    "base": "полка",
    "hex": "#3f6a00",
    "scene": "trade",

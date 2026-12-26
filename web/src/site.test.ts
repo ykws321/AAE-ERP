@@ -34,7 +34,6 @@ const draft: SiteContent = {
       kg: 10,
       price: 1250,
       hex: "#a8173b",
-      mat: "jam",
       photo: "/media/tex/rasp",
       hidden: false,
       crm: null,

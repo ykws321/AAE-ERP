@@ -179,19 +179,26 @@ MUTATIONS = [
     ("apps/payments/service.py", "        and _gap(order, sale) <= NEAR_DAYS\n", "\n"),
     ("config/api.py", "    except DatabaseError:", "    except ZeroDivisionError:"),
     ("apps/accounts/views.py", "    if user.role == Role.AGENT:", "    if False:"),
-    ("apps/accounts/views.py", ">= settings.LOGIN_FAILURE_LIMIT", "> settings.LOGIN_FAILURE_LIMIT"),
-    ("apps/accounts/views.py", "    if last_success:\n        since = last_success\n", ""),
     (
-        "apps/accounts/views.py",
-        "created_at__gt=since\n",
-        "created_at__gt=since - timedelta(days=1)\n",
+        "apps/accounts/service.py",
+        "if count >= settings.LOGIN_FAILURE_LIMIT}",
+        "if count > settings.LOGIN_FAILURE_LIMIT}",
     ),
     (
-        "apps/accounts/views.py",
-        "failures.filter(ip__isnull=True) if ip is None else failures.filter(ip=ip)",
-        "failures",
+        "apps/accounts/service.py",
+        ' for row in failures if row["created_at"] > fresh)',
+        " for row in failures)",
     ),
-    ("apps/accounts/views.py", "data__email=email, ", ""),
+    (
+        "apps/accounts/service.py",
+        'return "too_many_attempts" if ip in state["held"] else None',
+        'return "too_many_attempts" if state["held"] else None',
+    ),
+    (
+        "apps/accounts/service.py",
+        'elif row["action"] == "auth.login_failed" and row["data"].get("email") == email:',
+        'elif row["action"] == "auth.login_failed":',
+    ),
     (
         "apps/accounts/permissions.py",
         "        wrapper.section = sections[0] if len(sections) == 1 else sections\n",
@@ -501,7 +508,17 @@ MUTATIONS = [
         "return list(rows)",
     ),
     # Общий лимит входа на почту (T08): окно, сброс входом и снятием блока, 1 запись на блок.
-    ("apps/accounts/views.py", " or service.email_locked(", " and service.email_locked("),
+    (
+        "apps/accounts/views.py",
+        '{"error": block}, status=429',
+        '{"error": "too_many_attempts"}, status=429',
+    ),
+    ("apps/accounts/service.py", ', "access.password_reset", "access.totp_reset")', ")"),
+    (
+        "apps/accounts/service.py",
+        '            "held": bool(state["held"]),',
+        '            "held": False,',
+    ),
     (
         "apps/accounts/service.py",
         '        "locked": len(failures) >= settings.LOGIN_EMAIL_FAILURE_LIMIT,',
@@ -514,8 +531,7 @@ MUTATIONS = [
     ),
     (
         "apps/accounts/service.py",
-        '        elif row["action"] == "auth.email_unlocked" and row["data"].get("email") == '
-        "email:",
+        '        elif row["action"] in LOGIN_RESETS and row["data"].get("email") == email:',
         "        elif False:",
     ),
     (

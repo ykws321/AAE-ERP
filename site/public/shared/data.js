@@ -48,5 +48,12 @@
     const other = otherLayout(q || '');
     return has(q || '') || (other !== '' && has(other));
   };
-  window.SITE = { content: c, layout: c.layout, preview: !!c.preview, texts: c.texts || {}, P, byId, cats, CATS, T, HITS, esc, pos, money, total, fromPrice, photo, finds };
+  /* Крупные фото ниже первого экрана ждут, пока до них 1,5 экрана: на телефоне они отнимают канал у верха.
+     run зовётся 1 раз. Старый браузер без наблюдателя грузит сразу. */
+  const near = (at, run) => {
+    if (!at || !window.IntersectionObserver) { run(); return; }
+    const io = new window.IntersectionObserver((seen) => { if (seen.some((x) => x.isIntersecting)) { io.disconnect(); run(); } }, { rootMargin: '150% 0px' });
+    io.observe(at);
+  };
+  window.SITE = { content: c, layout: c.layout, preview: !!c.preview, texts: c.texts || {}, P, byId, cats, CATS, T, HITS, esc, pos, money, total, fromPrice, photo, finds, near };
 })();

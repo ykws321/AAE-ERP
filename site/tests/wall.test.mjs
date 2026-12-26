@@ -160,7 +160,69 @@ test("the words of a label do not jump under the pointer: its width is that of a
 
 test("the page starts the drips when the preloader opens, and does not wait for a slow photo", () => {
   const js = read("palette/palette.js");
-  assert.match(js, /Promise\.race\(\[wall\.ready\(\), new Promise\(\(done\) => setTimeout\(done, 2500\)\)\]\)/);
+  assert.match(js, /photos = wall\.ready\(\);\n  const loaded = Promise\.race\(\[photos, late\(2500\)\]\);/);
   assert.match(js, /\.to\('\.pre i', \{ yPercent: -101/, "the bars move, they are not laid out again in every frame");
   assert.match(js, /\.add\(\(\) => wall\.play\(\), 'bars\+=\.75'\)/);
+});
+
+test("the motion set in the CRM shapes the band of any product: a lip with drips, powder or seeds", () => {
+  const p = page(), wall = new p.Wall(p.wall, {}), photo = "/media/p/x-l.webp";
+  const add = (id, flow) => { const it = wall.add(p.band(), id, { flow, photo }); return [it.p.src.split("/").pop(), it.mode, it.wet, it.seed].join(); };
+  for (const [id, flow, want] of [
+    ["banana", "drip", "apple.webp,1,true,false"], ["banana", "dust", "paprika.webp,1,false,false"], ["banana", "seed", "poppy.webp,1,false,true"],
+    ["banana", "", "paprika.webp,1,false,false"], ["banana", "unknown", "paprika.webp,1,false,false"],
+    ["rasp", "dust", "paprika.webp,1,false,false"], ["paprika", "drip", "apple.webp,1,true,false"], ["cocoa", "seed", "poppy.webp,1,false,true"], ["poppy", "dust", "paprika.webp,1,false,false"],
+    ["rasp", "drip", "rasp.webp,0,true,false"], ["rasp", "", "rasp.webp,0,true,false"], ["cocoa", "dust", "cocoa.webp,0,false,false"], ["poppy", "seed", "poppy.webp,0,false,true"], ["poppy", undefined, "poppy.webp,0,false,true"],
+  ]) assert.equal(add(id, flow), want, `${id}, ${flow}`);
+  assert.equal(wall.add(p.band(), "banana", { flow: "drip" }).mode, 2, "no photo at all: 1 colour in the shape");
+  const { cats } = JSON.parse(readFileSync(new URL("../content.json", import.meta.url), "utf8"));
+  for (const c of cats) assert.equal(wall.add(p.band(), c.band, { flow: c.flow, photo }).mode, 0, `${c.name}: its own photo`);
+  assert.match(read("palette/palette.js"), /wall\.add\(b, b\.dataset\.p, \{ flow: SITE\.cats\[i\]\.flow,/);
+});
+
+test("the drips of another photo take the light of the lip, else they lie flat", () => {
+  const p = page(), v = Object.create(p.Wall.prototype), sent = {};
+  const gl = new Proxy({}, { get: (t, k) => k === "uniform1i" ? (name, value) => { sent[name] = value; } : () => {} });
+  Object.assign(v, { gl, d: 1, z: 1, u: { wet: "wet", seed: "seed", mode: "mode" } });
+  for (const wet of [true, false]) { v.paint({ p: PHOTOS.apple, wet, seed: false, mode: 1, tex: {}, other: { w: 2, h: 3 } }, 1, { v: [], n: 2, rows: 2 }); assert.equal(sent.wet, +wet); }
+  assert.match(read("shared/wall.js"), /mode == 1 \? texture\(other, [^)]*\)\.rgb \* \(wet \? light : 1\.\) : hue \* light/);
+});
+
+test("a phone loads only the part of a photo it shows, and shows the same picture", () => {
+  const { cutOf } = page();
+  for (const [W, H] of [[320, 568], [360, 640], [360, 780], [375, 667], [390, 844], [412, 823], [430, 932], [480, 854], [560, 1000]]) {
+    const w = W / 5, h = Math.max(280, H * .4), z = Math.min(1.35, Math.max(.6, h / 400)), p = page({ w: W, h }), v = Object.create(p.Wall.prototype);
+    Object.assign(v, { wall: p.wall, h, z, items: ORDER.map((id) => ({ p: cutOf(PHOTOS[id]) })) }); v.fit();
+    v.items.forEach((it, i) => {
+      const id = ORDER[i], whole = PHOTOS[id], [a, b] = whole.cut, g = place(it.p, it.focus, 0, w, h), past = it.p.drips.length ? 0 : 40 * z;
+      near(g.k / place(whole, .5, 0, w, h).k, 1, .04, `${id} ${W}: as sharp and as large as the whole photo`);
+      const l = (-g.x0 - past) / g.k, r = (w - g.x0 + past) / g.k;
+      assert.ok(a === 0 || l >= 0, `${id} ${W}: ${l} is left of the cut`); assert.ok(b === whole.w || r <= it.p.w, `${id} ${W}: ${r} is right of ${it.p.w}`);
+      if (WET.includes(id)) assert.ok(it.home.some(Boolean), `${id} ${W}: a whole drip`);
+    });
+  }
+  for (const id of ORDER) {
+    const whole = PHOTOS[id], cut = cutOf(whole), [a] = whole.cut;
+    assert.equal(cut.src, whole.src.replace(".webp", "-m.webp"));
+    for (let x = 8; x < cut.w - 8; x += 9) near(edgeAt(cut, x), edgeAt(whole, a + x), 4, `${id}: the edge at ${x}`);
+    for (const [l, r, , , low] of cut.drips) assert.ok(whole.drips.some((d) => d[0] === l + a && d[1] === r + a && d[4] === low), `${id}: a drip of the whole photo`);
+  }
+  const js = read("palette/palette.js"); assert.match(js, /new AAEWall\.Wall\(wallEl, \{ reduce, reach, phone: innerWidth <= 560 \}\)/);
+  const q = page(), wall = new q.Wall(q.wall, { phone: true }), it = wall.add(q.band(), "poppy"); assert.match(it.p.src, /poppy-m\.webp$/); assert.equal(it.seed, true);
+});
+
+test("the net is for the photos of the hero first: the small textures and the gallery wait", () => {
+  const js = read("palette/palette.js"), css = read("palette/palette.css");
+  assert.match(css, /\.wait \[style\*="background-image"\]\{background-image:none!important\}/);
+  assert.ok(js.indexOf("classList.add('wait')") > 0 && js.indexOf("classList.add('wait')") < js.indexOf(".innerHTML"), "before the first texture is on the page");
+  assert.match(js, /Promise\.race\(\[photos, late\(9000\)\]\)\.then\(\(\) => document\.documentElement\.classList\.remove\('wait'\)\)/, "a photo that hangs does not hide them for good");
+  assert.match(read("shared/wall.js"), /img\.fetchPriority = 'high'; img\.src = src/);
+  assert.match(js, /SITE\.near\(\$\('\.gal'\), /); assert.doesNotMatch(js, /pan__tex" style/);
+
+  const load = (window) => { vm.runInNewContext(read("shared/data.js"), { window, document: { documentElement: { classList: { add() {} } }, getElementById: () => null } }); return window.SITE.near; };
+  let runs = 0, see, off = 0, margin;
+  const near = load({ IntersectionObserver: class { constructor(f, o) { see = f; margin = o.rootMargin; } observe() {} disconnect() { off++; } } });
+  near({}, () => runs++); assert.equal(runs, 0, "far away: nothing is loaded"); assert.equal(margin, "150% 0px");
+  see([{ isIntersecting: false }]); assert.equal(runs, 0); see([{ isIntersecting: true }]); assert.deepEqual([runs, off], [1, 1]);
+  load({})({}, () => runs++); assert.equal(runs, 2, "an old browser loads at once"); near(null, () => runs++); assert.equal(runs, 3);
 });

@@ -6,6 +6,7 @@
 import base64
 import hmac
 import io
+from collections import Counter
 from datetime import timedelta
 
 import segno
@@ -243,51 +244,64 @@ def reset_password(actor: User, user_id: int, *, password: str, request=None) ->
         user.set_password(password)
         user.save(update_fields=["password"])
         sessions.end(user)
-    record("access.password_reset", actor=actor, request=request, obj=user)
+    record("access.password_reset", actor=actor, request=request, obj=user,
+           data={"email": user.email})  # fmt: skip
 
 
-# ---------- Общий лимит входа на почту (T08) ----------
+# ---------- Лимиты входа: адрес и почта (T08, D-362) ----------
 
-LOGIN_ACTIONS = ("auth.login", "auth.login_failed", "auth.email_locked", "auth.email_unlocked")
+# Человек помог войти: снял блок, задал новый пароль, сбросил код. Счёт неверных попыток идёт
+# заново для обоих лимитов: иначе верный новый пароль ещё 15 минут не входит (D-362).
+LOGIN_RESETS = ("auth.email_unlocked", "access.password_reset", "access.totp_reset")
+LOGIN_ACTIONS = ("auth.login", "auth.login_failed", "auth.email_locked", *LOGIN_RESETS)
 ALERT_HOURS = 24
 
 
 def _login_state(email: str, rows: list[dict], now) -> dict:
-    """Неверные попытки почты после последнего входа или снятия блока.
+    """Неверные попытки почты после последнего входа или помощи человека (LOGIN_RESETS).
 
-    rows — записи окна лимита по порядку: вход и снятие блока начинают счёт заново."""
+    rows — записи окна лимита по порядку. held — адреса, закрытые для этой почты."""
     window = now - timedelta(minutes=settings.LOGIN_EMAIL_WINDOW_MINUTES)
     reset = window
     failures = []
     for row in rows:
         if row["action"] == "auth.login" and row["actor_email"] == email:
             reset, failures = max(reset, row["created_at"]), []
-        elif row["action"] == "auth.email_unlocked" and row["data"].get("email") == email:
+        elif row["action"] in LOGIN_RESETS and row["data"].get("email") == email:
             reset, failures = max(reset, row["created_at"]), []
         elif row["action"] == "auth.login_failed" and row["data"].get("email") == email:
             failures.append(row)
+    fresh = now - timedelta(minutes=settings.LOGIN_FAILURE_WINDOW_MINUTES)
+    near = Counter(row["ip"] for row in failures if row["created_at"] > fresh)
     return {
         "failures": failures,
         "reset": reset,
         "locked": len(failures) >= settings.LOGIN_EMAIL_FAILURE_LIMIT,
+        "held": {ip for ip, count in near.items() if count >= settings.LOGIN_FAILURE_LIMIT},
     }
 
 
 def email_locked(email: str, *, request=None) -> bool:
-    """Почта закрыта для входа со всех адресов. Первый блок окна пишется в журнал."""
+    """Почта закрыта для входа со всех адресов."""
+    return login_block(email, None, request=request) == "email_locked"
+
+
+def login_block(email: str, ip: str | None, *, request=None) -> str | None:
+    """Почему эта почта сейчас не входит с этого адреса: код ошибки. Входит — None.
+    Первый блок почты в окне пишется в журнал."""
     now = timezone.now()
     since = now - timedelta(minutes=settings.LOGIN_EMAIL_WINDOW_MINUTES)
     rows = events(LOGIN_ACTIONS, since)
     state = _login_state(email, rows, now)
     if not state["locked"]:
-        return False
+        return "too_many_attempts" if ip in state["held"] else None
     # 1 запись «почта закрыта» на 1 блок: после входа или снятия блока — новая.
     noted = any(row["action"] == "auth.email_locked" and row["data"].get("email") == email
                 and row["created_at"] > state["reset"] for row in rows)  # fmt: skip
     if not noted:
         record("auth.email_locked", request=request,
                data={"email": email, "failures": len(state["failures"])})  # fmt: skip
-    return True
+    return "email_locked"
 
 
 def login_alerts() -> dict:
@@ -300,20 +314,22 @@ def login_alerts() -> dict:
     items = []
     for email in sorted({row["data"].get("email") or "" for row in failures} - {""}):
         failed = [row for row in failures if row["data"].get("email") == email]
+        state = _login_state(email, recent, now)
         items.append({
             "email": email,
             "failures": len(failed),
             "addresses": len({row["ip"] for row in failed}),
             "last_at": failed[-1]["created_at"],
-            "locked": _login_state(email, recent, now)["locked"],
+            "locked": state["locked"],
+            "held": bool(state["held"]),
         })  # fmt: skip
-    items.sort(key=lambda row: (not row["locked"], -row["failures"], row["email"]))
+    items.sort(key=lambda row: (not row["locked"], not row["held"], -row["failures"], row["email"]))
     return {"items": items[:50], "limit": settings.LOGIN_EMAIL_FAILURE_LIMIT,
             "window": settings.LOGIN_EMAIL_WINDOW_MINUTES, "hours": ALERT_HOURS}  # fmt: skip
 
 
 def unlock_email(actor: User, email: str, *, request=None) -> dict:
-    """Владелец платформы снимает общий блок почты: счёт неверных попыток идёт заново."""
+    """Владелец платформы снимает блок входа: счёт неверных попыток идёт заново."""
     email = normalize_email(email)
     if not email:
         raise ApiProblem(422, "bad_email")
@@ -402,7 +418,8 @@ def totp_reset(actor: User, user_id: int, *, current_id=None, request=None) -> U
         _not_beyond(actor, user)
         drop_totp(user)
         sessions.end(user, keep=current_id)
-    record("access.totp_reset", actor=actor, request=request, obj=user)
+    record("access.totp_reset", actor=actor, request=request, obj=user,
+           data={"email": user.email})  # fmt: skip
     return user
 
 
@@ -577,7 +594,7 @@ def view_as(actor: User, user_id: int, code: str, login, *, request) -> None:
     if actor.totp_on is None:
         raise ApiProblem(409, "view_needs_code")
     if email_locked(actor.email, request=request):
-        raise ApiProblem(429, "too_many_attempts")
+        raise ApiProblem(429, "email_locked")
     if not check_code(actor, code):
         record("auth.login_failed", request=request,
                data={"email": actor.email, "reason": "view"})  # fmt: skip

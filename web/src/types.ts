@@ -2095,6 +2095,7 @@ export type LoginAlert = {
   addresses: number;
   last_at: string;
   locked: boolean;
+  held?: boolean; // адрес закрыт на 15 минут (D-362)
 };
 
 export type LoginAlerts = { items: LoginAlert[]; limit: number; window: number; hours: number };

@@ -33,7 +33,7 @@ PRODUCT_TEXT = {"name": (120, True), "short": (40, False), "note": (200, False),
                 "pack": (40, False)}  # fmt: skip
 CAT_TEXT = {"name": (40, True)}
 TASK_TEXT = {"title": (60, True), "short": (30, False), "cap": (120, False),
-             "what": (40, False), "base": (40, False)}  # fmt: skip
+             "base": (40, False)}  # fmt: skip
 GROUP_NAME = 40
 NUMBER_MAX = 1_000_000_000
 
@@ -167,9 +167,6 @@ def _products(raw, problems) -> list:
         row["hex"] = _text(item.get("hex")).strip().lower()
         if not HEX.match(row["hex"]):
             problems.add(f"{path}.hex", "bad_color")
-        row["mat"] = _text(item.get("mat")).strip()
-        if row["mat"] not in SCHEMA["materials"]:
-            problems.add(f"{path}.mat", "bad_choice")
         row["photo"] = _text(item.get("photo")).strip()
         if row["photo"] and not PHOTO.match(row["photo"]):
             problems.add(f"{path}.photo", "bad_photo")
@@ -275,5 +272,8 @@ def check(raw) -> tuple[dict, list[dict]]:
 
 
 def changed_parts(old: dict, new: dict) -> list[str]:
-    """Части содержания, которые отличаются. Для журнала и для отметки «есть правки»."""
+    """Части содержания, которые отличаются. Для журнала и для отметки «есть правки».
+
+    Обе стороны — по нынешним полям: снятое поле в опубликованной версии правкой не считается."""
+    old, new = check(old)[0], check(new)[0]
     return [part for part in PARTS if old.get(part) != new.get(part)]

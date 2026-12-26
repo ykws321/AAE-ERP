@@ -234,7 +234,7 @@ describe("товар сайта и 1С", () => {
   const product = (id: string, crm: number | null, price: number | null) =>
     ({
       ...{ id, name: `Товар ${id}`, short: "", note: "", pack: "", kg: null, price, crm },
-      ...{ cat: "c", mat: "paste", hex: "#000000", photo: "", hidden: false },
+      ...{ cat: "c", hex: "#000000", photo: "", hidden: false },
     }) as unknown as SiteProduct;
   const texts = { name: 120, short: 40, note: 200, pack: 40 };
   const open = async (
@@ -251,7 +251,7 @@ describe("товар сайта и 1С", () => {
         ...{ cats: [{ id: "c", name: "Начинки", band: "", flow: "" }], products },
       },
       schema: {
-        ...{ layouts: [], contacts: [], company: [], texts: [], materials: ["paste"], flows: [] },
+        ...{ layouts: [], contacts: [], company: [], texts: [], flows: [] },
         ...{ scenes: [], limits: { products: 50, cats: 9 }, product_text: texts, cat_text: {} },
       },
     };

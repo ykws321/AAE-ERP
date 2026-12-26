@@ -310,6 +310,7 @@ class LoginAlertOut(Schema):
     addresses: int
     last_at: datetime
     locked: bool
+    held: bool
 
 
 class LoginAlertsOut(Schema):
@@ -326,12 +327,12 @@ class UnlockIn(Schema):
 @logins.get("/logins", response=LoginAlertsOut)
 @require_section("console")
 def login_alerts(request):
-    """Почты с неверными паролями за 24 часа и общий блок почты."""
+    """Почты с неверными паролями за 24 часа и блоки входа: почта, адрес."""
     return service.login_alerts()
 
 
 @logins.post("/logins/unlock", response=LoginAlertsOut)
 @require_section("console")
 def unlock(request, body: UnlockIn):
-    """Снять общий блок почты. Блок на 1 адрес (5 попыток, 15 минут) остаётся."""
+    """Снять блок входа: и общий блок почты, и блок адреса (5 попыток, 15 минут)."""
     return service.unlock_email(request.user, body.email, request=request)

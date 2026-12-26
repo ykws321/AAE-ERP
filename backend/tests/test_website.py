@@ -763,13 +763,25 @@ def test_worker_sends_the_key_only_in_the_header(db, monkeypatch):
     assert b"site-key" not in seen["body"]
 
 
+def test_a_field_that_is_gone_is_not_a_change_of_the_site():
+    """Сайт опубликован до обновления и хранит снятые поля: ждать публикации нечего (T62)."""
+    now = content.defaults()
+    before = content.defaults()
+    before["products"][0]["mat"] = "paste"
+    before["tasks"][0]["what"] = "торт"
+    assert content.changed_parts(before, now) == []
+    before["products"][0]["name"] = "Другое"
+    assert content.changed_parts(before, now) == ["products"]
+    fields = service._field_guide()
+    assert "flow" in fields and "mat" not in fields.split() and " what," not in fields
+
+
 def test_every_site_field_has_a_label_in_the_web_app():
     from .test_web_contract import keys_of
 
     assert keys_of("siteContacts") == {field["key"] for field in content.SCHEMA["contacts"]}
     assert keys_of("siteCompany") == {field["key"] for field in content.SCHEMA["company"]}
     assert keys_of("siteTexts") == set(content.TEXTS)
-    assert keys_of("siteMaterials") == set(content.SCHEMA["materials"])
     assert keys_of("siteFlows") == set(content.SCHEMA["flows"])
     assert keys_of("siteScenes") == {key or "none" for key in content.SCHEMA["scenes"]}
 
