@@ -147,7 +147,9 @@ test("«Назад» возвращает к той же строке длинн
     const items = Array.from({ length: Math.min(50, TOTAL - from) }, (_, i) =>
       client(from + i + 1),
     );
-    await route.fulfill({ json: { total: TOTAL, cities: [], managers: [], items } satisfies ClientPage });
+    await route.fulfill({
+      json: { total: TOTAL, cities: [], managers: [], items } satisfies ClientPage,
+    });
   });
   await page.goto("/#/clients/list");
   await page.locator("input[type=email]").fill("e2e-manager@example.kz");

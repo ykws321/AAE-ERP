@@ -19,6 +19,7 @@ from apps.agent import service as agent
 from apps.audit.service import record
 from apps.campaigns import service as campaigns
 from apps.channels import service as channels
+from apps.jobs import service as jobs
 
 log = logging.getLogger(__name__)
 # Копия делается 1 раз в сутки. Нет новой копии дольше 26 часов: служба копий стоит.
@@ -182,6 +183,7 @@ def after_restore() -> dict | None:
             "messages": channels.hold_after_restore(),
         }
         agent.hold_after_restore()
+        jobs.forget_beat()
         with connection.cursor() as cursor:
             cursor.execute(
                 "SELECT setval(format('%%I.%%I', schemaname, sequencename)::regclass,"

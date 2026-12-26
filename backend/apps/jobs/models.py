@@ -60,3 +60,18 @@ class Beat(models.Model):
 
     def __str__(self) -> str:
         return f"служба отвечала {self.seen_at:%Y-%m-%d %H:%M:%S}"
+
+
+class Gap(models.Model):
+    """Простой CRM (T102): отметки службы не было. ПК спал, был выключен или стояли службы."""
+
+    since = models.DateTimeField("последняя отметка до простоя")
+    until = models.DateTimeField("первая отметка после", db_index=True)
+
+    class Meta:
+        verbose_name = "простой CRM"
+        verbose_name_plural = "простои CRM"
+        ordering = ["-until", "-id"]
+
+    def __str__(self) -> str:
+        return f"{self.since:%Y-%m-%d %H:%M} – {self.until:%Y-%m-%d %H:%M}"

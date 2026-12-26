@@ -110,6 +110,8 @@ class Trouble(Schema):
     kind: str
     free: int | None = None
     at: datetime | None = None
+    # CRM стояла с at до until (T102).
+    until: datetime | None = None
     # Какие фоновые задания падают (T62): коды, имена у них на экране.
     jobs: list[str] | None = None
 

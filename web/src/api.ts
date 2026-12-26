@@ -189,7 +189,8 @@ async function send(path: string, init: Call): Promise<Answer> {
   if (!response.ok) {
     let code = errorCode(answer.data);
     if (writes && code === "server_error" && GATEWAY.includes(response.status)) {
-      code = "no_answer_write"; // CRM перезапускалась: запись могла пройти до этого
+      // CRM перезапускалась: запись могла пройти до этого. Сеть цела: ответил прокси (круг 150).
+      code = "gateway_write";
     }
     // Сервер закрыл экран (S95): блокировка после простоя или вход закрыт с другого устройства.
     if (!path.startsWith("/api/auth/") && (response.status === 423 || code === "unauthorized")) {

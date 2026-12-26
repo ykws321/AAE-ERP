@@ -2,7 +2,7 @@
 
 import signal
 import threading
-from datetime import timedelta
+from datetime import datetime, timedelta
 
 import pytest
 from django.core.management import call_command
@@ -11,7 +11,7 @@ from django.utils import timezone
 
 from apps.jobs import service
 from apps.jobs.management.commands import runjobs
-from apps.jobs.models import Beat, Job
+from apps.jobs.models import Beat, Gap, Job
 
 State = Job.State
 
@@ -546,3 +546,59 @@ def test_periodic_job_that_keeps_failing_becomes_a_trouble(kinds):
     assert [row["kind"] for row in service.troubles(now)] == ["job_fails"]
     late = now + service.BEAT_LIMIT + timedelta(seconds=1)
     assert [row["kind"] for row in service.troubles(late)] == ["jobs"]
+
+
+def almaty(day: int, hour: int, minute: int = 0) -> datetime:
+    return timezone.make_aware(datetime(2026, 12, day, hour, minute))
+
+
+@pytest.mark.django_db
+def test_crm_records_how_long_it_stood():
+    """20.12 ПК с CRM спал 8 часов, 8 сообщений клиентов ждали, и никто об этом не узнал (T102)."""
+    service.beat(almaty(20, 9))
+    service.beat(almaty(20, 9) + service.STOOD)  # обновление и перезапуск — не простой
+    assert Gap.objects.count() == 0
+    slept, woke = almaty(20, 9) + service.STOOD, almaty(20, 17, 34)
+    service.beat(woke)
+    service.beat(woke + timedelta(seconds=5))
+    now = woke + timedelta(seconds=5)
+    assert service.troubles(now) == [{"kind": "stood", "free": None, "at": slept, "until": woke}]
+    assert service.overview(now)["stood"] == [{"since": slept, "until": woke}]
+    # Сутки спустя «Мой день» молчит, консоль помнит 30 дней.
+    later = woke + service.STOOD_FRESH + timedelta(minutes=1)
+    Beat.objects.update(seen_at=later)
+    assert service.troubles(later) == [] and len(service.overview(later)["stood"]) == 1
+    Gap.objects.update(until=timezone.now() - service.KEEP_STOOD - timedelta(minutes=1))
+    service.prune({})
+    assert Gap.objects.count() == 0
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    ("since", "until", "shown"),
+    [
+        (almaty(20, 20), almaty(21, 8), False),  # ночь
+        (almaty(20, 19, 50), almaty(21, 8), False),  # ПК выключили за 10 минут до конца дня
+        (almaty(20, 19, 49), almaty(21, 8), True),
+        (almaty(20, 23), almaty(21, 8, 11), True),  # утром включили поздно
+        (almaty(20, 1), almaty(20, 7), False),
+        (almaty(20, 19, 54), almaty(20, 20, 30), False),  # днём — 6 минут, 1 раз
+        (almaty(18, 21), almaty(20, 7), True),  # прошёл целый день
+        (almaty(20, 12), almaty(20, 12, 30), True),
+    ],
+)
+def test_night_without_crm_is_not_a_trouble(since, until, shown):
+    service.beat(since)
+    service.beat(until)
+    assert [row["kind"] for row in service.troubles(until)] == ["stood"] * shown
+    assert len(service.overview(until)["stood"]) == 1  # консоль называет все простои
+
+
+@pytest.mark.django_db
+def test_a_short_night_does_not_hide_the_day_before():
+    for hour in (10, 14, 23):
+        service.beat(almaty(20, hour))
+    service.beat(almaty(21, 2))
+    assert Gap.objects.count() == 3
+    row = service.troubles(almaty(21, 2))[0]
+    assert (row["at"], row["until"]) == (almaty(20, 14), almaty(20, 23))

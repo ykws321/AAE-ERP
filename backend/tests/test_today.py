@@ -17,6 +17,7 @@ from apps.claims.models import Claim
 from apps.clients.models import Client
 from apps.deals.models import Deal, Rhythm, Task
 from apps.jobs import service as jobs
+from apps.jobs.models import Gap
 from apps.onec.models import SyncRun
 from apps.orders import service as orders
 from apps.orders.models import Line, Order
@@ -272,10 +273,15 @@ def test_owner_learns_about_server_troubles_without_the_console(client, staff, m
     """D-246: беды сервера видит тот, у кого есть консоль; в здоровый день список пуст."""
     login(client, staff["boss"])
     # Служба заданий в пробах не запущена: это и есть настоящая беда.
-    silent = {"kind": "jobs", "free": None, "at": None, "jobs": None}
+    silent = {"kind": "jobs", "free": None, "at": None, "until": None, "jobs": None}
     assert client.get(TODAY).json()["troubles"] == [silent]
     jobs.beat()
     assert client.get(TODAY).json()["troubles"] == []
+    # CRM стояла 3 дня и поднялась (T102): строка несёт оба времени.
+    now = timezone.now()
+    Gap.objects.create(since=now - timedelta(days=3), until=now)
+    row = client.get(TODAY).json()["troubles"][0]
+    assert row["kind"] == "stood" and row["at"] < row["until"]
     places = {"disk": backups, "jobs": jobs, "certificate": certificate}
     for kind, module in places.items():
         rows = [{"kind": kind, "free": None, "at": None}]

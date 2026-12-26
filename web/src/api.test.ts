@@ -388,8 +388,11 @@ describe("ответ на запись потерялся", () => {
     fetchMock.mockResolvedValueOnce(new Response("<html>Bad Gateway</html>", { status: 502 }));
     await expect(postJson("/api/v1/orders", order)).rejects.toMatchObject({
       status: 502,
-      code: "no_answer_write",
+      code: "gateway_write",
     });
+    // Прокси ответил, значит сеть цела: Wi-Fi человек не проверяет (круг 150).
+    expect(errorText("gateway_write")).not.toMatch(/сет[иь]|Wi-Fi/);
+    expect(errorText("gateway_write")).toContain("второй раз");
     // Сбой самой CRM ничего не записал: это прежний ответ.
     fetchMock.mockResolvedValueOnce(new Response("<html>Error</html>", { status: 500 }));
     await expect(postJson("/api/v1/orders", order)).rejects.toMatchObject({
