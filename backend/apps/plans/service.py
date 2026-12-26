@@ -1,7 +1,7 @@
 """Планы месяца (S53) и сетки бонусов (S59). Числа выполнения и бонус считает модуль reports."""
 
 from datetime import timedelta
-from decimal import Decimal, InvalidOperation
+from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 
 from django.db import transaction
 from django.db.models import Q
@@ -48,7 +48,7 @@ def _person(user) -> str:
 
 def _number(value, high: Decimal, code: str) -> Decimal:
     try:
-        number = Decimal(str(value)).quantize(Decimal("0.01"))
+        number = Decimal(str(value)).quantize(Decimal("0.01"), ROUND_HALF_UP)
     except InvalidOperation, ValueError:
         raise ApiProblem(422, code) from None
     if not number.is_finite() or number < 0 or number > high:
@@ -61,7 +61,7 @@ def _rate(value) -> Decimal:
     short, rate = _number(value, Decimal(100), "bad_bonus"), Decimal(str(value))
     if rate == short:
         return short
-    if rate > 100 or rate != rate.quantize(Decimal("0.0001")):
+    if rate > 100 or rate != rate.quantize(Decimal("0.0001"), ROUND_HALF_UP):
         raise ApiProblem(422, "bad_bonus")
     return rate
 

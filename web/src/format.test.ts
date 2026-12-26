@@ -198,7 +198,7 @@ describe("the deal window", () => {
     }),
   );
   it("takes the due time of a new task from nextDue", () => {
-    expect(window).toContain("useState(() => toLocalInput(nextDue(new Date())))");
+    expect(window).toContain("useState(() => toLocalInput(nextDue(now())))");
   });
 });
 

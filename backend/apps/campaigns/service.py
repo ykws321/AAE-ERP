@@ -16,7 +16,7 @@ import random
 import re
 from collections import Counter
 from datetime import datetime, time, timedelta
-from decimal import Decimal
+from decimal import ROUND_HALF_UP, Decimal
 
 from django.db import IntegrityError, transaction
 from django.db.models import Count, Max, Q
@@ -38,6 +38,7 @@ from apps.reports import service as reports
 from config import net
 from config.edits import need_seen
 from config.errors import ApiProblem
+from config.numbers import percent
 
 from .models import AutoMessage, AutoSent, Campaign, Chain, ChainRun, Recipient
 
@@ -584,10 +585,6 @@ def send_round(now: datetime | None = None) -> list[str]:
 # ---------- Списки и результат ----------
 
 
-def _share(part: int, whole: int) -> Decimal | None:
-    return (Decimal(part) * 100 / Decimal(whole)).quantize(Decimal("0.1")) if whole else None
-
-
 def _measure(sent: list, states: dict, replied: set, bought: dict) -> dict:
     """Метрики группы отправленных: доставка, прочтение, ответ, конверсия, выручка.
 
@@ -599,12 +596,14 @@ def _measure(sent: list, states: dict, replied: set, bought: dict) -> dict:
     revenue = sum((bought[client] for client in buyers), Decimal(0))
     return {
         "sent": len(sent),
-        "delivered": _share(len(delivered), len(sent)),
-        "read": _share(len(read), len(delivered)),
-        "replied": _share(sum(1 for row in delivered if row.dialog_id in replied), len(delivered)),
-        "conversion": _share(len(buyers), base),
+        "delivered": percent(len(delivered), len(sent)),
+        "read": percent(len(read), len(delivered)),
+        "replied": percent(sum(1 for row in delivered if row.dialog_id in replied), len(delivered)),
+        "conversion": percent(len(buyers), base),
         "revenue": revenue,
-        "revenue_per_message": (revenue / base).quantize(Decimal("0.01")) if base else None,
+        "revenue_per_message": (revenue / base).quantize(Decimal("0.01"), ROUND_HALF_UP)
+        if base
+        else None,
         "base": base,
     }
 
@@ -639,7 +638,7 @@ def results(campaign: Campaign) -> dict:
     control_bought = {}
     if control and campaign.started_at:
         control_bought = _bought({row.client_id: campaign.started_at for row in control})
-    control_conversion = _share(len(control_bought), len(control))
+    control_conversion = percent(len(control_bought), len(control))
     effect = None
     if total["conversion"] is not None and control_conversion is not None:
         effect = total["conversion"] - control_conversion
@@ -660,7 +659,7 @@ def results(campaign: Campaign) -> dict:
         "skipped": sum(1 for row in rows if row.state == Recipient.State.SKIPPED),
         "lost": len(taken) - len(sent),
         **total,
-        "unsubscribed": _share(sum(1 for row in sent if row.dialog_id in stopped), base),
+        "unsubscribed": percent(sum(1 for row in sent if row.dialog_id in stopped), base),
         "control_conversion": control_conversion,
         "effect": effect,
         "variants": variants,

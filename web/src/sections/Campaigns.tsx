@@ -14,6 +14,7 @@ import {
 } from "lucide-react";
 import { askFirst } from "../ask";
 import { getJson, postJson } from "../api";
+import { now } from "../clock";
 import {
   campaignMetric,
   fillText,
@@ -824,7 +825,7 @@ function AutoEditor(props: {
   // Пример данных заказа считается 1 раз при открытии окна. Поле не этого сообщения
   // остаётся в примере как есть: «{срок}» у «Заказ собран».
   const [sample] = useState(() => {
-    const values = sampleValues(new Date(), {
+    const values = sampleValues(now(), {
       product: c.autoSampleProduct,
       products: c.autoSampleNew,
       prices: c.autoSamplePrice,

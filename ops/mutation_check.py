@@ -1384,7 +1384,9 @@ MUTATIONS = [
         'new = [pay for pay in strong if pay["ref"] not in row.seen]',
         "new = list(strong)",
     ),
-    ("apps/payments/service.py", "paid >= due - CENT", "paid > ZERO"),
+    ("apps/payments/service.py", "paid > due - SMALL", "paid > ZERO"),
+    # Меньше 1 ₸ — не долг (D-357): тиынами не платят.
+    ("apps/payments/service.py", "SMALL = Decimal(1)", 'SMALL = Decimal("0.01")'),
     (
         "apps/audit/api.py",
         "ALL = (Role.DIRECTOR, Role.PLATFORM_OWNER)",
@@ -1817,7 +1819,7 @@ MUTATIONS = [
     ),
     (
         "apps/payments/service.py",
-        "whole = returned > ZERO and due < CENT",
+        "whole = returned > ZERO and due < SMALL",
         "whole = returned > ZERO",
     ),
     # Исправленная накладная (D-319): состав сверяется, каждая база — отдельно.

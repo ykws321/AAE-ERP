@@ -10,6 +10,8 @@ from datetime import date, timedelta
 from decimal import ROUND_HALF_UP, Decimal
 from statistics import median, pstdev
 
+from config.numbers import percent
+
 # Метрика → вид числа на экране: money, count, percent, days, minutes, hours, date, datetime,
 # qty, text, state, plan.
 CATALOG = {
@@ -223,13 +225,6 @@ def _round(value, places="0.1"):
     return value.quantize(Decimal(places), rounding=ROUND_HALF_UP)
 
 
-def percent(part, whole):
-    """Доля в процентах, 1 знак. Пустое целое — нет числа."""
-    if not whole:
-        return None
-    return _round(Decimal(part) * 100 / Decimal(whole))
-
-
 def shipped_sum(orders) -> Decimal:
     """Выручка системы: сумма отгруженных заказов. Выручку 1С без НДС считает margin()."""
     return sum((row["total"] or Decimal(0) for row in orders), Decimal(0))
@@ -282,7 +277,7 @@ def deal_days(deals, start, end):
         for row in deals
         if row["result"] == "won" and row["closed_on"] and start <= row["closed_on"] <= end
     ]
-    return Decimal(median(days)).quantize(Decimal("0.1")) if days else None
+    return _round(Decimal(median(days))) if days else None
 
 
 def debt_age(row, today) -> str:

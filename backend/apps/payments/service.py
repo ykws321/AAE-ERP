@@ -37,7 +37,7 @@ named(Check, "client__name", seen="payments", rows=lambda user: _visible(user))
 PAY_DAYS = 62
 CRM_NUMBER = re.compile(r"(?:CRM|СРМ|ЦРМ)\s*№?\s*(\d{1,9})\b", re.IGNORECASE)
 ZERO = Decimal("0.00")
-CENT = Decimal("0.01")
+SMALL = Decimal(1)  # меньше 1 ₸ — не долг: тиынами не платят (D-357)
 # Сборка строк проверки: каждые 10 минут и после обмена с 1С. Отгрузки за 62 дня до сегодня.
 SYNC_JOB = "payments.sync"
 SYNC_EVERY = 600
@@ -105,10 +105,12 @@ def link(pays: list[dict], targets: list[dict]) -> None:
         owes = {}
         for target in open_of.get(payer, ()):
             left = target["total"] - target["returned"] - got[target["key"]]
-            if target["key"] not in taken and target["day"] <= pay["day"] and left > ZERO:
+            if target["key"] not in taken and target["day"] <= pay["day"] and left >= SMALL:
                 owes[target["key"]] = left
         fits = {key: left for key, left in owes.items() if left == pay["total"]}
-        if len(owes) > 1 and sum(owes.values()) == pay["total"]:
+        # Ровно такого долга нет — разница меньше 1 ₸: клиент заплатил без тиынов (D-357).
+        fits = fits or {k: left for k, left in owes.items() if abs(left - pay["total"]) < SMALL}
+        if len(owes) > 1 and abs(sum(owes.values()) - pay["total"]) < SMALL:
             fits = owes
         elif len(fits) != 1:
             continue
@@ -390,7 +392,7 @@ def _apply(row: Check, order: dict | None, paid: Decimal, strong: list[dict], hi
     new = [pay for pay in strong if pay["ref"] not in row.seen]
     # Раньше эти же оплаты были частью: возврат или новая сумма накладной сделали их полными.
     # Полную оплату, которую снял человек, CRM так не вернёт.
-    part = max(row.total - row.returned, ZERO) - row.onec_paid > CENT or bool(
+    part = max(row.total - row.returned, ZERO) - row.onec_paid >= SMALL or bool(
         order and order["paid_sum"]
     )
     # Подсказка по сумме приходит только к открытой строке: её остаток равен оплате (link).
@@ -398,7 +400,7 @@ def _apply(row: Check, order: dict | None, paid: Decimal, strong: list[dict], hi
                "seen": sorted(set(row.seen) | {pay["ref"] for pay in strong})}  # fmt: skip
     auto = 0
     known = row.total > ZERO  # суммы накладной нет: оплату отмечает человек
-    if row.state != Check.State.PAID and strong and (new or part) and known and paid >= due - CENT:
+    if row.state != Check.State.PAID and strong and (new or part) and known and paid > due - SMALL:
         changed.update(state=Check.State.PAID, method=METHOD_OF[(new or strong)[0]["kind"]],
                        source=Check.Source.ONEC, wait_until=None, checked_by=None,
                        checked_at=now)  # fmt: skip
@@ -417,7 +419,7 @@ def _apply(row: Check, order: dict | None, paid: Decimal, strong: list[dict], hi
         row.save()
     if order:
         _tell_left(row, order, due)
-        whole = returned > ZERO and due < CENT
+        whole = returned > ZERO and due < SMALL
         if not auto and not order["paid"] and order["goods_back"] != whole:
             orders.set_goods_back(row.order_id, whole=whole)
     if auto:
@@ -432,7 +434,7 @@ def _tell_left(row: Check, order: dict, due: Decimal) -> None:
     """Остаток долга — в заказ (T78): часть оплаты, возврат и цена накладной 1С меньше заказа.
     Клиенту не называют больше суммы заказа. Оплата на всю сумму, которую человек снял, — не часть.
     """
-    part = row.onec_paid if row.onec_paid < due - CENT else ZERO
+    part = row.onec_paid if row.onec_paid <= due - SMALL else ZERO
     left = max(min(due, order["total"]) - part, ZERO)
     left = None if left == order["total"] else left
     if (order["paid_sum"], order["left_sum"]) != (part, left):
@@ -468,8 +470,8 @@ def _scoped(user):
 def _nothing_due() -> Q:
     """Товар вернули весь, а денег не было (D-317): отмечать нечего. Отметка человека остаётся
     в строке: отменят возврат — строка вернётся с ней."""
-    whole = Q(returned__gt=ZERO) & Q(returned__gt=F("total") - CENT)
-    return whole & Q(onec_paid__lt=CENT) & ~Q(state=Check.State.PAID)
+    whole = Q(returned__gt=ZERO) & Q(returned__gt=F("total") - SMALL)
+    return whole & Q(onec_paid__lt=SMALL) & ~Q(state=Check.State.PAID)
 
 
 def _need_check(user) -> None:

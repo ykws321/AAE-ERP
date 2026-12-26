@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Me } from "./api";
 import { detailLabel, detailRows, detailText } from "./audit";
 import { forgetPlace } from "./place";
-import { approvedLines, goalFacts, planStatus } from "./plan";
+import { approvedLines, goalFacts, goalOf, planStatus } from "./plan";
 import { t } from "./strings";
 import type { PlanLine, PlanView } from "./types";
 
@@ -290,4 +290,13 @@ describe("окно и отчёт", () => {
     );
     expect(rows).toEqual(["Была сумма 1 000 ₸", "Месяц декабрь 2026 г.", "Сумма 400 ₸"]);
   });
+});
+
+// Дроби складывались двоичными: 0,7 + 0,1 = 0,7999…, и сумма плана теряла тиын (T62, круг 131).
+it("сумма целей и отгрузок нескольких людей сходится до тиына", () => {
+  const cents = [line(4, "", "shipped_sum", "0.70"), line(7, "", "shipped_sum", "0.10")];
+  expect(goalOf(cents, null).sum).toBe(0.8);
+  const rows = [row(4, "", "0.70"), row(7, "", "0.10")];
+  const shown = goalFacts(view({ last: { month: "2026-11-01", rows } }), TODAY, goals, null, "");
+  expect(clean(shown.last)).toContain("0,80 ₸");
 });

@@ -1,4 +1,5 @@
 // Вид чисел, дат и телефонов на экране. Функции не меняют данные.
+import { now } from "./clock";
 
 // Разделитель полей строки. Пробел перед точкой неразрывный: точка не начинает новую строку.
 export const DOT = "\u00a0· ";
@@ -35,8 +36,8 @@ const COMPANY_MS = 5 * 3_600_000;
 const companyClock = (moment: Date) => new Date(moment.getTime() + COMPANY_MS);
 
 // Сегодня в компании: YYYY-MM-DD.
-export function today(now: Date = new Date()): string {
-  return companyClock(now).toISOString().slice(0, 10);
+export function today(moment: Date = now()): string {
+  return companyClock(moment).toISOString().slice(0, 10);
 }
 
 // Границы даты, которую вводит человек; те же держит сервер (config/clock.py). С ними браузер
@@ -74,22 +75,22 @@ export function formatStamp(moment: string | null): string {
 
 // Момент ISO → «30.11 18:45», а не этого года — «30.11.2024 18:45». CRM хранит заказы и переписку
 // годами: заказ за январь 2024 года выглядел как январский заказ этого года (T62, круг 66).
-export function formatMoment(moment: string | null, now: Date = new Date()): string {
+export function formatMoment(moment: string | null, at: Date = now()): string {
   const stamp = formatStamp(moment);
-  const year = `.${today(now).slice(0, 4)}\u00a0`;
+  const year = `.${today(at).slice(0, 4)}\u00a0`;
   return stamp.replace(year, "\u00a0");
 }
 
 // Момент для узкого списка: «22.12 16:36», а не этого года — «22.12.2026» без времени, той же
 // ширины. С годом и временем в списке диалогов номер клиента терял конец (T62, круг 66).
-export function formatShort(moment: string | null, now?: Date): string {
-  const [day, time] = formatMoment(moment, now).split("\u00a0");
+export function formatShort(moment: string | null, at?: Date): string {
+  const [day, time] = formatMoment(moment, at).split("\u00a0");
   return day.length > 5 || !time ? day : `${day}\u00a0${time}`;
 }
 
 // «Принята: 22.12 16:36»: дата стоит на 1 строке со своей подписью. Нет момента — пустая строка.
-export function momentFact(label: string, moment: string | null, now?: Date): string {
-  const text = formatMoment(moment, now);
+export function momentFact(label: string, moment: string | null, at?: Date): string {
+  const text = formatMoment(moment, at);
   return text && `${label}:\u00a0${text}`;
 }
 
@@ -104,8 +105,8 @@ export function fromLocalInput(text: string): string {
 }
 
 // Срок новой задачи: завтра в это же время. Вечером и ночью — завтра в 10:00: в 3 часа ночи задачу не делают.
-export function nextDue(now: Date): Date {
-  const clock = companyClock(now);
+export function nextDue(moment: Date): Date {
+  const clock = companyClock(moment);
   const late = clock.getUTCHours() < 9 || clock.getUTCHours() >= 18;
   if (late) clock.setUTCHours(10, 0);
   clock.setUTCDate(clock.getUTCDate() + 1);

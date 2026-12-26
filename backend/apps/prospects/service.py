@@ -7,7 +7,7 @@
 """
 
 import math
-from decimal import Decimal
+from decimal import ROUND_HALF_UP, Decimal
 
 from django.db import IntegrityError, transaction
 from django.db.models import Count, Q
@@ -67,7 +67,7 @@ def _clean_version(data: dict) -> dict:
         clean["min_rating"] = None
     else:
         try:
-            clean["min_rating"] = Decimal(str(rating)).quantize(Decimal("0.1"))
+            clean["min_rating"] = Decimal(str(rating)).quantize(Decimal("0.1"), ROUND_HALF_UP)
         except ArithmeticError:
             raise ApiProblem(422, "bad_criteria") from None
         if not Decimal(0) <= clean["min_rating"] <= Decimal(5):

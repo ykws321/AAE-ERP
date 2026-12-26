@@ -4,6 +4,7 @@ import { Plus, Search, X } from "lucide-react";
 import { askFirst } from "../ask";
 import { getJson, postJson } from "../api";
 import type { Me } from "../api";
+import { now } from "../clock";
 import { DOT, cleanNumber, formatDate, formatPack, momentFact } from "../format";
 import {
   afterMove,
@@ -51,7 +52,7 @@ type View = (typeof VIEWS)[number];
 const WAITING = ["requested", "issued"];
 
 const feedbackLate = (row: SampleRequest) =>
-  !row.deal_closed && !!row.feedback_due && new Date(row.feedback_due) < new Date();
+  !row.deal_closed && !!row.feedback_due && new Date(row.feedback_due) < now();
 
 // До какого дня менеджер узнаёт отзыв. День прошёл — красным.
 function Feedback({ row }: { row: SampleRequest }) {

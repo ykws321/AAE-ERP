@@ -14,6 +14,7 @@ import {
   StarOff,
   Trash2,
 } from "lucide-react";
+import { now } from "../clock";
 import { EMOJI, REACTIONS } from "../compose";
 import { useMenuKeys } from "../menuKeys";
 import { canDeleteForAll, canEdit, canForward, canReply, plainText } from "../messages";
@@ -43,7 +44,7 @@ export default function MessageMenu(props: {
   const close = useRef(props.onClose);
   useLeave(box);
   // Сроки правки и удаления считаются от момента, когда человек открыл меню.
-  const [now] = useState(() => Date.now());
+  const [opened] = useState(() => now().getTime());
   const mine = message.reactions.company ?? "";
 
   useEffect(() => {
@@ -77,10 +78,10 @@ export default function MessageMenu(props: {
       message.kind !== "call",
     ],
     ["star", message.starred ? StarOff : Star, message.starred ? t.chat.unstar : t.chat.star, true],
-    ["edit", Pencil, t.chat.edit, messenger && canSend && canEdit(message, now)],
+    ["edit", Pencil, t.chat.edit, messenger && canSend && canEdit(message, opened)],
     ["note", NotebookPen, t.chat.toNote, props.canNote && Boolean(plainText(message))],
     ["select", SquareCheck, t.chat.select, message.kind !== "call"],
-    ["delete", Trash2, t.chat.deleteAll, messenger && canSend && canDeleteForAll(message, now)],
+    ["delete", Trash2, t.chat.deleteAll, messenger && canSend && canDeleteForAll(message, opened)],
   ];
 
   return (
