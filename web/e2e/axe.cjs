@@ -34,11 +34,14 @@ const SKIP = {
   const found = new Map();
   let seen = 0;
   let passed = 0;
+  let lost = 0;
   async function check(name) {
     await page.waitForTimeout(900);
     // Строка появляется плавно: цвет, измеренный посреди появления, — ложная находка (круг 102).
+    // Анимация от прокрутки (столбец таблицы) идёт всегда: её не ждём (урок 585).
     await page.waitForFunction(() =>
       document.getAnimations().every((one) => {
+        if (one.timeline !== document.timeline) return true;
         const endless = one.effect?.getComputedTiming().endTime === Infinity;
         return endless || one.playState !== "running";
       }),
@@ -94,6 +97,7 @@ const SKIP = {
         await page.waitForTimeout(300);
       }
     } catch (error) {
+      lost += 1;
       console.log(`СБОЙ ${code}: ${String(error).split("\n")[0]}`);
     }
   }
@@ -102,9 +106,10 @@ const SKIP = {
       `${row.impact} ${key} | мест ${row.places.size}, узлов ${row.count} | ${row.why.replace(/\s+/g, " ").slice(0, 170)} | ${[...row.places].slice(0, 2).join("; ")} | ${row.what}`,
     );
   console.log(
-    `${role} ${size} ${scheme}: экранов ${seen}, правил пройдено ${passed}, видов нарушений ${found.size}`,
+    `${role} ${size} ${scheme}: экранов ${seen}, правил пройдено ${passed}, видов нарушений ${found.size}, разделов не проверено ${lost}`,
   );
   await browser.close();
+  if (lost) process.exitCode = 1;
 })().catch((error) => {
   console.error(String(error).slice(0, 400));
   process.exit(1);

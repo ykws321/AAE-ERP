@@ -48,6 +48,8 @@ test("чтение: через 10 секунд тишины экран гово�
   await pass(100);
   expect((seen.now as ApiError).code).toBe("no_answer");
   expect(errorText("no_answer")).toContain("сети офиса");
+  // Сеть бывает цела: ПК с CRM спит или обновляется (круг 150).
+  expect(errorText("no_answer")).toContain("через минуту");
   await pass(60_000);
   expect(asked).toEqual(["/api/v1/clients", PROBE]);
 });

@@ -17,6 +17,11 @@ class FailedOut(Schema):
     finished_at: datetime
 
 
+class StoodOut(Schema):
+    since: datetime
+    until: datetime
+
+
 class JobsOut(Schema):
     worker_alive: bool
     worker_seen_at: datetime | None
@@ -24,6 +29,7 @@ class JobsOut(Schema):
     running: int
     failed_day: int
     last_failed: list[FailedOut]
+    stood: list[StoodOut]
 
 
 @router.get("/jobs", response=JobsOut)

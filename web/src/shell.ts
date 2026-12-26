@@ -5,7 +5,10 @@ import type { SectionViews } from "./nav";
 // «Управление» сворачивается всегда, если в нём 2 раздела и больше. Остальные группы
 // сворачиваются по порядку, пока колонка не уместится в RAIL_FIT пунктов (D-166).
 export const RAIL_GROUPS: { key: string; codes: string[] }[] = [
-  { key: "goods", codes: ["products", "prices", "stock", "samples", "claims", "documents", "catalog_queue"] },
+  {
+    key: "goods",
+    codes: ["products", "prices", "stock", "samples", "claims", "documents", "catalog_queue"],
+  },
   { key: "growth", codes: ["campaigns", "site"] },
   { key: "admin", codes: ["agent", "console", "access", "audit"] },
 ];
@@ -17,8 +20,7 @@ export const RAIL_FIT = 10;
 const FOLD_ORDER = ["growth", "goods"];
 
 export type RailEntry =
-  | { kind: "section"; code: string }
-  | { kind: "group"; key: string; codes: string[] };
+  { kind: "section"; code: string } | { kind: "group"; key: string; codes: string[] };
 
 function build(menu: string[], folded: Set<string>): RailEntry[] {
   const entries: RailEntry[] = [];

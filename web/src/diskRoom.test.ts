@@ -6,6 +6,7 @@ import { createRoot } from "react-dom/client";
 import type { Root } from "react-dom/client";
 import { afterEach, expect, test, vi } from "vitest";
 import type { Me } from "./api";
+import { formatMoment } from "./format";
 import { MenuCodes, OpenSection } from "./nav";
 import { t } from "./strings";
 
@@ -84,5 +85,25 @@ test("консоль: место на диске видно всегда, кра
       low ? [t.roleDay.diskLow("19,0\u00a0ГБ")] : [],
     );
     if (!low) await act(async () => root.unmount());
+  }
+});
+
+test("консоль называет каждый простой CRM; простоев нет — строки нет", async () => {
+  const jobs = {
+    ...{ worker_alive: true, worker_seen_at: null, queued: 0, running: 0, failed_day: 0 },
+    last_failed: [],
+  };
+  const stood = { since: "2026-12-20T04:34:00Z", until: "2026-12-20T12:34:00Z" };
+  for (const rows of [undefined, [], [stood]]) {
+    answers["/console/jobs"] = { ...jobs, stood: rows };
+    await show(() => import("./sections/Console"), { me: { menu: ["console"] } }, ["console"]);
+    const text = document.body.textContent!;
+    expect(text).toContain(t.console.workerOn);
+    expect(text.includes(t.console.stood)).toBe(!!rows?.length);
+    if (rows?.length)
+      expect(text).toContain(
+        t.console.stoodRow(formatMoment(stood.since), formatMoment(stood.until)),
+      );
+    if (rows?.length !== 1) await act(async () => root.unmount());
   }
 });

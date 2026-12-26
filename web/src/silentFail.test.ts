@@ -247,6 +247,15 @@ test("фоновое задание падает: строка называет 
   expect(opened).toHaveBeenLastCalledWith("console", "health");
 });
 
+test("CRM стояла: строка называет оба времени и ведёт в консоль", async () => {
+  const until = "2026-12-20T12:34:00Z";
+  await day({ troubles: [{ kind: "stood", free: null, at: AT, until }] });
+  const line = document.querySelector(".alert-line")!;
+  expect(line.textContent).toContain(t.roleDay.stood(formatMoment(AT), formatMoment(until)));
+  await act(async () => line.querySelector("button")!.click());
+  expect(opened).toHaveBeenLastCalledWith("console", "health");
+});
+
 test("автосообщения: не ушло — отдельное число, ноль не называется", () => {
   expect(t.campaigns.autoStats(3, 1, 30, 2)).toBe(
     "За 30\u00a0дней: отправлено\u00a03, не\u00a0ушло\u00a02, пропущено\u00a01",

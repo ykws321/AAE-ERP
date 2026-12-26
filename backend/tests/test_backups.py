@@ -255,6 +255,7 @@ def test_restored_base_writes_to_no_one_by_itself(mark, dialog):
     answer = jobs.enqueue("agent.answer", {"dialog": dialog.pk}, key="answer")
     other = jobs.enqueue("channels.transcribe", {"message": 1}, key="voice")
     before = sequence("orders_order_id_seq") or 0
+    jobs.beat(now - timedelta(days=1))  # отметка в копии
     mark.write_text("2026-12-26_0230\n", encoding="utf-8")
 
     call_command("after_restore")
@@ -270,6 +271,9 @@ def test_restored_base_writes_to_no_one_by_itself(mark, dialog):
     assert [Job.objects.get(pk=job.pk).state for job in (send, answer, other)] == [
         "cancelled", "cancelled", "queued",
     ]  # fmt: skip
+    # Время от копии до восстановления — не простой CRM (T102).
+    jobs.beat(now)
+    assert jobs.overview(now)["stood"] == []
     # Номер потерянного заказа уже у клиента и в 1С: новый заказ его не берёт.
     assert sequence("orders_order_id_seq") == before + 1000
     row = AuditLog.objects.get(action="backups.restored")

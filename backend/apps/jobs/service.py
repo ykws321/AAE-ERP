@@ -9,13 +9,13 @@
 import logging
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import datetime, time, timedelta
 
 from django.db import IntegrityError, transaction
 from django.db.models import Count, Exists, F, Max, Min, OuterRef, Q
 from django.utils import timezone
 
-from .models import Beat, Job
+from .models import Beat, Gap, Job
 
 log = logging.getLogger(__name__)
 
@@ -33,6 +33,14 @@ KEEP_DONE = timedelta(days=7)
 KEEP_FAILED = timedelta(days=30)
 # Где искать упавшие задания: самый редкий период — сутки, беда — 2 срока подряд.
 FAILING_DAYS = timedelta(days=3)
+# Отметки не было дольше — CRM стояла: ПК спал, был выключен или стояли её службы (T102, D-371).
+# Обновление и перезапуск короче.
+STOOD = timedelta(minutes=10)
+# «Мой день» говорит о простое сутки. Простой ночью никого не задел: с 8:00 до 20:00.
+STOOD_FRESH = timedelta(days=1)
+DAY_FROM, DAY_TO = time(8, 0), time(20, 0)
+KEEP_STOOD = timedelta(days=30)
+STOOD_SHOWN = 10
 
 
 class Later(Exception):
@@ -252,7 +260,40 @@ def plan(now: datetime | None = None) -> list[Job]:
 
 
 def beat(now: datetime | None = None) -> None:
-    Beat.objects.update_or_create(pk=1, defaults={"seen_at": now or timezone.now()})
+    """Отметка службы. Прошлая отметка старая — между ними CRM стояла: простой идёт в запись."""
+    now = now or timezone.now()
+    with transaction.atomic():
+        row = Beat.objects.filter(pk=1).first()
+        if row is not None and now - row.seen_at > STOOD:
+            Gap.objects.create(since=row.seen_at, until=now)
+        Beat.objects.update_or_create(pk=1, defaults={"seen_at": now})
+
+
+def forget_beat() -> None:
+    """База восстановлена из копии: отметка в ней — время копии, а не начало простоя."""
+    Beat.objects.all().delete()
+
+
+def _day_part(gap: Gap) -> timedelta:
+    """Сколько простоя пришлось на дневные часы. Дольше 2 суток — это всегда целый день."""
+    since, until = timezone.localtime(gap.since), timezone.localtime(gap.until)
+    if (until.date() - since.date()).days > 1:
+        return until - since
+    part = timedelta()
+    for day in {since.date(), until.date()}:
+        start = timezone.make_aware(datetime.combine(day, DAY_FROM))
+        end = timezone.make_aware(datetime.combine(day, DAY_TO))
+        part += max(min(until, end) - max(since, start), timedelta())
+    return part
+
+
+def _stood(now: datetime) -> list[dict]:
+    """CRM стояла днём и поднялась: клиенты писали, а ответить было некому. 1 строка — о последнем
+    таком простое, остальные называет консоль."""
+    for gap in Gap.objects.filter(until__gte=now - STOOD_FRESH):
+        if _day_part(gap) > STOOD:
+            return [{"kind": "stood", "free": None, "at": gap.since, "until": gap.until}]
+    return []
 
 
 def alive(now: datetime | None = None) -> bool:
@@ -265,7 +306,7 @@ def troubles(now: datetime | None = None) -> list[dict]:
     """Беда для «Моего дня» владельца: служба заданий молчит (D-246). Консоль открывают редко."""
     now = now or timezone.now()
     if alive(now):
-        return _failing(now)
+        return [*_stood(now), *_failing(now)]
     row = Beat.objects.filter(pk=1).first()
     return [{"kind": "jobs", "free": None, "at": row.seen_at if row else None}]
 
@@ -317,14 +358,18 @@ def overview(now: datetime | None = None) -> dict:
             {"kind": job.kind, "error": job.error, "finished_at": job.finished_at}
             for job in failed.order_by("-finished_at")[:10]
         ],
+        "stood": list(
+            Gap.objects.filter(until__gte=now - KEEP_STOOD).values("since", "until")[:STOOD_SHOWN]
+        ),
     }
 
 
 @handler("jobs.prune", every=3600)
 def prune(payload: dict) -> None:
-    """Очередь не растёт без границы: закрытые задания живут 7 дней, ошибки — 30 дней."""
+    """Очередь не растёт без границы: закрытые задания живут 7 дней, ошибки и простои — 30 дней."""
     now = timezone.now()
     Job.objects.filter(
         state__in=(State.DONE, State.CANCELLED), finished_at__lt=now - KEEP_DONE
     ).delete()
     Job.objects.filter(state=State.FAILED, finished_at__lt=now - KEEP_FAILED).delete()
+    Gap.objects.filter(until__lt=now - KEEP_STOOD).delete()

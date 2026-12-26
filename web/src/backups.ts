@@ -41,6 +41,8 @@ export function troubleText(trouble: NonNullable<RoleDay["troubles"]>[number]): 
   if (trouble.kind === "site_leads") return t.roleDay.siteSilent(formatMoment(trouble.at));
   if (trouble.kind === "summary") return t.roleDay.summaryFailed;
   if (trouble.kind === "screens") return t.roleDay.screensFell(formatMoment(trouble.at));
+  if (trouble.kind === "stood")
+    return t.roleDay.stood(formatMoment(trouble.at), formatMoment(trouble.until ?? null));
   if (trouble.kind === "job_fails") {
     const names = (trouble.jobs ?? []).map((kind) => t.jobKinds[kind] ?? kind);
     return t.roleDay.jobFails(names, formatMoment(trouble.at));

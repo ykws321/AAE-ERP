@@ -359,6 +359,7 @@ export type Trouble = {
   kind: string;
   free: number | null;
   at: string | null;
+  until?: string | null;
   jobs?: string[] | null;
 };
 
@@ -964,6 +965,7 @@ export interface JobsState {
   running: number;
   failed_day: number;
   last_failed: { kind: string; error: string; finished_at: string }[];
+  stood?: { since: string; until: string }[];
 }
 
 // Раздел «1С» консоли (S63): обмен, нагрузка на 1С, ключи коннектора без значений.

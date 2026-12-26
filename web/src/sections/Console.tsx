@@ -677,6 +677,21 @@ function JobsBlock() {
               </ul>
             </>
           )}
+          {/* ПК с CRM спал 8 часов, и об этом не узнал никто (T102). */}
+          {!!state.stood?.length && (
+            <>
+              <p className="muted">{t.console.stood}</p>
+              <ul className="keys">
+                {state.stood.map((row) => (
+                  <li key={row.since}>
+                    <div>
+                      {t.console.stoodRow(formatMoment(row.since), formatMoment(row.until))}
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            </>
+          )}
         </>
       )}
     </section>
