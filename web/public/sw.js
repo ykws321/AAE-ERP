@@ -31,6 +31,7 @@ button:focus-visible { outline: 2px solid var(--action); outline-offset: 2px; }
 <main>
 <h1>CRM не отвечает</h1>
 <p>CRM открывается только в сети офиса. Проверьте, что устройство подключено к Wi-Fi офиса.</p>
+<p>Wi-Fi в порядке — значит, ПК, на котором стоит CRM, выключен, спит или обновляется.</p>
 <button type="button">Повторить</button>
 <small>Страница проверяет связь сама и откроет CRM, когда та ответит.</small>
 </main>

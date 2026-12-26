@@ -151,6 +151,7 @@ p.muted.hint {
   gap: 4px;
   margin-bottom: 12px;
   overflow-x: auto;
+  overscroll-behavior-x: contain;
   scrollbar-width: none;
   border-bottom: 1px solid var(--line);
 }
@@ -236,6 +237,7 @@ p.muted.hint {
   gap: 12px;
   padding-bottom: 8px;
   overflow-x: auto;
+  overscroll-behavior-x: contain;
 }
 /* Компьютер: доска занимает остаток экрана и листается сама. Полоса вбок на виду, имена этапов
    стоят на месте. Раньше полоса была под последней карточкой: мышью дальние этапы не достать (T62). */
@@ -3302,6 +3304,7 @@ p.qr-done {
   .stage-steps {
     grid-auto-columns: max-content;
     overflow-x: auto;
+    overscroll-behavior-x: contain;
     scrollbar-width: none;
   }
   .stage-step {
@@ -5433,6 +5436,7 @@ a.ghost.with-icon {
   padding: 0;
   margin: 12px 0 6px;
   overflow-x: auto;
+  overscroll-behavior-x: contain;
   list-style: none;
   scrollbar-width: none;
 }
@@ -6288,6 +6292,7 @@ p.order-debt .muted {
     flex-wrap: nowrap;
     padding-bottom: 4px;
     overflow-x: auto;
+    overscroll-behavior-x: contain;
   }
   .order-frequent .chip {
     flex: none;
@@ -6730,6 +6735,7 @@ button.stat-tile > span:first-child::after {
    накрывает фон, который едет вместе с таблицей, поэтому в конце тени нет (T62). */
 .report-table-wrap {
   overflow-x: auto;
+  overscroll-behavior-x: contain;
 }
 @property --pin-line {
   syntax: "<color>";
@@ -7770,6 +7776,7 @@ select:not([multiple]):not([size]) {
 .skill-text {
   max-height: 320px;
   overflow: auto;
+  overscroll-behavior-x: contain;
   padding: 10px;
   margin: 6px 0 0;
   font: inherit;

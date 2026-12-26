@@ -112,8 +112,10 @@ services:
     # Caddy держит в памяти ответы медленным телефонам: 24 фото по 5 МБ — 220 МБ (T62).
     mem_limit: 768m
     depends_on:
+      # Caddy не ждёт сервер: пока тот поднимается, экран CRM сам говорит «CRM не отвечает» и
+      # откроется. С ожиданием адрес молчал 19 с (замер 26.12), и человек проверял Wi-Fi.
       backend:
-        condition: service_healthy
+        condition: service_started
     environment:
       SITE_ADDRESS: ${SITE_ADDRESS:-:80}
       # local_certs: HTTPS в сети офиса со своим центром сертификации Caddy (T20).
