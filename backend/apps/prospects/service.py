@@ -20,7 +20,7 @@ from apps.clients import service as clients
 from apps.deals import service as deals
 from apps.orders import service as orders
 from config.errors import ApiProblem
-from config.text import all_words, one_line, phone_like
+from config.text import all_words, either, one_line, phone_like
 
 from . import source
 from .models import Criteria, CriteriaVersion, Prospect
@@ -225,6 +225,12 @@ def import_file(user, criteria_id: int, name: str, data: bytes, *, city: str = "
 # ---------- Список и решения ----------
 
 
+def _like(text: str) -> Q:
+    """Компания по названию, городу, рубрике и адресу."""
+    found = clients.named(text) | Q(city__folded=text) | Q(city=clients.city_name(text) or None)
+    return found | all_words("rubric", text) | all_words("address", text)
+
+
 def listing(criteria_id: int, *, state: str = "", fit: str = "", q: str = "",
             offset: int = 0) -> tuple[list[Prospect], int]:  # fmt: skip
     rows = Prospect.objects.filter(criteria_id=criteria_id).select_related(
@@ -238,9 +244,7 @@ def listing(criteria_id: int, *, state: str = "", fit: str = "", q: str = "",
         rows = rows.filter(fit=False)
     text = one_line(q)
     if text:
-        found = clients.named(text) | Q(city__folded=text) | Q(city=clients.city_name(text) or None)
-        for field in ("rubric", "address"):
-            found |= all_words(field, text)
+        found = either(text, _like)
         # «@sweet.life» на карточке — имя в Instagram, в базе оно без знака «@».
         if handle := text.lstrip("@"):
             found |= Q(instagram__icontains=handle)

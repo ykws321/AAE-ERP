@@ -17,7 +17,7 @@ from apps.library import service as library
 from apps.vault import service as vault
 from config import clock
 from config.errors import ApiProblem
-from config.text import all_words, note_text, one_line, phone_like
+from config.text import all_words, either, note_text, one_line, phone_like
 
 from . import catalog, learning, llm, profiles, prompt, rules, runner, skillset
 from .models import Draft, Fact, Launch, LearnCall, Lesson, Policy, Profile, Run, Skill, Study
@@ -601,7 +601,10 @@ def runs(user, *, status: str = "", skill: str = "", review: str = "", query: st
         rows = rows.filter(review=review)
     text = one_line(query)
     if text:
-        found = all_words("dialog__title", text) | clients.named(text, "dialog__client__")
+        found = either(
+            text,
+            lambda said: all_words("dialog__title", said) | clients.named(said, "dialog__client__"),
+        )
         phone = phone_like("dialog__phone", text)
         rows = rows.filter(found if phone is None else found | phone)
     total = rows.count()

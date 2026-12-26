@@ -17,7 +17,7 @@ from config import tables
 from config.bases import Base
 from config.edits import merged
 from config.errors import ApiProblem
-from config.text import all_words, alphabet
+from config.text import all_words, alphabet, either
 
 from .models import (
     Price,
@@ -111,7 +111,8 @@ def rebuild(payloads: Callable[..., Iterable[dict]]) -> dict:
     for item in payloads(PRICE_TYPES):
         row = types.get(item["Ref_Key"]) or PriceType(onec_ref=item["Ref_Key"])
         row.name = _field(item, "Description")[:120]
-        row.currency = currencies.get(item.get("ВалютаЦены_Key", ""), "")[:10]
+        # Валюту 1С не указала — это тенге: без кода прайс и заказ печатали сумму без «₸».
+        row.currency = (currencies.get(item.get("ВалютаЦены_Key", "")) or "KZT")[:10]
         row.with_vat = item.get("ЦенаВключаетНДС") is not False  # отметки нет — не выдумываем
         row.is_active = not item.get("DeletionMark", False)
         row.save()
@@ -458,7 +459,7 @@ def search_products(
         condition = (
             Q(code__icontains=text) | Q(article__icontains=text) | Q(copies__code__icontains=text)
         )
-        rows = rows.filter(condition | titled(text)).distinct()
+        rows = rows.filter(condition | either(text, titled)).distinct()
     total = rows.count()
     page = list(rows.prefetch_related("prices__price_type", "copies")[offset : offset + limit])
     return page, total

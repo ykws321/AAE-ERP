@@ -29,7 +29,7 @@ from apps.vault import service as vault
 from config import files
 from config.edits import merged
 from config.errors import ApiProblem
-from config.text import all_words, one_line, phone_like, storable
+from config.text import all_words, either, one_line, phone_like, storable
 
 from . import gateway, instagram, mail, openers, transcribe
 from .models import Channel, Dialog, Member, Message, Stop, VoicePolicy
@@ -1316,8 +1316,12 @@ def dialogs(
         rows = rows.filter(lead) if kind == "leads" else rows.exclude(lead)
     text = one_line(query)
     if text:
-        found = all_words("title", text) | clients.named(text, "client__")
-        found |= Q(clients.signed(text))
+        found = either(
+            text,
+            lambda said: (
+                all_words("title", said) | clients.named(said, "client__") | Q(clients.signed(said))
+            ),
+        )
         if "@" in text:
             # Письмо в ящик: диалог ищется по адресу отправителя (S25).
             found |= Q(chat_id__icontains=text, channel__kind=Channel.Kind.EMAIL)

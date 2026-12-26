@@ -2965,7 +2965,7 @@ export const t = {
     inCard: "Заказы",
     // Ценность клиента: класс ABC тот же, что в отчёте «Клиенты» (T62, круг 69).
     yearSum: "Отгрузки за год",
-    buysSince: (day: string) => `покупает с\u00a0${day}`,
+    buysSince: (day: string) => `Покупает с\u00a0${day}`,
     grades: {
       A: "Класс A: крупный",
       B: "Класс B: средний",

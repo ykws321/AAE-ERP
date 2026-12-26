@@ -228,11 +228,36 @@ const RUSSIAN = "агкноуухиеи";
 export const fold = (text: string) =>
   text.toLowerCase().replace(/[әғқңөұүһіёi]/g, (letter) => RUSSIAN[KAZAKH.indexOf(letter)]);
 
+// Набрали не в той раскладке: «vfrf» — это «мака», «ЫФМФЕ» — «savat» (D-356). Вышло меньше 4 букв
+// или буквы обоих видов — пустая строка: «gel» нашёл бы «пуд». То же правило держит сервер:
+// backend/config/text.py, other_layout.
+const LATIN = "qwertyuiop[]asdfghjkl;'zxcvbnm,.`";
+const CYRILLIC = "йцукенгшщзхъфывапролджэячсмитьбюё";
+const SHIFTED: Record<string, string> = {
+  ...{ "{": "[", "}": "]", ":": ";", '"': "'", "<": ",", ">": ".", "~": "`" },
+};
+export function otherLayout(text: string): string {
+  const typed = text.toLowerCase();
+  const latin = /[a-z]/.test(typed);
+  if (latin === /[а-яё]/.test(typed)) return "";
+  const [from, to] = latin ? [LATIN, CYRILLIC] : [CYRILLIC, LATIN];
+  const other = [...typed]
+    .map((key) => (latin ? (SHIFTED[key] ?? key) : key))
+    .map((key) => to[from.indexOf(key)] ?? key)
+    .join("");
+  return (other.match(/[a-zа-яё]/g) ?? []).length >= 4 ? other : "";
+}
+
 // Поиск на экране: в value есть каждое слово запроса, в любом порядке. Пустой запрос подходит всем.
 export function says(value: string, text: string): boolean {
   const own = fold(value);
-  const words = fold(text).split(/\s+/).filter(Boolean);
-  return words.every((word) => own.includes(word));
+  const has = (query: string) =>
+    fold(query)
+      .split(/\s+/)
+      .filter(Boolean)
+      .every((word) => own.includes(word));
+  const other = otherLayout(text);
+  return has(text) || (other !== "" && has(other));
 }
 
 // Имя и фамилия сотрудника. Имени нет — пустая строка.

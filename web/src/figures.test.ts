@@ -223,3 +223,14 @@ test("колонка представлений стоит, только ког�
   const beside = 88 + 264 + 100; // разделы, представления, поля рабочей области
   expect(1140 - beside).toBeGreaterThanOrEqual(685);
 });
+
+// Претензия, «Написать в WhatsApp» без связи: ошибка встала между кнопками, и «Клиенту сообщили»
+// рвалась на 2 строки (T62, круг 129).
+test("ошибка кнопки занимает свою строку над рядом кнопок", () => {
+  expect(css).toMatch(/\n\.actions:has\(> p\.error\) \{\s*flex-wrap: wrap;\s*\}/);
+  const own = css.match(/\n\.actions > p\.error \{([^}]*)\}/)?.[1] ?? "";
+  expect(own).toContain("flex: 1 1 100%;");
+  expect(own).toContain("order: -1;");
+  // Общий предел ширины текста пускал кнопку в ту же строку.
+  expect(own).toContain("max-width: none;");
+});

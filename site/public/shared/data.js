@@ -27,5 +27,24 @@
     return prices.length ? `${pos(items.length)}, от ${money(Math.min(...prices))} за кг` : pos(items.length);
   };
   const photo = (p, size) => (p && p.photo ? `${p.photo}-${size === 'l' ? 'l' : 's'}.webp` : '');
-  window.SITE = { content: c, layout: c.layout, preview: !!c.preview, texts: c.texts || {}, P, byId, cats, CATS, T, HITS, esc, pos, money, total, fromPrice, photo };
+  /* Поиск покупателя — правило CRM (web/src/format.ts, says и otherLayout): каждое слово в любом
+     порядке, «ё» и казахские буквы не важны, не та раскладка клавиатуры — тоже. */
+  const KAZAKH = 'әғқңөұүһіёi', RUSSIAN = 'агкноуухиеи';
+  const LATIN = "qwertyuiop[]asdfghjkl;'zxcvbnm,.`", CYRILLIC = 'йцукенгшщзхъфывапролджэячсмитьбюё';
+  const SHIFTED = { '{': '[', '}': ']', ':': ';', '"': "'", '<': ',', '>': '.', '~': '`' };
+  const fold = (v) => v.toLowerCase().replace(/[әғқңөұүһіёi]/g, (ch) => RUSSIAN[KAZAKH.indexOf(ch)]);
+  const otherLayout = (text) => {
+    const typed = text.toLowerCase(), latin = /[a-z]/.test(typed);
+    if (latin === /[а-яё]/.test(typed)) return '';
+    const [from, to] = latin ? [LATIN, CYRILLIC] : [CYRILLIC, LATIN];
+    const other = [...typed].map((k) => (latin ? SHIFTED[k] || k : k)).map((k) => to[from.indexOf(k)] || k).join('');
+    return (other.match(/[a-zа-яё]/g) || []).length >= 4 ? other : '';
+  };
+  const finds = (p, q) => {
+    const own = fold(`${p.name} ${p.note || ''}`);
+    const has = (text) => fold(text).split(/\s+/).filter(Boolean).every((word) => own.includes(word));
+    const other = otherLayout(q || '');
+    return has(q || '') || (other !== '' && has(other));
+  };
+  window.SITE = { content: c, layout: c.layout, preview: !!c.preview, texts: c.texts || {}, P, byId, cats, CATS, T, HITS, esc, pos, money, total, fromPrice, photo, finds };
 })();

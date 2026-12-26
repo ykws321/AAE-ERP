@@ -66,6 +66,32 @@ class Folded(Contains):
         return f"LIKE {rhs}"
 
 
+# Набрали, не переключив раскладку: «vfrf» — это «мака», «ЫФМФЕ» — «savat» (D-356). Знаки «[», «;»,
+# «,» на русской раскладке — буквы. То же правило держит экран: web/src/format.ts, otherLayout.
+KEYS = ("qwertyuiop[]asdfghjkl;'zxcvbnm,.`", "йцукенгшщзхъфывапролджэячсмитьбюё")
+_SHIFTED = str.maketrans('{}:"<>~', "[];',.`")
+_TO_RUSSIAN, _TO_LATIN = str.maketrans(*KEYS), str.maketrans(*reversed(KEYS))
+
+
+def other_layout(text) -> str:
+    """Тот же набор клавиш в другой раскладке. Буквы обоих видов — пусто. Вышло меньше 4 букв —
+    тоже: «gel» стал бы «пуд» и нашёл бы пудру."""
+    typed = str(text or "").lower()
+    latin, russian = re.search("[a-z]", typed), re.search("[а-яё]", typed)
+    if bool(latin) == bool(russian):
+        return ""
+    other = (
+        typed.translate(_SHIFTED).translate(_TO_RUSSIAN) if latin else typed.translate(_TO_LATIN)
+    )
+    return other if len(re.findall("[a-zа-яё]", other)) >= 4 else ""
+
+
+def either(text: str, condition) -> Q:
+    """Условие поиска человека: для текста и для него же в другой раскладке. condition(text) — Q."""
+    other = one_line(other_layout(text))
+    return condition(text) | condition(other) if other else condition(text)
+
+
 def all_words(field: str, text: str) -> Q:
     """Условие поиска: в поле есть каждое слово текста, порядок слов любой. Нет слов — ничего."""
     words = text.split()

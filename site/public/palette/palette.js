@@ -107,7 +107,7 @@ function init() {
     const arr = [['all', 'Все', null]].concat(Object.entries(CATS).map(([k, v]) => [k, v, firstHex(k)]));
     chipsEl.innerHTML = (filter.set ? `<button class="chip" data-set="1" aria-pressed="true">Подборка: ${SITE.esc(filter.set.title)}</button>` : '') + arr.map(([k, v, hx]) => `<button class="chip" data-cat="${k}" aria-pressed="${!filter.set && filter.cat === k}">${hx ? `<i style="--c:${hx}"></i>` : ''}${SITE.esc(v)}</button>`).join('');
   }
-  const match = (p) => (filter.set ? filter.set.ids.includes(p.id) : filter.cat === 'all' || p.cat === filter.cat) && (!filter.q || (p.name + ' ' + p.note).toLowerCase().includes(filter.q));
+  const match = (p) => (filter.set ? filter.set.ids.includes(p.id) : filter.cat === 'all' || p.cat === filter.cat) && SITE.finds(p, filter.q);
   function setFilter(patch) {
     Object.assign(filter, patch); drawChips();
     if (reduce) { items.forEach((el) => el.classList.toggle('is-out', !match(byId[el.dataset.id]))); return; }
@@ -120,7 +120,7 @@ function init() {
   }
   drawChips();
   chipsEl.addEventListener('click', (e) => { const b = e.target.closest('.chip'); if (!b) return; setFilter(b.dataset.set ? { set: null, cat: 'all' } : { cat: b.dataset.cat, set: null }); });
-  $('#q').addEventListener('input', (e) => setFilter({ q: e.target.value.trim().toLowerCase() }));
+  $('#q').addEventListener('input', (e) => setFilter({ q: e.target.value }));
   const segBtns = $$('.seg button');
   function setView(v) {
     if (catEl.dataset.view === v) return;
