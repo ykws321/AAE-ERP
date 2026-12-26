@@ -136,10 +136,13 @@ def current(user, dialog_id: int) -> Draft | None:
     return None if runner.close_draft(draft) else draft
 
 
+INSTRUCTION_MAX = Draft._meta.get_field("instruction").max_length
+
+
 def make(user, dialog_id: int, instruction: str = "", *, request=None) -> Draft:
     """Новый черновик ответа на последнее сообщение клиента. Правка менеджера — в instruction."""
     instruction = " ".join(str(instruction or "").split())
-    if len(instruction) > 500:
+    if len(instruction) > INSTRUCTION_MAX:
         raise ApiProblem(422, "too_long")
     policy = get_policy()
     if not policy.drafts_on:
@@ -223,13 +226,13 @@ def make(user, dialog_id: int, instruction: str = "", *, request=None) -> Draft:
     return draft
 
 
-MAX_SPOKEN = channels.MAX_SPOKEN
+MAX_SPOKEN = channels.MAX_VOICE  # 3 минуты записи с телефона тяжелее 2 МБ (T62, круг 128)
 
 
 def make_spoken(user, dialog_id: int, data: bytes, *, request=None) -> tuple[Draft, str]:
     """Правка черновика голосом. Звук идёт в расшифровку и не хранится. Отдаёт черновик и текст."""
     channels.get_dialog(user, dialog_id)  # чужой диалог: 404 до разбора звука
-    text = channels.speech_to_text(data)[:500]
+    text = channels.speech_to_text(data)  # длиннее предела — отказ в make(), а не срез
     return make(user, dialog_id, text, request=request), text
 
 

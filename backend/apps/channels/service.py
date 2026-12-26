@@ -1592,15 +1592,11 @@ def transcribe_message(user, message_id: int, *, request=None) -> Message:
     return message
 
 
-# Голосовая правка сотрудника для агента: короче записи в 2 МБ достаточно.
-MAX_SPOKEN = 2 * 1024 * 1024
-
-
 def speech_to_text(data: bytes) -> str:
     """Текст голосовой команды сотрудника. Звук система не хранит: он нужен только для текста."""
     if not data:
         raise ApiProblem(422, "file_required")
-    if len(data) > MAX_SPOKEN:
+    if len(data) > MAX_VOICE:
         raise ApiProblem(422, "voice_too_big")
     if voice_format(data) is None:
         raise ApiProblem(422, "voice_format")

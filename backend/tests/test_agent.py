@@ -374,7 +374,7 @@ def test_manager_asks_the_agent_to_redo_the_draft(client, ready, model):
     assert "# Правка менеджера" not in model.calls[0]["user"]
     assert Draft.objects.get(pk=first["id"]).status == "dropped"
     assert AuditLog.objects.filter(action="agent.draft_made").latest("id").data["redo"] is True
-    long = post_json(client, url(ready), {"instruction": "х" * 501})
+    long = post_json(client, url(ready), {"instruction": "х" * 3001})
     assert (long.status_code, long.json()) == (422, {"error": "too_long"})
 
     assert post_json(client, url(ready) + "/drop").json() == {"draft": None}

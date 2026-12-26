@@ -74,7 +74,7 @@ class DraftBox(Schema):
 
 
 class RedoIn(Schema):
-    instruction: str = Field("", max_length=2000)
+    instruction: str = Field("", max_length=service.INSTRUCTION_MAX)
 
 
 @router.get("/policy", response=PolicyOut)

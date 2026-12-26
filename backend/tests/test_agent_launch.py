@@ -1062,6 +1062,34 @@ def test_manager_redoes_a_draft_by_voice(client, world, model, clock, monkeypatc
     assert lost.status_code == 404 and heard == []
 
 
+def test_three_minutes_of_speech_reach_the_model_whole(client, world, model, clock, monkeypatch):
+    """Правку голосом сервер молча срезал до 500 знаков, а запись длиннее 2 МБ не брал и писал
+    «больше 5 МБ». Экран пишет до 3 минут: это до 2 700 знаков (D-355)."""
+    Policy.objects.update_or_create(pk=1, defaults={"drafts_on": True})
+    say("Здравствуйте, нужна глазурь")
+    login(client, world["m1"])
+    url = f"{AGENT}/dialogs/{dialog().pk}/draft/voice"
+    speech = " ".join(["спроси объём и срок"] * 135)
+    assert 2600 < len(speech) < 2700
+    monkeypatch.setattr(transcribe, "to_text", lambda data, patient=False: (speech, 180.0, "own"))
+
+    def post(size):
+        sound = SimpleUploadedFile("v.webm", b"\x1a\x45\xdf\xa3" + b"\x00" * size, "audio/webm")
+        return client.post(url, {"file": sound})
+
+    answer = post(3 * 1024 * 1024).json()
+    assert answer["instruction"] == answer["draft"]["instruction"] == speech
+    assert f"# Правка менеджера\n{speech}" in model.calls[-1]["user"]
+    assert post(5 * 1024 * 1024).json() == {"error": "voice_too_big"}
+    # Лишнее не режется, а названо. Предел один для голоса и для клавиатуры.
+    monkeypatch.setattr(transcribe, "to_text", lambda data, patient=False: ("а" * 3001, 9, "own"))
+    assert post(100).json() == {"error": "too_long"}
+    typed = post_json(client, url.removesuffix("/voice"), {"instruction": "а" * 3000})
+    assert typed.status_code == 200, typed.json()
+    typed = post_json(client, url.removesuffix("/voice"), {"instruction": "а" * 3001})
+    assert (typed.status_code, typed.json()) == (422, {"error": "too_long"})
+
+
 def test_launch_model_and_effort_reach_the_model(client, world, model, clock):
     """S72: модель и уровень усилия запуска; пусто — как в настройке агента."""
     login(client, world["boss"])
