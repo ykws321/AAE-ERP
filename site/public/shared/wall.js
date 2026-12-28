@@ -5,7 +5,8 @@
    - Where 2 bands meet, their lower edges come to 1 height. The edge of each photo goes there over a short way, so the
      line under the wall is one line from side to side. A heap runs on a little behind its neighbour, a lip lies over
      it with a round corner, as thick puree lies over powder.
-   - A drip runs out of the lip: its tip keeps its shape and its neck stretches (hang). There is no cross-fade.
+   - A drip hangs from the first frame as a round drop, then runs out: its tip goes down as it is and its neck gets
+     longer (run). Nothing is pressed flat.
    - A drip that a band side would cut stays up: a small swell of the lip.
    The photo grows with a band that is wider than it, so the lower part never parts from the upper one.
    PHOTOS: facts of each photo in its px, made by site/tools/wall_edges.py. cut: the columns a phone shows; a phone loads
@@ -14,10 +15,10 @@
   'use strict';
   const PHOTOS = {
     rasp: { src: '/media/flow/rasp.webp', w: 1032, h: 1536, row: 903, cut: [350, 710], tones: ['#580004', '#67000e', '#760917', '#811e26', '#97343e'],
-      drips: [[33, 116, 43, 105, 1013], [221, 367, 231, 333, 1064], [367, 675, 453, 579, 1130], [675, 771, 699, 769, 1023], [862, 988, 870, 975, 1073]],
+      drips: [[33, 116, 43, 105, 1013, 932, 979], [221, 367, 231, 333, 1064, 957, 1017], [367, 675, 453, 579, 1130, 986, 1081], [675, 771, 699, 769, 1023, 955, 994], [862, 988, 870, 975, 1073, 949, 1031]],
       edge: [909,911,914,922,930,930,931,931,932,932,933,933,934,934,934,922,916,914,912,912,912,914,917,921,924,927,930,935,935,935,936,936,937,938,938,939,940,941,942,942,943,944,944,945,945,945,945,945,945,945,945,945,945,945,945,946,946,946,946,946,946,946,946,946,946,947,947,947,947,947,947,947,947,947,948,948,948,948,948,948,948,948,948,948,948,947,946,944,943,941,939,937,936,934,933,933,921,914,910,909,909,911,913,915,919,924,932,935,935,935,935,935,935,935,935,935,935,935,935,935,935,935,935,932,928,927,924,924] },
     apple: { src: '/media/flow/apple.webp', w: 1032, h: 1536, row: 954, cut: [440, 800], tones: ['#ae5801', '#c16401', '#ce6806', '#d07706', '#cb6f31'],
-      drips: [[36, 132, 42, 126, 1084], [201, 415, 243, 375, 1199], [559, 752, 597, 708, 1131], [814, 993, 879, 976, 1113]],
+      drips: [[36, 132, 42, 126, 1084, 992, 1051], [201, 415, 243, 375, 1199, 1036, 1118], [559, 752, 597, 708, 1131, 1016, 1091], [814, 993, 879, 976, 1113, 1032, 1065]],
       edge: [962,966,974,981,987,987,987,987,987,987,987,987,987,987,987,987,985,979,972,969,971,975,981,984,987,987,987,987,987,987,987,987,987,987,987,987,987,987,987,987,987,987,987,987,987,987,987,987,987,987,987,987,981,978,972,965,963,966,966,967,967,966,966,965,969,974,976,978,981,987,987,987,987,987,987,987,987,987,987,987,987,987,987,987,987,987,987,987,987,987,987,987,987,987,987,989,989,988,989,990,990,990,990,990,990,990,989,989,989,989,988,988,988,988,987,987,987,987,986,986,986,986,986,982,972,966,963,962] },
     cocoa: { src: '/media/band/cocoa.webp', w: 1000, h: 1336, row: 811, cut: [0, 400], tones: ['#2b0f04', '#481100', '#4d1e0e', '#582b1a', '#703620'],
       drips: [],
@@ -46,30 +47,37 @@
   const cutOf = (p) => {
     const [a, b] = p.cut, w = b - a, n = p.edge.length;
     return { ...p, src: p.src.replace('.webp', '-m.webp'), w, cut: [0, w], edge: Array.from({ length: n }, (_, i) => edgeAt(p, a + (i + .5) * w / n)),
-      drips: p.drips.filter((v) => v[1] > a && v[0] < b).map(([l, r, x, y, low]) => [l - a, r - a, x - a, y - a, low]) };
+      drips: p.drips.filter((v) => v[1] > a && v[0] < b).map(([l, r, x, y, ...rows]) => [l - a, r - a, x - a, y - a, ...rows]) };
   };
 
-  /* Where a point of a drip is while the drip is l long: s px below the lip in the still, full: its whole length.
-     At first it is a swell: the still pressed flat. Then its tip moves down as it is and the neck between it and the lip
-     stretches; l = full gives the still. */
-  const hang = (s, full, l) => {
-    if (s <= 0 || l >= full) return s;
-    if (s >= full) return l + s - full;
-    const d = full - l, q = l + 2 * d, tip = l * (q - Math.sqrt(q * q - 4 * d * s)) / (2 * d), flat = s * l / full;
-    return flat + (tip - flat) * smooth(.12, .6, l / full);
+  /* How high a drip l px long is drawn, a share of the still. flare, tip: the parts that keep their shape, the first at
+     the lip, the other at the end. While there is no neck between them they are lower than in the still, never lower
+     than START: a round drop. From there to the whole shape the change is soft. */
+  const START = .8;
+  const heightOf = (l, flare, tip) => { const x = l / (flare + tip); return x < .8 ? x : x < 1.2 ? 1 - (1.2 - x) * (1.2 - x) / .8 : 1; };
+
+  /* What a drip l px long shows y px below the lip: 2 rows of the still, px below its lip, and how much of the second,
+     0-1. The first row belongs to the flare, which hangs on the lip; the second to the tip, which has gone up as a whole
+     by what the neck is shorter. They change over in the neck: its sides run straight down there, so no seam is seen. */
+  const run = (y, { full, l, flare, tip, g }) => {
+    if (y <= 0 || l >= full) return [y, y, 0];
+    const a = flare * g, b = l - tip * g, mid = (a + b) / 2, half = Math.max((b - a) / 2, .3 * tip * g);
+    return [y / g, full - (l - y) / g, smooth(Math.max(0, mid - half), mid + half, y)];
   };
 
-  /* The length of the photo below the lip at a column, still and now, px: that of the nearest drip. Between the drips
-     there is nothing below the lip, so the change from one to the next is not seen. A short drip is a round swell: its
-     length goes to 0 at its sides, else the still pressed flat has a straight bottom. */
+  /* The drip nearest to a column, as it is there: its lengths in px from the lip at this column. Between the drips there
+     is nothing below the lip, so the change from one to the next is not seen. A drip that a band side would cut is only a
+     swell a few px high: its length goes to 0 at its sides, else it has a straight bottom. */
   const dripAt = (p, col, base, k, ls) => {
     let j = -1, off = 1e9;
     p.drips.forEach((v, i) => { const o = Math.max(0, v[0] - col, col - v[1]); if (o < off) { off = o; j = i; } });
-    if (j < 0) return [0, 0];
-    const [a, b, , , low] = p.drips[j], full = Math.max(1, (low - base) * k), l = Math.min(full, ls[j]), u = (2 * col - a - b) / (b - a);
-    const round = Math.max(0, 1 - u * u);
-    return [full, l * (round + (1 - round) * smooth(.12, .6, l / full))];
+    if (j < 0) return null;
+    const [a, b, , , low, from, to] = p.drips[j], [whole, flare, tip] = partsOf(p, j, k), full = Math.max(1, (low - base) * k), g = heightOf(ls[j], flare, tip);
+    const u = (2 * col - a - b) / (b - a), round = Math.max(0, 1 - u * u), l = clamp(ls[j] + full - whole, .01, full);
+    return { full, l: l * (round + (1 - round) * smooth(.3, START, g)), flare: Math.max(0, (from - base) * k), tip: (low - to) * k, g };
   };
+  /* a drip in its middle, px: its whole length, its flare and its tip */
+  const partsOf = (p, j, k) => { const [, , a, b, low, from, to] = p.drips[j], base = edgeAt(p, (a + b) / 2); return [low - base, Math.max(0, from - base), low - to].map((v) => v * k); };
 
   /* How long a drip is t s after its start, 0-1: it starts and ends without a jolt and creeps at the end, as thick
      puree does. */
@@ -114,10 +122,11 @@
 
   /* ---------- drawing */
   const VS = `#version 300 es
-in vec2 p; in vec2 uv; in vec3 f; uniform vec2 size; out vec2 vuv; out vec3 vf;
+in vec2 p; in vec3 uv; in vec4 f; uniform vec2 size; out vec3 vuv; out vec4 vf;
 void main(){ vuv = uv; vf = f; gl_Position = vec4(p.x / size.x * 2. - 1., 1. - p.y / size.y * 2., 0., 1.); }`;
-  /* f.x: px below the heap, f.y: px past the band side, f.z: px of the screen above the end of the column (a lip pressed
-     flat ends where the photo does not: its edge is made smooth here). Far from the heap the grains thin out whole: the threshold of
+  /* uv: a column of the photo and 2 of its rows, f.w: how much of the second row is seen (run).
+     f.x: px below the heap, f.y: px past the band side, f.z: px of the screen above the end of the column (a swell ends
+     where the photo does not: its edge is made smooth here). Far from the heap the grains thin out whole: the threshold of
      their alpha goes up, so the small ones go first and none turns into a grey spot. Seeds are large and
      alike: that would bite pieces off them, so they fade as they are. Past the band side the mass breaks up into grains
      (noise): a lump that fades is a ghost.
@@ -125,21 +134,23 @@ void main(){ vuv = uv; vf = f; gl_Position = vec4(p.x / size.x * 2. - 1., 1. - p
      mode 0: the photo as it is; 1: another photo in the shape of this one, a lip (wet) also in its light, else the drips
      lie flat; 2: 1 colour in the shape and light of it. */
   const FS = `#version 300 es
-precision highp float; in vec2 vuv; in vec3 vf; out vec4 o;
+precision highp float; in vec3 vuv; in vec4 vf; out vec4 o;
 uniform sampler2D tex; uniform sampler2D other; uniform int mode; uniform vec3 hue; uniform vec3 far; uniform vec4 cover; uniform float lod; uniform bool seed; uniform bool wet;
 float hash(vec2 p){ p = fract(p * vec2(123.34, 345.45)); p += dot(p, p + 34.345); return fract(p.x * p.y); }
 float noise(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3. - 2. * f);
   return mix(mix(hash(i), hash(i + vec2(1, 0)), f.x), mix(hash(i + vec2(0, 1)), hash(i + vec2(1, 1)), f.x), f.y); }
-void main(){ vec4 c = textureLod(tex, vuv, lod);
+vec3 photo(vec2 at){ return texture(other, at * cover.xy + cover.zw).rgb; }
+void main(){ vec4 c = mix(textureLod(tex, vuv.xy, lod), textureLod(tex, vuv.xz, lod), vf.w);
+  if (vf.w > 0. && vf.w < 1. && c.a > 0.) c *= smoothstep(.25, .75, c.a) / c.a; /* 2 sides a hair apart are 1 clean side */
   if (mode > 0 && c.a > 0.) { vec3 own = c.rgb / c.a;
     float light = clamp(dot(own, vec3(.3, .6, .1)) / .33, .35, 1.6);
-    c.rgb = c.a * (mode == 1 ? texture(other, vuv * cover.xy + cover.zw).rgb * (wet ? light : 1.) : hue * light); }
+    c.rgb = c.a * (mode == 1 ? mix(photo(vuv.xy), photo(vuv.xz), vf.w) * (wet ? light : 1.) : hue * light); }
   float t = smoothstep(far.x, far.y, vf.x), side = smoothstep(far.z * .2, far.z, vf.y);
-  if (side > 0.) c *= seed ? 1. - side : smoothstep(side * 1.2 - .2, side * 1.2, noise(vuv * vec2(textureSize(tex, 0)) / 7.));
+  if (side > 0.) c *= seed ? 1. - side : smoothstep(side * 1.2 - .2, side * 1.2, noise(vuv.xy * vec2(textureSize(tex, 0)) / 7.));
   if (seed) c *= 1. - t;
   else if (t > 0. && c.a > 0.) { float a = smoothstep(t * .92, t * .92 + .28, c.a) * c.a * (1. - t); c *= a / c.a; }
   o = c * clamp(vf.z, 0., 1.); }`;
-  const ROWS_UP = [0, .3, .45, .55, .65, .75, .84, .92, 1], ROWS_LOW = 30;
+  const ROWS_UP = [0, .3, .45, .55, .65, .75, .84, .92, 1], ROWS_LOW = 30, PARTS = [['p', 2], ['uv', 3], ['f', 4]], SIZE = 9;
 
   class Wall {
     /* wall: the element with the bands. reach: how far the layer goes below the wall, a share of its height. phone: the
@@ -167,7 +178,7 @@ void main(){ vec4 c = textureLod(tex, vuv, lod);
       if (!gl.getProgramParameter(pr, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(pr) || 'the layer has no program');
       gl.useProgram(pr); this.u = {}; for (const n of ['size', 'tex', 'other', 'mode', 'hue', 'far', 'cover', 'lod', 'seed', 'wet']) this.u[n] = gl.getUniformLocation(pr, n);
       gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer()); gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, gl.createBuffer());
-      for (const [name, at] of [['p', 0], ['uv', 8], ['f', 16]]) { const l = gl.getAttribLocation(pr, name); gl.enableVertexAttribArray(l); gl.vertexAttribPointer(l, name === 'f' ? 3 : 2, gl.FLOAT, false, 28, at); }
+      let at = 0; for (const [name, n] of PARTS) { const l = gl.getAttribLocation(pr, name); gl.enableVertexAttribArray(l); gl.vertexAttribPointer(l, n, gl.FLOAT, false, SIZE * 4, at * 4); at += n; }
       gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA); gl.uniform1i(this.u.tex, 0); gl.uniform1i(this.u.other, 1);
     }
     /* band: element; id: its product; flow: the motion; photo: the product photo of the site, for a product without a
@@ -257,20 +268,20 @@ void main(){ vec4 c = textureLod(tex, vuv, lod);
     /* the length of each drip now, px, and if any of them still moves */
     lengths(it, i, g, x, w, now) {
       let live = false;
-      const l = it.p.drips.map(([, , a, b, low], j) => {
-        const full = (low - edgeAt(it.p, (a + b) / 2)) * g.k;
+      const l = it.p.drips.map(([, , a, b], j) => {
         if (it.home[j]) {
-          const t = (now - this.t0) / 1000 - i * .22 - (j % 3) * .3, v = grow(t, .55 + full * .005);
+          const [full, flare, tip] = partsOf(it.p, j, g.k), drop = START * (flare + tip), t = (now - this.t0) / 1000 - i * .22 - (j % 3) * .3, v = grow(t, .55 + full * .005);
           if (v < 1) live = true;
-          return Math.max(2, full * v);
+          return drop + (full - drop) * v;
         }
         const near = Math.min(g.x0 + a * g.k - x, x + w - g.x0 - b * g.k);
         return clamp(near * .5, 1.5, 7 * this.z);
       });
       return [l, live];
     }
-    /* The mesh of 1 band between xa and xb. Returns the vertices, 7 numbers each: place on the page, place in the photo,
-       px below the heap, px past the band side, px of the screen above the end of the column. over: the grains go past
+    /* The mesh of 1 band between xa and xb. Returns the vertices, SIZE numbers each: place on the page; column and 2 rows
+       of the photo; px below the heap, px past the band side, px of the screen above the end of the column, share of the
+       second row. over: the grains go past
        the side step by step, from the lower edge of the wall down. */
     mesh(it, g, box, ls, xa, xb, over = false) {
       const { p } = it, { h, z } = this, { x, w, left, right } = box, rows = ROWS_UP.length + ROWS_LOW;
@@ -279,7 +290,7 @@ void main(){ vec4 c = textureLod(tex, vuv, lod);
       for (const v of p.drips) for (const s of [v[0], v[1]]) { const X = g.x0 + s * g.k; if (X > xa && X < xb) xs.push(X); }
       xs.sort((a, b) => a - b); const n = xs.length;
       const deep = p.drips.length ? Math.max(...p.drips.map((v) => v[4])) - Math.min(...p.edge) + 6 : 110 * z / g.k;
-      const way = Math.min(84 * z, .42 * w), r = Math.min(13 * z, w * .12), out = new Float32Array(n * rows * 7);
+      const way = Math.min(84 * z, .42 * w), r = Math.min(13 * z, w * .12), out = new Float32Array(n * rows * SIZE);
       const at = (X) => g.y0 + edgeAt(p, (X - g.x0) / g.k) * g.k;
       const byL = left == null ? 0 : h + left - at(x), byR = right == null ? 0 : h + right - at(x + w);
       let o = 0;
@@ -288,12 +299,11 @@ void main(){ vec4 c = textureLod(tex, vuv, lod);
         let move = 0;
         if (left != null) move += bend(dl, way, byL); if (right != null) move += bend(dr, way, byR);
         if (it.wet) { if (left != null) move -= corner(dl, r); if (right != null) move -= corner(dr, r); }
-        const past = Math.max(0, -dl, -dr), yb = g.y0 + base * g.k, [full, len] = dripAt(p, col, base, g.k, ls);
+        const past = Math.max(0, -dl, -dr), yb = g.y0 + base * g.k, drip = dripAt(p, col, base, g.k, ls);
         for (let q = 0; q < rows; q++) {
-          const up = q < ROWS_UP.length, s = up ? 0 : (q - ROWS_UP.length + 1) / ROWS_LOW * deep, S = up ? base * ROWS_UP[q] : base + s;
-          let y = up ? g.y0 + S * g.k : yb + hang(s * g.k, full, len);
-          const y0 = y; y += move * smooth(h * .4, h * .97, y);
-          out[o++] = X; out[o++] = y; out[o++] = col / p.w; out[o++] = S / p.h; out[o++] = up ? 0 : s * g.k; out[o++] = over ? past / Math.max(.05, smooth(h, h + 16 * z, y)) * 1.3 : past; out[o++] = it.wet ? (yb + len - y0) * this.d : 1;
+          const up = q < ROWS_UP.length, s = up ? 0 : (q - ROWS_UP.length + 1) / ROWS_LOW * deep * g.k, [one, two, mix] = drip ? run(s, drip) : [s, s, 0];
+          const y0 = up ? g.y0 + base * ROWS_UP[q] * g.k : yb + s, y = y0 + move * smooth(h * .4, h * .97, y0), row = (v) => (up ? base * ROWS_UP[q] : base + v / g.k) / p.h;
+          out.set([X, y, col / p.w, row(one), row(two), s, over ? past / Math.max(.05, smooth(h, h + 16 * z, y)) * 1.3 : past, drip ? (yb + drip.l - y0) * this.d : 1, mix], o); o += SIZE;
         }
       }
       return { v: out, n, rows };
@@ -411,5 +421,5 @@ void main(){ vec4 c = textureLod(tex, vuv, lod);
     stop() { this.run = false; }
   }
 
-  window.AAEWall = { Wall, Dust, PHOTOS, cutOf, edgeAt, hang, grow, place, focusOf, bend, corner };
+  window.AAEWall = { Wall, Dust, PHOTOS, START, SIZE, cutOf, edgeAt, heightOf, run, partsOf, grow, place, focusOf, bend, corner };
 })();
