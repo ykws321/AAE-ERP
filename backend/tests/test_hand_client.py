@@ -9,6 +9,7 @@ from django.utils import timezone
 
 from apps.accounts.models import Role
 from apps.audit.models import AuditLog
+from apps.catalog.models import Product
 from apps.clients import dedup
 from apps.clients.models import Client, ClientPair
 from apps.deals import funnels
@@ -39,6 +40,13 @@ def deal(client, owner, funnel="new_client"):
     return row
 
 
+def rhythm_of(client, owner):
+    today = timezone.localdate()
+    return Rhythm.objects.create(client=client, owner=owner, orders=2, last_order_on=today, days=3,
+                                 threshold_days=30, expected_on=today, ratio=1,
+                                 status="ok")  # fmt: skip
+
+
 def hand(http, client, to):
     return post_json(http, f"/api/v1/deals/clients/{client.pk}/hand", {"owner_id": to.pk})
 
@@ -51,9 +59,7 @@ def test_a_manager_hands_over_only_an_own_client_with_its_work(client, people):
     order = Order.objects.create(client=cafe, owner=dana, stage_at=timezone.now())
     other = Order.objects.create(client=Client.objects.create(name="Завод"), owner=dana,
                                  stage_at=timezone.now())  # fmt: skip
-    today = timezone.localdate()
-    Rhythm.objects.create(client=cafe, owner=dana, orders=2, last_order_on=today, days=3,
-                          threshold_days=30, expected_on=today, ratio=1, status="ok")  # fmt: skip
+    rhythm_of(cafe, dana)
 
     do_login(client, people["timur"].email)
     assert client.get(f"{URL}/{cafe.pk}").json()["mine"] is False
@@ -181,3 +187,35 @@ def test_a_handed_card_is_merged_by_the_head(client, people):
     assert hand(client, other, people["timur"]).status_code == 200
     other.refresh_from_db()
     assert dedup.needs_head(ClientPair(low=own, high=other)) is False
+
+
+@pytest.mark.django_db
+def test_the_work_handed_by_the_head_takes_the_client_with_it(client, people):
+    """РОП передал работу Даны Тимуру. Прошлый заказ вела Дана, но клиент уже не её."""
+    cafe = Client.objects.create(name="Кафе")
+    Order.objects.create(client=cafe, owner=people["dana"], stage="closed",
+                         stage_at=timezone.now())  # fmt: skip
+    rhythm_of(cafe, people["dana"])
+    do_login(client, people["head"].email)
+    work = f"/api/v1/deals/work/{people['dana'].pk}/transfer"
+    assert post_json(client, work, {"to_id": people["timur"].pk}).status_code == 200
+    do_login(client, people["dana"].email)
+    assert hand(client, cafe, people["asem"]).json() == {"error": "not_your_client"}
+    do_login(client, people["timur"].email)
+    assert client.get(f"{URL}/{cafe.pk}").json()["mine"] is True
+    # После передачи новый заказ завела Асем: чей клиент теперь, решает РОП.
+    Order.objects.create(client=cafe, owner=people["asem"], stage_at=timezone.now())
+    assert client.get(f"{URL}/{cafe.pk}").json()["mine"] is False
+
+
+@pytest.mark.django_db
+def test_a_colleague_who_promised_the_goods_keeps_the_client(client, people):
+    """Клиент ждёт товар у Асем, сделок и заказов нет. Черновик Даны не делает его своим."""
+    cafe = Client.objects.create(name="Кафе")
+    goods = Product.objects.create(onec_ref="p-1", name="Начинка вишня", unit="кг",
+                                   synced_at=timezone.now())  # fmt: skip
+    Waiting.objects.create(client=cafe, owner=people["asem"], product=goods, quantity=5,
+                           docs="with")  # fmt: skip
+    Order.objects.create(client=cafe, owner=people["dana"], stage_at=timezone.now())
+    do_login(client, people["dana"].email)
+    assert hand(client, cafe, people["timur"]).json() == {"error": "not_your_client"}
