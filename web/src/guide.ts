@@ -26,8 +26,10 @@ export const TARGETS: Record<string, string[]> = {
   account: [".rail .who", ".topbar-actions"],
   // У раздела с 1 представлением колонки или ряда нет: шаг показывает на сам раздел.
   views: [".view-list", ".view-chips", "main"],
-  button: ["main .head-actions .primary"],
-  chats: [".chat-list"],
+  // Цен из 1С ещё нет — нет и кнопки «Отправить клиенту»: шаг показывает на раздел.
+  button: ["main .head-actions .primary", "main"],
+  // Номеров у человека ещё нет — нет и списка: шаг показывает на раздел.
+  chats: [".chat-list", "main"],
   composer: [".composer"],
   tools: [".chat-tools", ".chat-tools-toggle"],
   person: [".chat .client-panel", ".chat-profile-toggle"],

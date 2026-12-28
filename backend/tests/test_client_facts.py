@@ -8,7 +8,7 @@ from django.db import connection
 from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 
-from apps.accounts.models import Role
+from apps.accounts.models import Role, RoleGrant
 from apps.channels.models import Channel, Dialog, Message
 from apps.clients import dedup
 from apps.clients.models import Client, ClientPair
@@ -204,9 +204,18 @@ def test_the_field_and_the_person_are_1_manager(make_user):
     assert asks(card(), card(owner=dana)) is False
 
 
+def lead_who_sets_managers(make_user):
+    """РОП дал руководителю группы право менять менеджера, а слияние оставил себе (T63)."""
+    RoleGrant.objects.create(
+        role=Role.TEAM_LEAD, kind=RoleGrant.Kind.ACTION, code="clients.manager", allowed=True
+    )
+    return make_user(email="dana@example.test", role=Role.TEAM_LEAD, first_name="Дана")
+
+
 def test_a_manager_does_not_erase_the_previous_manager(client, make_user):
-    """Менеджер вписал себя вместо коллеги: пара остаётся у РОП. Правка РОП — его решение."""
-    dana = make_user(email="dana@example.test", role=Role.MANAGER, first_name="Дана")
+    """Право менять менеджера дали руководителю группы: он вписал себя вместо коллеги, и пара
+    остаётся у РОП. Правка РОП — его решение."""
+    dana = lead_who_sets_managers(make_user)
     head = make_user(email="head@example.test", role=Role.SALES_HEAD, first_name="Рустам")
     own = Client.objects.create(name="Кафе")
     Order.objects.create(client=own, owner=dana, stage_at=timezone.now())
@@ -229,7 +238,7 @@ def test_a_manager_does_not_erase_the_previous_manager(client, make_user):
 
 def test_a_merge_keeps_the_mark_of_a_replaced_manager(client, make_user):
     """Убрать менеджера, слить с пустой карточкой, слить со своей: 3 шага не обходят РОП."""
-    dana = make_user(email="dana@example.test", role=Role.MANAGER, first_name="Дана")
+    dana = lead_who_sets_managers(make_user)
     alien = Client.objects.create(name="Завод", manager_name="Зульфира")
     names = ("Пусто", "Склад", "Кафе", "Кафе 2", "Кафе 3")
     blank, last, own, twin, third = (Client.objects.create(name=name) for name in names)
@@ -268,7 +277,7 @@ def test_the_edit_and_its_audit_row_are_written_together(client, make_user, monk
     """Журнал не записан — правки тоже нет: иначе след замены менеджера теряется."""
     from apps.clients import service
 
-    dana = make_user(email="dana@example.test", role=Role.MANAGER, first_name="Дана")
+    dana = lead_who_sets_managers(make_user)
     card = Client.objects.create(name="Завод", manager_name="Зульфира")
 
     def broken(*args, **kwargs):

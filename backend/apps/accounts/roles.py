@@ -312,6 +312,8 @@ ACTIONS: dict[str, set[str]] = {
     },
     # Пару с 2 разными менеджерами и новый поиск решает руководитель.
     "clients.merge": {Role.SALES_HEAD, Role.DIRECTOR, Role.PLATFORM_OWNER},
+    # Менеджер у чужого клиента (T63, D-373). Своего клиента менеджер передаёт сам.
+    "clients.manager": {Role.SALES_HEAD, Role.DIRECTOR, Role.PLATFORM_OWNER},
     # Поиск компаний (S78, D-139): критерии, файл 2ГИС и «Не подходит» — РОП.
     "prospects.manage": {Role.SALES_HEAD, Role.DIRECTOR, Role.PLATFORM_OWNER},
     # Первое касание найденной компании пишет отдел продаж в лимит своего номера.

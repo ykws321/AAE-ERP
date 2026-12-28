@@ -161,7 +161,11 @@ test.each([
   const { default: ClientForm } = await import("./sections/ClientForm");
   const client = { id: 3, name: "Проба", manager_name: name, owner_name: "Дана", contacts: [] };
   await show(
-    createElement(ClientForm, { client: client as unknown as Client, onClose: () => undefined }),
+    createElement(ClientForm, {
+      me: { actions: ["clients.manager"] } as unknown as Me,
+      client: client as unknown as Client,
+      onClose: () => undefined,
+    }),
   );
   expect(seen(t.clients.card.manager)).toBe(true);
   expect(seen(t.clients.form.managerNow("Дана"))).toBe(said);
@@ -170,7 +174,13 @@ test.each([
 // На телефоне БИН набирают на цифровой клавиатуре, сайт — на клавиатуре с точкой и «/».
 test("карточка клиента: клавиатура телефона под поле", async () => {
   const { default: ClientForm } = await import("./sections/ClientForm");
-  await show(createElement(ClientForm, { client: null, onClose: () => undefined }));
+  await show(
+    createElement(ClientForm, {
+      me: { actions: ["clients.manager"] } as unknown as Me,
+      client: null,
+      onClose: () => undefined,
+    }),
+  );
   const mode = (label: string) =>
     [...document.querySelectorAll("label")]
       .find((row) => row.textContent!.startsWith(label))!

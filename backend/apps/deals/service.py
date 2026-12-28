@@ -21,6 +21,7 @@ from django.db.models import (
 from django.db.models.functions import Concat
 from django.utils import timezone
 
+from apps.accounts import service as accounts
 from apps.accounts.models import Role
 from apps.accounts.permissions import has_action
 from apps.audit.service import history, named, record
@@ -1307,6 +1308,53 @@ def transfer_work(
         row.delete()
     return {**moved, "closed": len(channels.closed_chats(target, set(buyers))),
             "handover": row.pk}  # fmt: skip
+
+
+def hand_client(user, client_id: int, to_id: int, *, request=None) -> dict:
+    """Клиент — другому менеджеру (T63, D-373): имя в карточке, открытые сделки с задачами, ритм,
+    заказы, лист ожидания и образцы. Чужого клиента отдаёт РОП, своего — сам менеджер; работу
+    коллег с этим клиентом менеджер не трогает.
+
+    Менять только имя мало: сделку и заказ видит их сотрудник, и новый менеджер их не нашёл бы."""
+    # Эти модули зовут сделки: импорт при вызове.
+    from apps.channels import service as channels
+    from apps.demand import service as demand
+    from apps.orders import service as orders
+    from apps.samples import service as samples
+
+    head = has_action(user, "clients.manager")
+    with transaction.atomic():
+        client = clients.lock_client(client_id)
+        if not head and not clients.led_by(client, user):
+            raise ApiProblem(403, "not_your_client")
+        (target,) = _takers([to_id])
+        if clients.led_by(client, target):
+            raise ApiProblem(422, "same_owner")
+        mark = clients.set_manager(client, accounts.person_name(target), actor=user)
+        deals = Deal.objects.filter(client_id=client_id, result=Deal.Result.OPEN)
+        rhythms = Rhythm.objects.filter(client_id=client_id)
+        if not head:
+            deals, rhythms = deals.filter(owner=user), rhythms.filter(owner=user)
+        moving = deals.exclude(owner=target) | deals.filter(owner=None)
+        before = dict(moving.select_for_update().values_list("pk", "owner_id"))
+        tasks = Task.objects.filter(state=Task.State.OPEN, deal_id__in=before)
+        moved = {
+            "deals": len(before),
+            "tasks": tasks.exclude(assignee=target).update(assignee=target),
+            "rhythm": rhythms.exclude(owner=target).update(owner=target, handed_at=timezone.now()),
+        }
+        Deal.objects.filter(pk__in=before).update(owner=target)
+        holders = accounts.staff_ids() - {target.pk} if head else {user.pk}
+        ours = Q(client_id=client_id)
+        for kind, module in (("orders", orders), ("waiting", demand), ("samples", samples)):
+            moved[kind] = sum(len(module.transfer_open(one, target.pk, ours)) for one in holders)
+        for deal in Deal.objects.filter(pk__in=before):
+            record("deals.reassigned", actor=user, request=request, obj=deal,
+                   data={"from": before[deal.pk], "to": target.pk})  # fmt: skip
+        record("clients.handed", actor=user, request=request, obj=client,
+               data={"to": target.pk, **moved, **mark})  # fmt: skip
+    return {**moved, "to": accounts.person_name(target),
+            "closed": len(channels.closed_chats(target, {client_id}))}  # fmt: skip
 
 
 def spread(user, to_ids: list[int], *, request=None) -> dict:

@@ -279,7 +279,8 @@ test("«Рынок» говорит, почему клиент без сегме
 
 test("форма клиента подсказывает город и деятельность теми же словами", async () => {
   await act(async () => {
-    root.render(createElement(ClientForm, { client: null, onClose: () => undefined }));
+    const me = { actions: ["clients.manager"] } as unknown as Me;
+    root.render(createElement(ClientForm, { me, client: null, onClose: () => undefined }));
   });
   const words = (label: string) => {
     const field = [...document.querySelectorAll("label")]

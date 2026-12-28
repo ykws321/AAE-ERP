@@ -293,6 +293,7 @@ def test_head_answers_same_and_different(client, head):
         "clients.act",
         "clients.edit",
         "clients.import",
+        "clients.manager",
         "clients.merge",
         "clients.pairs",
         "deals.all",

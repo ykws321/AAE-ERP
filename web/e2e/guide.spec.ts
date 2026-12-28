@@ -22,6 +22,9 @@ async function login(page: Page, role: string) {
 }
 
 async function again(page: Page) {
+  // Прошлая проба упала на полпути: обучение открыто само и закрывает экран.
+  const pause = card(page).getByRole("button", { name: t.guide.pause });
+  if (await pause.count()) await pause.click();
   const bar = (page.viewportSize()?.width ?? 1440) < 861 ? ".topbar-actions" : ".rail .who";
   await page.locator(`${bar} button`).click();
   await page.getByRole("button", { name: t.shell.myProfile }).click();
