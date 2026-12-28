@@ -17,7 +17,7 @@ function page({ card = null, log = [], errors = null, worker, timers = [], open 
   const band = () => { const tex = el(); return Object.assign(el(), { tex, querySelector: () => tex }); };
   return { ...window.AAEWall, wall, band, listeners };
 }
-const { PHOTOS, edgeAt, hang, grow, place } = page();
+const { PHOTOS, SIZE, edgeAt, run, heightOf, partsOf, grow, place } = page();
 const WET = ["rasp", "apple"], ORDER = ["rasp", "cocoa", "apple", "paprika", "poppy"];
 /* a band from a phone of 320 px to a wide screen, and the heights of the wall that go with it */
 const SIZES = [[320, 282], [360, 326], [390, 371], [768, 451], [1280, 282], [1536, 321], [1920, 418], [2560, 572]];
@@ -37,7 +37,7 @@ function stand(w, h, { ids = ORDER, open = -1, grown = 1, by = 1.4 } = {}) {
   return { v, plan, h, z };
 }
 /* the lower edge of the mass in a mesh, [x, y] per column: the last row above the grains and drips */
-const lip = (m) => Array.from({ length: m.n }, (_, c) => { const o = (c * m.rows + 8) * 7; return [m.v[o], m.v[o + 1]]; });
+const lip = (m) => Array.from({ length: m.n }, (_, c) => { const o = (c * m.rows + 8) * SIZE; return [m.v[o], m.v[o + 1]]; });
 
 test("no gap under the pointer: at every width the lower side of the wall is the same row of the photo, and the photo covers the band", () => {
   for (const id of ORDER) for (const [W, h] of SIZES) for (const by of [.7, 1, 1.4, 1.9]) for (const f of [0, .3, .5, 1]) {
@@ -81,14 +81,48 @@ test("a heap keeps its grains: its photo bends by less than 1 px a px, so no gra
   }
 });
 
-test("a drip runs out as itself: whole at the end it is the still, its tip never jumps, its neck is never torn", () => {
-  for (const s of [0, 10, 55, 80, 99]) assert.equal(hang(s, 80, 80), s, "at full length the still is as the camera saw it");
-  for (let l = 0; l <= 80; l += .5) {
-    near(hang(80, 80, l), l, 1e-9, "the tip hangs at the length of the drip");
-    let last = 0;
-    for (let s = 0; s <= 90; s += .5) { const y = hang(s, 80, l); assert.ok(y >= last - 1e-9 && y - last < 1.01, `row ${s} at length ${l}`); last = y; }
-    for (let s = 1; s <= 80; s++) assert.ok(Math.abs(hang(s, 80, l) - hang(s, 80, Math.min(80, l + .5))) < 1.3, `row ${s} moves softly at length ${l}`);
+/* a drip of the still at a length, as run() takes it */
+const drop = (id, j, k, l) => { const [full, flare, tip] = partsOf(PHOTOS[id], j, k); return { full, flare, tip, l, g: heightOf(l, flare, tip) }; };
+
+test("a drip is a round drop from the first frame: the owner, 28.12, saw it pressed flat and cut off at the start", () => {
+  for (const [W, h] of SIZES) {
+    const { v } = stand(W, h); v.t0 = Infinity; /* the page is shown, the drips have not started */
+    v.items.forEach((it, i) => {
+      if (!it.wet) return;
+      const x = W / 5 * i, g = place(it.p, it.focus, x, W / 5, h), [ls, live] = v.lengths(it, i, g, x, W / 5, 1e9);
+      assert.equal(live, true);
+      it.p.drips.forEach(([, , a, b], j) => {
+        if (!it.home[j]) return;
+        assert.ok(ls[j] > .3 * (b - a) * g.k, `${W}: a drop ${((b - a) * g.k).toFixed()} px wide is ${ls[j].toFixed()} px high`);
+        const d = drop(ORDER[i], j, g.k, ls[j]);
+        for (let y = 1; y < d.l; y += .5) { const [one, two] = run(y, d), [one0, two0] = run(y - .5, d); assert.ok(one - one0 < .65 && two - two0 < .65, `${W}: the photo is pressed at ${y} of ${d.l} px: ${one - one0}, ${two - two0}, ${JSON.stringify(d)}`); }
+      });
+    });
   }
+});
+
+test("a drip runs out as itself: whole at the end it is the still, its tip goes down as it is, the change is in the neck", () => {
+  for (const id of WET) PHOTOS[id].drips.forEach((_, j) => {
+    const [full, flare, tip] = partsOf(PHOTOS[id], j, 1), from = .8 * (flare + tip);
+    assert.ok(full >= 1.2 * (flare + tip), `${id} ${j}: a neck between the flare and the tip`);
+    for (const y of [0, 10, 55, 80]) assert.equal(run(y, drop(id, j, 1, full))[0], y, "at full length the still is as the camera saw it");
+    let last = null;
+    for (let l = from; l < full; l += .5) {
+      const d = drop(id, j, 1, l), rows = [];
+      near(run(l - 1e-9, d)[1], full, 1e-6, "the tip hangs at the length of the drip"); assert.equal(run(l - 1e-9, d)[2], 1);
+      for (let y = 0; y <= full; y += 2) {
+        const [one, two, mix] = run(y, d); rows.push([one, two, mix]);
+        if (mix > 0 && mix < 1) for (const row of [one, two]) assert.ok(row >= flare - .31 * tip && row <= full - .69 * tip, `${id} ${j}: at ${l} px the parts meet at ${row.toFixed()} of ${full}`);
+      }
+      if (last) rows.forEach(([one, two, mix], n) => {
+        if (n * 2 >= l - 1) return; /* below the drip there is nothing */
+        const [one0, two0, mix0] = last[n], far = (a, b, seen) => seen * Math.abs(a - b);
+        assert.ok(far(one, one0, 1 - mix) < .7 && far(two, two0, mix) < .8 && Math.abs(mix - mix0) < .12, `${id} ${j}: row ${n * 2} at length ${l} jumps: ${[one, one0, two, two0, mix, mix0].map((q) => q.toFixed(2))}`);
+      });
+      last = rows;
+    }
+  });
+  let was = 0; for (let l = 0; l < 200; l += .5) { const g = heightOf(l, 40, 60); assert.ok(g >= was && g - was <= .0051 && g <= Math.min(1, l / 100) + 1e-9); was = g; } assert.equal(was, 1);
 });
 
 test("a drip starts and ends without a jolt, in every frame it goes only down", () => {
@@ -239,7 +273,7 @@ test("the drips of another photo take the light of the lip, else they lie flat",
   const gl = new Proxy({}, { get: (t, k) => k === "uniform1i" ? (name, value) => { sent[name] = value; } : () => {} });
   Object.assign(v, { gl, d: 1, z: 1, u: { wet: "wet", seed: "seed", mode: "mode" } });
   for (const wet of [true, false]) { v.paint({ p: PHOTOS.apple, wet, seed: false, mode: 1, tex: {}, other: { w: 2, h: 3 } }, 1, { v: [], n: 2, rows: 2 }); assert.equal(sent.wet, +wet); }
-  assert.match(read("shared/wall.js"), /mode == 1 \? texture\(other, [^)]*\)\.rgb \* \(wet \? light : 1\.\) : hue \* light/);
+  assert.match(read("shared/wall.js"), /mode == 1 \? mix\(photo\(vuv\.xy\), photo\(vuv\.xz\), vf\.w\) \* \(wet \? light : 1\.\) : hue \* light/);
 });
 
 test("a phone loads only the part of a photo it shows, and shows the same picture", () => {
@@ -259,7 +293,7 @@ test("a phone loads only the part of a photo it shows, and shows the same pictur
     const whole = PHOTOS[id], cut = cutOf(whole), [a] = whole.cut;
     assert.equal(cut.src, whole.src.replace(".webp", "-m.webp"));
     for (let x = 8; x < cut.w - 8; x += 9) near(edgeAt(cut, x), edgeAt(whole, a + x), 4, `${id}: the edge at ${x}`);
-    for (const [l, r, , , low] of cut.drips) assert.ok(whole.drips.some((d) => d[0] === l + a && d[1] === r + a && d[4] === low), `${id}: a drip of the whole photo`);
+    for (const [l, r, x, y, ...rows] of cut.drips) assert.ok(whole.drips.some((d) => [l + a, r + a, x + a, y + a, ...rows].join() === d.join()), `${id}: a drip of the whole photo`);
   }
   const js = read("palette/palette.js"); assert.match(js, /new AAEWall\.Wall\(wallEl, \{ reduce, reach, phone: innerWidth <= 560 \}\)/);
   const q = page(), wall = new q.Wall(q.wall, { phone: true }), it = wall.add(q.band(), "poppy"); assert.match(it.p.src, /poppy-m\.webp$/); assert.equal(it.seed, true);

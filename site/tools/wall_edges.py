@@ -8,8 +8,9 @@ for the wet ones, tools/key_heap.py for the dry ones). Prints one line per photo
 
   row    the row that lies on the lower edge of the bands: the photo is solid down to it
   edge   the lower edge of the solid product, 128 columns; in a wet photo without its drips
-  drips  [left, right, core left, core right, lowest row] of each drip; left and right take in
-         the flare of its neck
+  drips  [left, right, core left, core right, lowest row, neck from, neck to] of each drip; left
+         and right take in the flare of its neck; the neck is where its sides run straight down,
+         between the flare and the round tip
   tones  colours of the product near the edge: the falling grains take them
 """
 
@@ -64,6 +65,20 @@ def drips_of(edge: np.ndarray) -> tuple[np.ndarray, list]:
     return lip, found
 
 
+def neck_of(alpha: np.ndarray, base: float, drip: list) -> list[int]:
+    """The longest run of rows where the width of a drip stays within 8%: its sides run down there,
+    and there it may be made shorter unseen."""
+    left, right, low, top = drip[0], drip[1], drip[4], int(base)
+    wide = (alpha[top:low, left:right] > 128).sum(1)
+    best, i = (0, 0), 0
+    for j in range(len(wide)):
+        while np.ptp(wide[i : j + 1]) > 0.08 * wide[i : j + 1].max():
+            i += 1
+        if j - i > best[1] - best[0]:
+            best = (i, j)
+    return [top + best[0], top + best[1]]
+
+
 def tones_of(photo: np.ndarray, edge: np.ndarray) -> list[str]:
     low = int(edge.min())
     part = photo[low - 90 : low - 10, :, :3].reshape(-1, 3)
@@ -79,6 +94,8 @@ def main(names: list[str]) -> None:
         edge = solid_edge(photo[..., 3], 6)
         if Path(name).parent.name == "flow":  # wet
             lip, drips = drips_of(edge)
+            for v in drips:
+                v += neck_of(photo[..., 3], lip[(v[2] + v[3]) // 2], v)
         else:  # a heap has bumps, not drips
             lip, drips = ndimage.gaussian_filter1d(edge, 14, mode="nearest"), []
         at = np.clip(((np.arange(COLUMNS) + 0.5) * width / COLUMNS).astype(int), 0, width - 1)
