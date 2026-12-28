@@ -8953,3 +8953,18 @@ select:not([multiple]):not([size]) {
     break-inside: avoid;
   }
 }
+/* Страница «Как подключить Instagram» (T104): пример переписки теми же пузырями, что в диалоге. */
+.help-chat {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+  background: var(--surface-2);
+  border-radius: var(--r-l);
+}
+.help-list {
+  display: grid;
+  gap: 6px;
+  padding-left: 20px;
+  margin: 0;
+}

@@ -408,6 +408,7 @@ export default function Clients({ me }: { me: Me }) {
       )}
       {creating && (
         <ClientForm
+          me={me}
           client={null}
           onClose={(saved) => {
             setCreating(false);
@@ -421,6 +422,7 @@ export default function Clients({ me }: { me: Me }) {
       )}
       {buyers && (
         <Buyers
+          me={me}
           onClose={(changed) => {
             setBuyers(false);
             if (changed) {

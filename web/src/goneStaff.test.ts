@@ -192,6 +192,7 @@ const FRESH: Record<string, number> = {
   "BonusGrids.tsx": 1,
   "Claims.tsx": 2,
   "FreeLeads.tsx": 1,
+  "HandWindow.tsx": 1,
   "LeadForm.tsx": 1,
   "Numbers.tsx": 1,
   "OrderWindow.tsx": 1,

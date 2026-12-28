@@ -123,6 +123,7 @@ export default function Profile(props: {
   onClose: () => void;
   onEmail: (email: string) => void;
   onMe: (me: Me) => void;
+  onGuide: () => void;
 }) {
   const [current, setCurrent] = useState("");
   const [next, setNext] = useState("");
@@ -185,6 +186,13 @@ export default function Profile(props: {
         {!KEEPERS.includes(props.me.role) && <small>{t.profile.nameHint}</small>}
       </div>
       <ThemePart />
+      <section className="form">
+        <h3>{t.guide.title}</h3>
+        <p className="form-hint">{t.guide.hint}</p>
+        <button className="ghost compact" type="button" onClick={props.onGuide}>
+          {t.guide.again}
+        </button>
+      </section>
       {!props.me.viewed && props.me.actions.includes("chat.work") && (
         <AlertsPart who={props.me.id} />
       )}

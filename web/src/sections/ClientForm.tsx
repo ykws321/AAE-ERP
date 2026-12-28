@@ -2,11 +2,12 @@ import { useEffect, useId, useState } from "react";
 import type { FormEvent } from "react";
 import { Plus, X } from "lucide-react";
 import { ApiError, getJson, postJson } from "../api";
+import type { Me } from "../api";
 import { nameText } from "../dialogName";
 import { problemText } from "../hooks";
 import { t } from "../strings";
 import type { Client, ClientPage, UnfilledPage } from "../types";
-import { DAY_LAST, today } from "../format";
+import { DAY_LAST, fullName, today } from "../format";
 import { ErrorLine, Modal, TextField, WordList } from "../ui";
 
 const STATUSES = ["", "in_progress", "waiting", "active", "refused"];
@@ -73,12 +74,18 @@ async function holder(own: Client | null, code: string, bin: string, phones: Pho
 
 // Форма новой карточки и правки карточки. Правка шлёт только изменённые поля.
 export default function ClientForm(props: {
+  me: Me;
   client: Client | null;
   // Новая карточка из записи 1С: название и БИН уже в полях (T72).
   draft?: Partial<Values>;
   onClose: (saved: Client | null) => void;
 }) {
-  const { client } = props;
+  const { client, me } = props;
+  // Менеджера у клиента ставит РОП. Остальные видят, кто его ведёт; новую карточку ведёт автор.
+  const heads = me.actions.includes("clients.manager");
+  const leads = client
+    ? client.manager_name || (client.owner_name ?? "")
+    : fullName(me) || me.email;
   const form = t.clients.form;
   const card = t.clients.card;
   const [values, setValues] = useState(() => valuesOf(client, props.draft));
@@ -241,12 +248,20 @@ export default function ClientForm(props: {
             onChange={set("activity")}
             list={activities}
           />
+          {/* Менеджера ставит РОП (T63): у остальных поле показывает, кто ведёт клиента. */}
           <TextField
             label={card.manager}
-            value={values.manager_name}
+            value={heads ? values.manager_name : leads}
+            disabled={!heads}
             onChange={set("manager_name")}
             hint={
-              client?.owner_name && !values.manager_name ? form.managerNow(client.owner_name) : ""
+              !heads
+                ? client
+                  ? t.clients.hand.locked
+                  : t.clients.hand.own
+                : client?.owner_name && !values.manager_name
+                  ? form.managerNow(client.owner_name)
+                  : ""
             }
           />
         </div>

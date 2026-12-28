@@ -27,6 +27,7 @@ import type { Fault, Note } from "../ui";
 import { Sessions } from "./Sessions";
 import { TransferWindow } from "./TransferWindow";
 import { ViewStart } from "./Views";
+import { guideState } from "../guide";
 
 type Person = {
   id: number;
@@ -37,6 +38,8 @@ type Person = {
   is_active: boolean;
   last_login: string | null;
   totp_on: string | null;
+  // Обучение при первом входе (T103): «done», «skipped», шаг или пусто.
+  guide?: string;
 };
 type People = { total: number; roles: string[]; me: number; items: Person[] };
 
@@ -139,6 +142,9 @@ function Staff() {
               </span>
               <span className="cell-date num">
                 {formatDate(person.last_login) || <i>{t.access.never}</i>}
+                {person.last_login && person.guide !== undefined && (
+                  <small className="muted">{guideState(person.guide)}</small>
+                )}
               </span>
             </button>
           ))}

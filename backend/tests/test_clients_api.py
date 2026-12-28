@@ -116,6 +116,7 @@ def test_me_lists_the_import_action_for_the_sales_head(client, head):
         "clients.act",
         "clients.edit",
         "clients.import",
+        "clients.manager",
         "clients.merge",
         "clients.pairs",
         "deals.all",

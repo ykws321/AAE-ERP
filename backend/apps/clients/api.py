@@ -70,6 +70,8 @@ class ClientOut(Schema):
     lead: bool = False
     # Дни без заказа и порог: только в списке «Под риском» (T62).
     rhythm: RhythmDays | None = None
+    # Клиент этого человека: он может передать его другому (T63). Только в карточке, не в списке.
+    mine: bool = False
 
 
 class ClientPage(Schema):
@@ -133,7 +135,8 @@ def _facts(user, rows) -> dict:
 
 def _client(user, client, facts: dict | None = None, rhythm: dict | None = None) -> dict:
     """facts — данные всей страницы списка (_facts). Без них карточка узнаёт сама."""
-    skip = ("contacts", "lead", "rhythm", "owner_name", "last_contact_on")
+    skip = ("contacts", "lead", "rhythm", "owner_name", "last_contact_on", "mine")
+    mine = facts is None and service.led_by(client, user)
     facts = facts or _facts(user, [client])
     talk = facts["talks"].get(client.id)
     days = [day for day in (client.last_contact_on, talk and timezone.localdate(talk)) if day]
@@ -143,6 +146,7 @@ def _client(user, client, facts: dict | None = None, rhythm: dict | None = None)
         "lead": client.id in facts["leads"],
         "rhythm": rhythm,
         "owner_name": facts["owners"].get(client.id, ""),
+        "mine": mine,
         "last_contact_on": max(days, default=None),
     }
 
@@ -525,6 +529,9 @@ class MergeOut(Schema):
 def create_client(request, body: ClientIn):
     """Новая карточка клиента. Название обязательно."""
     data = body.dict(exclude_unset=True)
+    if not has_action(request.user, "clients.manager"):
+        # Новую карточку ведёт тот, кто её завёл. Другого менеджера ставит РОП (T63, D-373).
+        data["manager_name"] = person_name(request.user)
     made = service.create_client(data, actor=request.user, request=request)
     ledger.follow_bin(made.pk, made.bin)
     return _client(request.user, made)

@@ -9,6 +9,7 @@ import os
 from django.conf import settings
 
 from apps.accounts.models import Role, User
+from apps.accounts.service import GUIDE_CHAPTERS
 
 if settings.APP_ENV == "prod":
     raise SystemExit("e2e_users: среда prod, пользователи пробы не создаются")
@@ -21,6 +22,8 @@ for role in Role:
     user = User.objects.filter(email=email).first() or User(email=email)
     user.role, user.is_active, user.first_name = role.value, True, f"Проба {role.label}"
     user.totp_token, user.totp_pending, user.totp_on, user.totp_step = "", "", None, 0
+    # Обучение первого входа (T103) закрыло бы экран: его проходит своя проба, guide.spec.ts.
+    user.guide = {chapter: "done" for chapter in GUIDE_CHAPTERS}
     user.set_password(password)
     user.save()
     print("e2e:", email, role.value)

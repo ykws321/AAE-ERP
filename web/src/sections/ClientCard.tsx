@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
-import { Pencil, Plus, X } from "lucide-react";
+import { ArrowRightLeft, Pencil, Plus, X } from "lucide-react";
 import { getJson, postJson } from "../api";
 import type { Me } from "../api";
 import { DOT, formatDate, formatStamp } from "../format";
@@ -11,6 +11,8 @@ import { canWrite } from "../rights";
 import { t } from "../strings";
 import type { Client, Deal, Merge } from "../types";
 import { afterMove, problemText, useAgain } from "../hooks";
+import { useGuide } from "../guide";
+import { HandWindow } from "./HandWindow";
 import { cardName, freshFacts, nameText } from "../dialogName";
 import { ErrorLine, Modal, NoteLine, Reading } from "../ui";
 import type { Note } from "../ui";
@@ -56,9 +58,11 @@ export default function ClientCard(props: {
   onClose: () => void;
 }) {
   const { client: given, onClose } = props;
+  useGuide("client", given !== null && props.frame !== "panel");
   // Написать клиенту может тот, кто ведёт диалоги.
   const writes = canWrite(props.me);
   const [editing, setEditing] = useState(false);
+  const [handing, setHanding] = useState(false);
   const [merges, setMerges] = useState<Merge[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -249,8 +253,18 @@ export default function ClientCard(props: {
           if (created) setDealOpen(created.id);
         }}
       />
+    ) : handing ? (
+      <HandWindow
+        client={client}
+        onClose={(saved) => {
+          setHanding(false);
+          setTurn((value) => value + 1);
+          if (saved) props.onChange(saved);
+        }}
+      />
     ) : editing ? (
       <ClientForm
+        me={props.me}
         client={client}
         onClose={(saved) => {
           setEditing(false);
@@ -311,6 +325,15 @@ export default function ClientCard(props: {
             </div>
           ))}
         </dl>
+      )}
+      {/* Своего клиента отдаёт менеджер, любого — РОП (T63, D-373). */}
+      {canDeal && (client.mine || props.me.actions.includes("clients.manager")) && (
+        <p className="card-part">
+          <button className="link with-icon" type="button" onClick={() => setHanding(true)}>
+            <ArrowRightLeft aria-hidden="true" />
+            {t.clients.hand.open}
+          </button>
+        </p>
       )}
       {client.note && (
         <section className="card-part">

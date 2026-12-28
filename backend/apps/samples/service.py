@@ -52,6 +52,12 @@ def open_of(owner_id: int):
     )
 
 
+def client_people(client_ids) -> list[tuple[int, int]]:
+    """Кто вёл записи этих клиентов: пары (клиент, сотрудник) без повторов (T63)."""
+    rows = SampleRequest.objects.filter(client_id__in=list(client_ids)).exclude(owner=None)
+    return list(rows.order_by().values_list("client_id", "owner_id").distinct())
+
+
 def transfer_open(owner_id: int, to_id: int, only=None) -> list[int]:
     """Передача работы: выдачу и отзыв ведёт новый сотрудник. Номера заявок.
     only — условие, что вернуть: остальное человек вёл сам (D-302)."""

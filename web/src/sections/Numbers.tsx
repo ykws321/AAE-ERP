@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import type { FormEvent } from "react";
 import {
   AtSign,
+  CircleHelp,
   Mail,
   Pause,
   Pencil,
@@ -26,6 +27,7 @@ import { ActionMenu, Empty, ErrorLine, FaultLine, HeadAction, Modal, TextField }
 import type { Fault } from "../ui";
 import { useStudies } from "../study";
 import StudyLine from "./StudyLine";
+import InstagramHelp from "./InstagramHelp";
 
 const API = "/api/v1/chat/channels";
 // QR-код живёт 20–60 секунд: окно просит новую картинку и состояние номера через эти паузы.
@@ -610,6 +612,7 @@ export default function Numbers(props: {
   const [editing, setEditing] = useState<ChatChannel | "whatsapp" | "email" | "instagram" | null>(
     null,
   );
+  const [help, setHelp] = useState(false);
   const [qr, setQr] = useState<ChatChannel | null>(null);
   const [pausing, setPausing] = useState<ChatChannel | null>(null);
   const canResume = props.me.actions.includes("chat.resume");
@@ -671,6 +674,7 @@ export default function Numbers(props: {
             items={[
               { label: t.chat.addMailbox, icon: Mail, onPick: () => setEditing("email") },
               { label: t.chat.addInstagram, icon: AtSign, onPick: () => setEditing("instagram") },
+              { label: t.chat.instagramHelp.open, icon: CircleHelp, onPick: () => setHelp(true) },
             ]}
           />
           <button className="primary compact" type="button" onClick={() => setEditing("whatsapp")}>
@@ -847,6 +851,15 @@ export default function Numbers(props: {
           onClose={(saved) => {
             setEditing(null);
             if (saved) onChange();
+          }}
+        />
+      )}
+      {help && (
+        <InstagramHelp
+          onClose={() => setHelp(false)}
+          onAdd={() => {
+            setHelp(false);
+            setEditing("instagram");
           }}
         />
       )}

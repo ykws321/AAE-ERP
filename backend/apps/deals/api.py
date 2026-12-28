@@ -634,6 +634,25 @@ def transfer_work(request, owner_id: int, body: TransferIn):
     )  # fmt: skip
 
 
+class HandedOut(Schema):
+    to: str
+    deals: int
+    tasks: int
+    rhythm: int
+    orders: int
+    waiting: int
+    samples: int
+    closed: int  # 1 — новый менеджер не видит переписку с клиентом
+
+
+@router.post("/clients/{client_id}/hand", response=HandedOut)
+@require_section("clients")
+@require_action("deals.work")
+def hand_client(request, client_id: int, body: OwnerIn):
+    """Клиент — другому менеджеру (T63): своего отдаёт менеджер, любого — РОП."""
+    return service.hand_client(request.user, client_id, body.owner_id, request=request)
+
+
 @router.post("/free/spread", response=SpreadOut)
 @require_section("clients")
 @require_action("deals.all")

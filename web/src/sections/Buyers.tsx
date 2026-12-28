@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { getJson, postJson } from "../api";
+import type { Me } from "../api";
 import { DOT, formatDate } from "../format";
 import { refusal, useLeft, useList } from "../hooks";
 import { nameText } from "../dialogName";
@@ -17,7 +18,8 @@ const b = t.buyers;
 
 // Покупатели 1С без карточки CRM (T72). Человек отвечает: чья это карточка, или карточка не нужна.
 // Без связи CRM не видит прошлых покупок клиента и считает его новым.
-export default function Buyers({ onClose }: { onClose: (changed: boolean) => void }) {
+export default function Buyers(props: { me: Me; onClose: (changed: boolean) => void }) {
+  const { me, onClose } = props;
   const list = useList<Buyer, BuyerPage>(
     (offset) => getJson<BuyerPage>(BUYERS, { offset, limit: 20 }),
     "open",
@@ -176,6 +178,7 @@ export default function Buyers({ onClose }: { onClose: (changed: boolean) => voi
       )}
       {creating && (
         <ClientForm
+          me={me}
           client={null}
           draft={{ name: creating.name, bin: creating.bin, status: "active" }}
           onClose={(saved) => {

@@ -1036,6 +1036,8 @@ export function TextField(props: {
   min?: string;
   max?: string;
   hint?: string;
+  // Значение видно, а менять его этому сотруднику нельзя: почему — говорит hint.
+  disabled?: boolean;
   // Имя списка подсказок WordList.
   list?: string;
 }) {
@@ -1044,6 +1046,7 @@ export function TextField(props: {
       {props.label}
       <input
         type={props.type ?? "text"}
+        disabled={props.disabled}
         list={props.list}
         min={props.min}
         max={props.max}

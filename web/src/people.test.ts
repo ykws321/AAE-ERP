@@ -229,11 +229,13 @@ test("копия заказа уходит выбранному человеку
   ]);
 });
 
+const head = { actions: ["clients.manager"] } as unknown as Me;
+
 test("основной телефон меняют 1 нажатием, а не набором заново", async () => {
   const contacts = [boss, book].map((row) => ({ ...row, kind: "mobile" }));
   const client = { id: 3, name: "Кафе", contacts } as unknown as Client;
   await act(async () =>
-    root.render(createElement(ClientForm, { client, onClose: () => undefined })),
+    root.render(createElement(ClientForm, { me: head, client, onClose: () => undefined })),
   );
   expect(text()).toContain(t.clients.form.mainHint.replaceAll("\u00a0", " "));
   await press(t.clients.form.makeMain);
@@ -260,7 +262,7 @@ test("карточка обновилась за открытой формой: 
   const client = { id: 3, name: "Кафе", city: "Алматы", note: "", contacts } as unknown as Client;
   const show = (card: Client) =>
     act(async () =>
-      root.render(createElement(ClientForm, { client: card, onClose: () => undefined })),
+      root.render(createElement(ClientForm, { me: head, client: card, onClose: () => undefined })),
     );
   await show(client);
   await show({ ...client, city: "Астана", contacts: [...contacts, book] } as unknown as Client);
@@ -280,7 +282,7 @@ test("занятый телефон и БИН: форма называет кл�
   const own = { id: 3, name: "Кафе", bin: "", contacts } as unknown as Client;
   const other = { id: 9, name: "Пекарня", bin: "123456789012", contacts: [book] };
   await act(async () =>
-    root.render(createElement(ClientForm, { client: own, onClose: () => undefined })),
+    root.render(createElement(ClientForm, { me: head, client: own, onClose: () => undefined })),
   );
   const send = () =>
     act(

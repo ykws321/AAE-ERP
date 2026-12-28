@@ -104,6 +104,39 @@ def _same_person(text: str, names: dict[int, str]) -> int | None:
     return same[0] if len(same) == 1 else None
 
 
+def led_by(client: Client, person) -> bool:
+    """Это клиент этого человека: его имя в карточке (T63). Поле пустое — с клиентом работал
+    только он. «Чей последний заказ» мало: менеджер завёл бы черновик и отдал чужого клиента.
+    Клиент сменил менеджера или его ведут на время отпуска — случай спорный, решает РОП."""
+    # Эти модули зовут клиентов: импорт при вызове.
+    from apps.deals import service as deals
+    from apps.demand import service as demand
+    from apps.samples import service as samples
+
+    if client.manager_name:
+        return _same_person(client.manager_name, accounts.person_names()) == person.pk
+    ids = [client.pk]
+    handed = deals.handed_clients(ids).get(client.pk)
+    if handed and handed[0] != person.pk:
+        return False
+    others = (*demand.client_people(ids), *samples.client_people(ids))
+    return card_managers([client])[client.pk] | {who for _, who in others} == {person.pk}
+
+
+def lock_client(client_id: int) -> Client:
+    """Карточка под замком: право на неё проверяют по той же строке, которую меняют."""
+    client = Client.objects.select_for_update().filter(pk=client_id).first()
+    return client or get_client(client_id)  # слитая карточка: свой ответ
+
+
+def set_manager(client: Client, name: str, *, actor) -> dict:
+    """Новый менеджер карточки: клиента передали (T63). Карточка уже под замком, право проверил
+    deals.hand_client. Отметка для журнала: слияние после передачи не от РОП решает РОП (D-204)."""
+    client.manager_name = name
+    client.save(update_fields=["manager_name", "updated_at"])
+    return {} if has_action(actor, "clients.merge") else {REPLACED: True}
+
+
 def managed_ids(owner: int | None) -> list[int]:
     """Клиенты 1 менеджера — так, как менеджер стоит в списке: имя в карточке, а пустое поле —
     по работе в CRM. None — менеджера нет ни там, ни там (T62, круг 77)."""
@@ -140,13 +173,17 @@ def card_managers(rows) -> dict[int, set]:
             found[client.pk].add(people[client.manager_name] or text)
     for pk in replaced_managers(ids):
         found[pk].add(f"прежний менеджер карточки {pk}")
+    # Свой менеджер в отпуске: замещающий не сливает его клиента и не отдаёт (T63). Имён 2: запрет
+    # действует, даже если другой работы у обеих карточек нет.
+    for pk in deals.lent_clients(ids):
+        found[pk] |= {f"менеджер карточки {pk} в отпуске", f"замещающий карточки {pk}"}
     return found
 
 
 def replaced_managers(ids) -> set[int]:
     """Карточки, где менеджера заменил или убрал не руководитель. Отметка переходит в карточку,
     которая осталась после слияния: иначе слияние с пустой карточкой стирало бы след."""
-    return marked(("clients.updated", "clients.merged"), Client, ids, REPLACED)
+    return marked(("clients.updated", "clients.merged", "clients.handed"), Client, ids, REPLACED)
 
 
 def named(text: str, path: str = "") -> Q:
@@ -272,6 +309,13 @@ def joined_to(client_id: int) -> int:
         return client_id
     entry = MergeRecord.objects.filter(absorbed_id=client_id, undone_at=None).first()
     return entry.kept_id if entry else client_id
+
+
+def current_ids(client_ids) -> set[int]:
+    """Номера карточек сейчас: слитую заменяет та, что осталась. Отмена слияния вернёт прежнюю."""
+    rows = MergeRecord.objects.filter(absorbed_id__in=list(client_ids), undone_at=None)
+    joined = dict(rows.values_list("absorbed_id", "kept_id"))
+    return {joined.get(pk, pk) for pk in client_ids}
 
 
 def mobile_contact(client_id: int, contact_id: int | None = None) -> tuple[Client, Contact]:
@@ -518,6 +562,8 @@ def update_client(client_id: int, data: dict, *, actor, request=None) -> Client:
                                   None if was is None else _clean_phones(was, city))  # fmt: skip
         _check_free(clean, phones, client.pk)
         changed = [name for name, value in clean.items() if getattr(client, name) != value]
+        if "manager_name" in changed and actor and not has_action(actor, "clients.manager"):
+            raise ApiProblem(403, "manager_locked")
         replaced = "manager_name" in changed and bool(client.manager_name)
         for name in changed:
             setattr(client, name, clean[name])

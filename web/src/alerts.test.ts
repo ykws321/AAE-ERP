@@ -309,7 +309,7 @@ test("профиль: блок видит тот, кто работает в «�
   const quiet = () => undefined;
   const open = async (more: object) => {
     const me = person(more) as unknown as Me;
-    const props = { me, onClose: quiet, onEmail: quiet, onMe: quiet };
+    const props = { me, onClose: quiet, onEmail: quiet, onMe: quiet, onGuide: quiet };
     await show(createElement(Profile, { ...props, key: JSON.stringify(more) }));
     return text().includes(a.states.off);
   };

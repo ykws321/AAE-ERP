@@ -22,6 +22,8 @@ export type Client = {
   site: string;
   note: string;
   manager_name: string;
+  // Клиент этого сотрудника: он может передать его другому (T63). В списке поля нет.
+  mine?: boolean;
   // Менеджер последнего заказа или сделки, когда поле карточки пустое.
   owner_name: string;
   last_contact_on: string | null;

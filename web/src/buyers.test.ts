@@ -76,7 +76,8 @@ afterEach(() => {
 
 async function open(onClose: (changed: boolean) => void = () => undefined) {
   const { default: Buyers } = await import("./sections/Buyers");
-  act(() => root.render(createElement(Buyers, { onClose })));
+  const me = { actions: ["clients.manager"] } as unknown as Me;
+  act(() => root.render(createElement(Buyers, { me, onClose })));
   await wait(20);
 }
 

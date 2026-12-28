@@ -41,7 +41,9 @@ const show = (more: Partial<Me>) =>
       ...{ menu: [], actions: [], second_factor: false, second_factor_required: false, ...more },
     } as unknown as Me;
     const quiet = () => undefined;
-    root.render(createElement(Profile, { me, onClose: quiet, onEmail: quiet, onMe: quiet }));
+    root.render(
+      createElement(Profile, { me, onClose: quiet, onEmail: quiet, onMe: quiet, onGuide: quiet }),
+    );
   });
 const who = () => document.querySelector(".who-card")!;
 
