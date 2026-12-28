@@ -1788,11 +1788,11 @@ def handed_clients(client_ids) -> dict[int, tuple[int, datetime]]:
     return {client: (owner, at) for client, owner, at in rows}
 
 
-def is_lent(client_id: int) -> bool:
-    """Клиента ведут на время отпуска: он вернётся к своему менеджеру (D-302)."""
-    return Handover.objects.filter(
-        away=True, returned_at=None, items__clients__contains=[client_id]
-    ).exists()
+def lent_clients(client_ids) -> set[int]:
+    """Клиенты, которых ведут на время отпуска: они вернутся к своему менеджеру (D-302)."""
+    rows = Handover.objects.filter(away=True, returned_at=None).values_list("items", flat=True)
+    lent = {pk for items in rows for pk in items.get("clients", [])}
+    return lent & set(client_ids)
 
 
 def _bought(row: Rhythm, deal: Deal, *, quiet: bool) -> bool:

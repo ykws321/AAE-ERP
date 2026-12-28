@@ -219,7 +219,11 @@ def test_a_substitute_does_not_give_away_the_clients_of_a_person_on_leave(client
     assert row.owner == people["timur"]
     do_login(client, people["timur"].email)
     assert hand(client, cafe, people["asem"]).json() == {"error": "not_your_client"}
+    # И слить его со своим клиентом Тимур не может: карточка с его именем сняла бы запрет.
+    own = Client.objects.create(name="Кафе 2", manager_name="Timur")
+    assert dedup.needs_head(ClientPair(low=cafe, high=own)) is True
     Handover.objects.update(returned_at=timezone.now())
+    assert dedup.needs_head(ClientPair(low=cafe, high=own)) is False
     assert client.get(f"{URL}/{cafe.pk}").json()["mine"] is True
 
 

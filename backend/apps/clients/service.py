@@ -117,7 +117,7 @@ def led_by(client: Client, person) -> bool:
         return _same_person(client.manager_name, accounts.person_names()) == person.pk
     ids = [client.pk]
     handed = deals.handed_clients(ids).get(client.pk)
-    if (handed and handed[0] != person.pk) or deals.is_lent(client.pk):
+    if handed and handed[0] != person.pk:
         return False
     others = (*demand.client_people(ids), *samples.client_people(ids))
     return card_managers([client])[client.pk] | {who for _, who in others} == {person.pk}
@@ -173,6 +173,9 @@ def card_managers(rows) -> dict[int, set]:
             found[client.pk].add(people[client.manager_name] or text)
     for pk in replaced_managers(ids):
         found[pk].add(f"прежний менеджер карточки {pk}")
+    # Свой менеджер в отпуске: замещающий не сливает его клиента со своим и не отдаёт (T63).
+    for pk in deals.lent_clients(ids):
+        found[pk].add(f"менеджер карточки {pk} в отпуске")
     return found
 
 
