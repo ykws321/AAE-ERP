@@ -201,11 +201,26 @@ def test_the_work_handed_by_the_head_takes_the_client_with_it(client, people):
     assert post_json(client, work, {"to_id": people["timur"].pk}).status_code == 200
     do_login(client, people["dana"].email)
     assert hand(client, cafe, people["asem"]).json() == {"error": "not_your_client"}
+    # Прежние заказы вела Дана: спорный случай, и Тимур его сам не отдаёт.
     do_login(client, people["timur"].email)
+    assert hand(client, cafe, people["asem"]).json() == {"error": "not_your_client"}
+
+
+@pytest.mark.django_db
+def test_a_substitute_does_not_give_away_the_clients_of_a_person_on_leave(client, people):
+    """Дана в отпуске, её сделка у Тимура. Клиент вернётся к ней: отдать его насовсем нельзя."""
+    cafe = Client.objects.create(name="Кафе")
+    row = deal(cafe, people["dana"])
+    do_login(client, people["head"].email)
+    work = f"/api/v1/deals/work/{people['dana'].pk}/transfer"
+    body = {"to_id": people["timur"].pk, "on_leave": True}
+    assert post_json(client, work, body).status_code == 200
+    row.refresh_from_db()
+    assert row.owner == people["timur"]
+    do_login(client, people["timur"].email)
+    assert hand(client, cafe, people["asem"]).json() == {"error": "not_your_client"}
+    Handover.objects.update(returned_at=timezone.now())
     assert client.get(f"{URL}/{cafe.pk}").json()["mine"] is True
-    # После передачи новый заказ завела Асем: чей клиент теперь, решает РОП.
-    Order.objects.create(client=cafe, owner=people["asem"], stage_at=timezone.now())
-    assert client.get(f"{URL}/{cafe.pk}").json()["mine"] is False
 
 
 @pytest.mark.django_db

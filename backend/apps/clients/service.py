@@ -106,7 +106,8 @@ def _same_person(text: str, names: dict[int, str]) -> int | None:
 
 def led_by(client: Client, person) -> bool:
     """Это клиент этого человека: его имя в карточке (T63). Поле пустое — с клиентом работал
-    только он. «Чей последний заказ» мало: менеджер завёл бы черновик и отдал чужого клиента."""
+    только он. «Чей последний заказ» мало: менеджер завёл бы черновик и отдал чужого клиента.
+    Клиент сменил менеджера или его ведут на время отпуска — случай спорный, решает РОП."""
     # Эти модули зовут клиентов: импорт при вызове.
     from apps.deals import service as deals
     from apps.demand import service as demand
@@ -115,12 +116,9 @@ def led_by(client: Client, person) -> bool:
     if client.manager_name:
         return _same_person(client.manager_name, accounts.person_names()) == person.pk
     ids = [client.pk]
-    if crm_managers([client]).get(client.pk) != person.pk:
-        return False
-    # РОП передал работу («Передать работу»): клиент у нового, хотя прошлые заказы вёл прежний.
     handed = deals.handed_clients(ids).get(client.pk)
-    if handed:
-        return handed[0] == person.pk
+    if (handed and handed[0] != person.pk) or deals.is_lent(client.pk):
+        return False
     others = (*demand.client_people(ids), *samples.client_people(ids))
     return card_managers([client])[client.pk] | {who for _, who in others} == {person.pk}
 
