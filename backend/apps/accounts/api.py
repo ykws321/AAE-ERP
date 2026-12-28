@@ -131,8 +131,8 @@ def change_email(request, body: EmailIn):
 
 class GuideIn(Schema):
     chapter: str = Field(max_length=32)
-    # «done», «skipped» или имя шага: латиница, цифры, точка и подчёркивание.
-    state: str = Field(max_length=40, pattern=r"^[a-z0-9_.]+$")
+    # «done», «skipped», «again» или имя шага: слово с буквы. «__proto__» ломал экран «Доступов».
+    state: str = Field(max_length=40, pattern=r"^[a-z][a-z0-9_]*$")
 
 
 @account.post("/guide")

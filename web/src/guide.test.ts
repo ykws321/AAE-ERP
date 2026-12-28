@@ -10,6 +10,7 @@ import {
   CHAPTERS,
   ended,
   findTarget,
+  guideState,
   guideSteps,
   minutes,
   startAt,
@@ -114,6 +115,15 @@ describe("шаги обучения", () => {
       false,
     ]);
     expect([minutes(2), minutes(21)]).toEqual([1, 4]);
+    const { states, going, none } = t.guide;
+    expect(["done", "skipped", "orders", "", "constructor", "__proto__"].map(guideState)).toEqual([
+      states.done,
+      states.skipped,
+      going,
+      none,
+      going,
+      going,
+    ]);
   });
 });
 

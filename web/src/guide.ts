@@ -3,6 +3,7 @@
 import { createContext, useContext, useEffect } from "react";
 import type { Me } from "./api";
 import { findable } from "./find";
+import { t } from "./strings";
 
 // Те же главы пускает сервер (accounts.service.GUIDE_CHAPTERS). start — знакомство при первом
 // входе, остальные идут 1 раз, когда человек впервые открыл такое окно.
@@ -119,6 +120,15 @@ export function guideSteps(
 // Обучение кончилось: человек прошёл его или отказался.
 export const ended = (state: string | undefined): boolean =>
   state === "done" || state === "skipped";
+
+// Прошёл ли человек обучение: слова для «Доступов». Состояние пишет вкладка сотрудника, поэтому
+// чужое слово («constructor») не ищем среди свойств объекта: оно роняло раздел у директора.
+export const guideState = (state: string): string =>
+  Object.hasOwn(t.guide.states, state)
+    ? t.guide.states[state]
+    : state
+      ? t.guide.going
+      : t.guide.none;
 
 // С какого шага идти: с того, на котором человек встал. Шаг ушёл вместе с правом — с начала.
 export function startAt(steps: GuideStep[], state: string | undefined): number {

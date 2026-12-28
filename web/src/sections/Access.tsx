@@ -27,6 +27,7 @@ import type { Fault, Note } from "../ui";
 import { Sessions } from "./Sessions";
 import { TransferWindow } from "./TransferWindow";
 import { ViewStart } from "./Views";
+import { guideState } from "../guide";
 
 type Person = {
   id: number;
@@ -41,10 +42,6 @@ type Person = {
   guide?: string;
 };
 type People = { total: number; roles: string[]; me: number; items: Person[] };
-
-// Прошёл ли человек обучение: видно тому, кто открывал ему доступ.
-const guideState = (state: string) =>
-  t.guide.states[state] ?? (state ? t.guide.going : t.guide.none);
 
 function RoleSelect(props: {
   value: string;

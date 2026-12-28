@@ -56,7 +56,14 @@ def test_skipping_it_also_silences_the_hints_of_windows(manager_client, manager)
 
 @pytest.mark.django_db
 @pytest.mark.parametrize(
-    "chapter, state", [("money", "done"), ("start", ""), ("start", "<b>"), ("start", "x" * 41)]
+    "chapter, state",
+    [
+        ("money", "done"),
+        ("start", ""),
+        ("start", "<b>"),
+        ("start", "x" * 41),
+        ("start", "__proto__"),
+    ],
 )
 def test_unknown_words_are_refused(manager_client, manager, chapter, state):
     assert mark(manager_client, chapter, state).status_code in (400, 422)
