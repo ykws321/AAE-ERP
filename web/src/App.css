@@ -1414,3 +1414,88 @@
     height: 20px;
   }
 }
+/* Обучение на экране (T103): затемнение с окном над живым местом и карточка шага. Окно тени больше
+   экрана: место под ним остаётся в своих цветах. */
+.guide {
+  position: fixed;
+  inset: 0;
+  width: 100vw;
+  max-width: none;
+  height: 100dvh;
+  max-height: none;
+  padding: 0;
+  overflow: hidden;
+  color: var(--ink);
+  background: none;
+  border: 0;
+}
+.guide::backdrop {
+  background: none;
+}
+.guide-spot {
+  position: fixed;
+  pointer-events: none;
+  border-radius: var(--r-l);
+  outline: 2px solid var(--accent-ink);
+  box-shadow: 0 0 0 200vmax var(--veil);
+}
+/* Шагу не на что показать: темнеет весь экран, карточка стоит посередине. */
+.guide-spot.none {
+  top: 50%;
+  left: 50%;
+  width: 0;
+  height: 0;
+  outline: 0;
+}
+.guide-card {
+  position: fixed;
+  display: grid;
+  grid-auto-rows: max-content;
+  gap: 12px;
+  width: min(380px, calc(100vw - 24px));
+  max-height: calc(100dvh - 24px);
+  padding: 16px 20px 20px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  background: var(--surface);
+  border-radius: var(--r-xl);
+  box-shadow: var(--raise-shadow);
+}
+/* Новый шаг: слова появляются мягко, место подсветки меняется сразу. */
+.guide-words {
+  animation: settle var(--slow) var(--ease) backwards;
+}
+.guide-card h2 {
+  margin: 0 0 6px;
+  font-size: var(--t-l);
+}
+.guide-card p {
+  margin: 0;
+  text-wrap: pretty;
+}
+.guide-card progress {
+  width: 100%;
+  height: 6px;
+  accent-color: var(--accent);
+}
+.guide-head,
+.guide-actions,
+.guide-go {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+.guide-head,
+.guide-actions {
+  justify-content: space-between;
+}
+.guide-head small {
+  color: var(--ink-2);
+}
+.guide-actions {
+  flex-wrap: wrap;
+  margin-top: 4px;
+}
+.guide-go {
+  margin-left: auto;
+}

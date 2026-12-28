@@ -11,6 +11,7 @@ import { canWrite } from "../rights";
 import { t } from "../strings";
 import type { Client, Deal, Merge } from "../types";
 import { afterMove, problemText, useAgain } from "../hooks";
+import { useGuide } from "../guide";
 import { cardName, freshFacts, nameText } from "../dialogName";
 import { ErrorLine, Modal, NoteLine, Reading } from "../ui";
 import type { Note } from "../ui";
@@ -56,6 +57,7 @@ export default function ClientCard(props: {
   onClose: () => void;
 }) {
   const { client: given, onClose } = props;
+  useGuide("client", given !== null && props.frame !== "panel");
   // Написать клиенту может тот, кто ведёт диалоги.
   const writes = canWrite(props.me);
   const [editing, setEditing] = useState(false);

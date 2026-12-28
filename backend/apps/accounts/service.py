@@ -125,6 +125,44 @@ def change_own_email(user: User, *, email: str, password: str, request=None) -> 
     record("account.email_changed", actor=user, request=request, data={"old": old, "new": email})
 
 
+# --- Обучение на экране (T103, D-381) -------------------------------------------------
+
+# Главы обучения. start — знакомство при первом входе, остальные идут при первом открытии окна.
+GUIDE_CHAPTERS = ("start", "dialog", "client", "deal", "order")
+GUIDE_ENDS = ("done", "skipped")
+
+
+def mark_guide(user: User, *, chapter: str, state: str, request=None) -> dict:
+    """Где человек в обучении. state — «done», «skipped», «again» или шаг, на котором он встал.
+    Вторая вкладка и второе устройство не стирают чужую главу: пишем по свежей строке."""
+    if chapter not in GUIDE_CHAPTERS:
+        raise ApiProblem(400, "bad_request")
+    with transaction.atomic():
+        fresh = User.objects.select_for_update().get(pk=user.pk)
+        if state == "again":  # «Пройти обучение» в профиле: всё с начала, вместе с подсказками окон
+            fresh.guide = {}
+            fresh.save(update_fields=["guide"])
+            return {}
+        was = fresh.guide.get(chapter)
+        # Пройденное не становится начатым: старая вкладка дослала свой шаг.
+        if was in GUIDE_ENDS and state not in GUIDE_ENDS:
+            return fresh.guide
+        fresh.guide = {**fresh.guide, chapter: state}
+        if state == "skipped" and chapter == "start":
+            # Человек отказался от обучения: подсказки окон его тоже не останавливают.
+            fresh.guide = {name: "skipped" for name in GUIDE_CHAPTERS} | {
+                name: end for name, end in fresh.guide.items() if end == "done"
+            }
+        fresh.save(update_fields=["guide"])
+        if chapter == "start" and was != state:
+            if state == "done":
+                record("account.guide_done", actor=user, request=request)
+            elif state == "skipped":
+                record("account.guide_skipped", actor=user, request=request)
+    user.guide = fresh.guide
+    return fresh.guide
+
+
 # --- Раздел «Доступы» ----------------------------------------------------------------
 
 

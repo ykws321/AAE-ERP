@@ -38,6 +38,7 @@ import {
   useSearch,
   PICK,
 } from "../hooks";
+import { useGuide } from "../guide";
 import { fileLook, opensInTab } from "../links";
 import {
   isNoLink,
@@ -1268,6 +1269,7 @@ export default function OrderWindow(props: {
   onOpen?: (orderId: number) => void;
 }) {
   const [order, setOrder] = useState<Order | null>(null);
+  useGuide("order", order !== null);
   const [setup, setSetup] = useState<OrdersSetup | null>(null);
   // Ошибка помнит место своей кнопки: внизу окна полоса с ошибкой росла и закрывала кнопку, которую
   // надо нажать ещё раз (T62, круг 110). Без места ошибка стоит в полосе действий.

@@ -35,6 +35,12 @@ class UserOut(Schema):
     is_active: bool
     last_login: datetime | None
     totp_on: datetime | None
+    # Обучение при первом входе: «done», «skipped», шаг или пусто (T103).
+    guide: str
+
+    @staticmethod
+    def resolve_guide(user) -> str:
+        return user.guide.get("start", "")
 
 
 class UsersOut(Schema):
@@ -121,6 +127,18 @@ def change_email(request, body: EmailIn):
         request.user, email=body.email, password=body.password, request=request
     )
     return {"email": request.user.email}
+
+
+class GuideIn(Schema):
+    chapter: str = Field(max_length=32)
+    # «done», «skipped» или имя шага: латиница, цифры, точка и подчёркивание.
+    state: str = Field(max_length=40, pattern=r"^[a-z0-9_.]+$")
+
+
+@account.post("/guide")
+def mark_guide(request, body: GuideIn):
+    """Обучение на экране (T103): человек прошёл главу, пропустил её или встал на шаге."""
+    return service.mark_guide(request.user, chapter=body.chapter, state=body.state, request=request)
 
 
 class TotpStartOut(Schema):

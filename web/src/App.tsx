@@ -52,6 +52,7 @@ import {
   login,
   loginCode,
   logout,
+  postJson,
   reopen,
   SESSION_END,
   unlock,
@@ -108,6 +109,9 @@ import {
 import type { Card, Place } from "./place";
 import { findable } from "./find";
 import { Guard } from "./Guard";
+import Tour from "./Tour";
+import { ended, guideSteps, OfferGuide, startAt } from "./guide";
+import type { Chapter, GuideStep } from "./guide";
 import { canWrite, rightsNews } from "./rights";
 import type { RightsNews } from "./rights";
 import type { Go } from "./find";
@@ -1191,6 +1195,57 @@ function Shell(props: { me: Me; newer: string; onRenew: () => void; onLogout: ()
     }
   }
 
+  // Обучение на экране (T103, D-381). Знакомство идёт само, пока человек его не прошёл и не
+  // пропустил. В чужом экране и под записью, которую назвал адрес, его нет.
+  const [guide, setGuide] = useState<Chapter | null>(() =>
+    me.guide && !me.viewed && !ended(me.guide.start) && !readPlace(window.location.hash)?.card
+      ? "start"
+      : null,
+  );
+  // Место в обучении помнит сервер. Связи нет — человек увидит шаг ещё раз, работе это не мешает.
+  const saveGuide = useCallback((chapter: Chapter, state: string) => {
+    postJson<Record<string, string>>("/api/v1/account/guide", { chapter, state })
+      .then((next) => setMe((now) => ({ ...now, guide: next })))
+      .catch(() => undefined);
+  }, []);
+  const { menu, actions, role: post } = me;
+  const lessons = useMemo(
+    () => (guide ? guideSteps(guide, { menu, actions, role: post }) : []),
+    [guide, menu, actions, post],
+  );
+  const guideStep = (step: GuideStep) => {
+    if (!guide) return;
+    if (guide === "start" && !ended(me.guide?.start)) saveGuide(guide, step.key);
+    if (!step.section) return;
+    if (step.section !== section || step.view) {
+      // Раздел открыло обучение, а не человек: «Назад» по его шагам не ходит.
+      written.current = step.section;
+      show(step.section, step.view);
+    }
+  };
+  const endGuide = (state: "done" | "skipped") => {
+    if (guide) saveGuide(guide, state);
+    setGuide(null);
+  };
+  const seenGuide = useRef(new Set<Chapter>());
+  const offerGuide = useCallback(
+    (chapter: Chapter) => {
+      if (me.viewed || me.guide?.start !== "done" || me.guide[chapter]) return;
+      // Ответ сервера ещё едет, а человек открыл второе такое же окно.
+      if (seenGuide.current.has(chapter)) return;
+      seenGuide.current.add(chapter);
+      setGuide((now) => now ?? chapter);
+    },
+    [me.viewed, me.guide],
+  );
+  const repeatGuide = () => {
+    setProfile(false);
+    seenGuide.current.clear();
+    saveGuide("start", "again");
+    setMe((now) => ({ ...now, guide: {} }));
+    setGuide("start");
+  };
+
   const tabs = me.menu.length <= PHONE_TABS + 1 ? me.menu : me.menu.slice(0, PHONE_TABS);
   const rest = me.menu.slice(tabs.length);
   const role = t.roles[me.role] ?? me.role;
@@ -1237,308 +1292,326 @@ function Shell(props: { me: Me; newer: string; onRenew: () => void; onLogout: ()
     .join(" ");
 
   return (
-    <Unread.Provider value={unread}>
-      <Waits.Provider value={waits}>
-        <OnecSince.Provider value={onecSince}>
-          {/* Проверка оплат (T32): напоминание раз в час вне раздела. В чужом экране его нет:
+    <OfferGuide.Provider value={offerGuide}>
+      <Unread.Provider value={unread}>
+        <Waits.Provider value={waits}>
+          <OnecSince.Provider value={onecSince}>
+            {/* Проверка оплат (T32): напоминание раз в час вне раздела. В чужом экране его нет:
           там стоит полоса «Вы смотрите экран …», и отметить оплату всё равно нельзя.
           Полоса 1: новая версия CRM важнее, оплаты напомнят о себе после обновления. */}
-          {!me.viewed && newer && <NewVersion build={newer} />}
-          {!me.viewed && !newer && news && (
-            <RightsBand news={news} role={me.role} onHide={() => setNews(null)} />
-          )}
-          {!me.viewed && !newer && !news && canCheck && (
-            <PayReminder
-              who={me.id}
-              away={section === "payments"}
-              onOpen={() => pick("payments")}
-            />
-          )}
-          <div className={shellClass} ref={shell}>
-            <header className="topbar">
-              <Mark />
-              {/* Где я (T62): имя раздела. Имя компании стоит на входе и в колонке разделов. */}
-              <p className="topbar-title">{sectionName(section, me.role) || t.company}</p>
-              {canFind && (
-                <button
-                  className="topbar-find"
-                  type="button"
-                  aria-label={t.find.title}
-                  onClick={() => setFinding(true)}
-                >
-                  <Search aria-hidden="true" />
-                </button>
-              )}
-              {!me.viewed && (
-                <Account
-                  me={me}
-                  role={role}
-                  className="topbar-actions"
-                  onProfile={() => setProfile(true)}
-                  onLeave={() => void leave()}
-                />
-              )}
-            </header>
-            <aside className="rail">
-              <div className="rail-brand" title={`${t.company} ${t.product}`}>
+            {!me.viewed && newer && <NewVersion build={newer} />}
+            {!me.viewed && !newer && news && (
+              <RightsBand news={news} role={me.role} onHide={() => setNews(null)} />
+            )}
+            {!me.viewed && !newer && !news && canCheck && (
+              <PayReminder
+                who={me.id}
+                away={section === "payments"}
+                onOpen={() => pick("payments")}
+              />
+            )}
+            <div className={shellClass} ref={shell}>
+              <header className="topbar">
                 <Mark />
-                <Brand />
-              </div>
-              {canFind && (
-                <button
-                  className="rail-find"
-                  type="button"
-                  title={t.find.button}
-                  onClick={() => setFinding(true)}
-                >
-                  <Search aria-hidden="true" />
-                  <span>{t.find.title}</span>
-                </button>
-              )}
-              <nav className="nav" aria-label={t.navLabel} ref={rail}>
-                <RailItems
-                  entries={entries}
-                  role={me.role}
-                  section={section}
-                  wide={wide}
-                  onPick={pickMenu}
-                />
-              </nav>
-              <button
-                type="button"
-                className="rail-toggle"
-                aria-expanded={wide}
-                title={wide ? t.shell.railClose : t.shell.railOpen}
-                onClick={toggleWide}
-              >
-                {wide ? (
-                  <PanelLeftClose aria-hidden="true" />
-                ) : (
-                  <PanelLeftOpen aria-hidden="true" />
+                {/* Где я (T62): имя раздела. Имя компании стоит на входе и в колонке разделов. */}
+                <p className="topbar-title">{sectionName(section, me.role) || t.company}</p>
+                {canFind && (
+                  <button
+                    className="topbar-find"
+                    type="button"
+                    aria-label={t.find.title}
+                    onClick={() => setFinding(true)}
+                  >
+                    <Search aria-hidden="true" />
+                  </button>
                 )}
-                <span>{wide ? t.shell.railClose : t.shell.railOpen}</span>
-              </button>
-              {/* Профиль сотрудника — его личное, «Выйти» закрыл бы вход смотрящего (S96). */}
-              {!me.viewed && (
-                <Account
-                  me={me}
-                  role={role}
-                  className="who"
-                  wide={wide}
-                  onProfile={() => setProfile(true)}
-                  onLeave={() => void leave()}
-                />
-              )}
-            </aside>
-            {column && (
-              <aside className="views" aria-label={t.shell.views} ref={viewsColumn}>
-                <p className="views-title">{sectionName(section, me.role)}</p>
-                {views && <ViewList views={{ ...views, pick: pickView }} kind="column" />}
-              </aside>
-            )}
-            {/* 1 представление — выбирать не из чего: ряд капсул не нужен. */}
-            {views && views.items.length > 1 && (
-              <div className="views-bar">
-                <p className="bar-title">{sectionName(section, me.role)}</p>
-                <ViewList views={{ ...views, pick: pickView }} kind="chips" />
-              </div>
-            )}
-            <CardTurn.Provider value={cardTurn}>
-              <MenuCodes.Provider value={me.menu}>
-                <PageHeading.Provider value={title}>
-                  <OpenDialog.Provider value={canChat ? openDialog : null}>
-                    <OpenSection.Provider value={pick}>
-                      <OpenClient.Provider
-                        value={me.menu.includes("clients") ? setClientOpen : null}
-                      >
-                        <OpenOrder.Provider
-                          value={me.menu.includes("orders") ? setOrderOpen : null}
-                        >
-                          <GoView.Provider value={goView}>
-                            <ViewsSlot.Provider value={setViews}>
-                              <StartView.Provider value={startView}>
-                                <main
-                                  className={pageClass(section)}
-                                  key={`${section}|${listTurn}|${rightsTurn}`}
-                                >
-                                  {/* Склад (S64): отметки без связи ждут и уходят на сервер в любом разделе. */}
-                                  {!me.viewed && me.actions.includes("orders.ship") && (
-                                    <StockOutbox who={me.id} />
-                                  )}
-                                  {error && (
-                                    <p className="error" role="alert">
-                                      {error}
-                                    </p>
-                                  )}
-                                  <Guard
-                                    place={() =>
-                                      [section, standing.current?.current].filter(Boolean).join("/")
-                                    }
-                                    fallen={(cause) => (
-                                      <FallenSection
-                                        cause={cause}
-                                        onShow={showStanding}
-                                        again={() => reopenSection(standing.current?.current)}
-                                      />
-                                    )}
-                                  >
-                                    {section === "clients" && <Clients me={me} />}
-                                    {section === "products" && <Products me={me} />}
-                                    {section === "access" && <Access />}
-                                    {section === "catalog_queue" && <CatalogQueue />}
-                                    {section === "my_day" && <MyDay me={me} />}
-                                    {section === "chat" && (
-                                      <TellUnread.Provider value={tellUnread}>
-                                        <Chat
-                                          key={chatTurn}
-                                          me={me}
-                                          start={
-                                            chatStart ?? {
-                                              id: null,
-                                              text: "",
-                                              kind: startView ?? "",
-                                            }
-                                          }
-                                        />
-                                      </TellUnread.Provider>
-                                    )}
-                                    {section === "console" && <Console />}
-                                    {section === "agent" && <Agent />}
-                                    {section === "documents" && <Documents me={me} />}
-                                    {section === "prices" && <Prices me={me} />}
-                                    {section === "orders" && <Orders me={me} />}
-                                    {section === "payments" && <Payments me={me} />}
-                                    {section === "audit" && <Audit me={me} />}
-                                    {section === "stock" && <Stock me={me} />}
-                                    {section === "reports" && <Reports me={me} />}
-                                    {section === "campaigns" && <Campaigns />}
-                                    {section === "site" && <Site />}
-                                    {section === "samples" && <Samples me={me} />}
-                                    {section === "claims" && <Claims me={me} />}
-                                    {section && !BUILT.includes(section) && (
-                                      <>
-                                        <PageTitle />
-                                        <p>{t.sectionInWork}</p>
-                                      </>
-                                    )}
-                                    {!section && <p>{t.noSections}</p>}
-                                  </Guard>
-                                </main>
-                              </StartView.Provider>
-                            </ViewsSlot.Provider>
-                          </GoView.Provider>
-                        </OpenOrder.Provider>
-                        {orderOpen !== null && (
-                          <WindowGuard key={orderOpen} place="order" onClose={closeOrder}>
-                            <OrderWindow
-                              me={me}
-                              orderId={orderOpen}
-                              onOpen={setOrderOpen}
-                              onClose={closeOrder}
-                            />
-                          </WindowGuard>
-                        )}
-                        {linked && (
-                          <WindowGuard
-                            key={`linked-${linked.turn}`}
-                            place={linked.card.kind}
-                            onClose={closeLinked}
-                          >
-                            <LinkedCard
-                              me={me}
-                              card={linked.card}
-                              onOrder={(id) => openLinked({ kind: "order", id })}
-                              onClose={closeLinked}
-                            />
-                          </WindowGuard>
-                        )}
-                        {clientOpen !== null && (
-                          <WindowGuard
-                            key={`client-${clientOpen}`}
-                            place="client"
-                            onClose={closeClient}
-                          >
-                            <ClientWindow me={me} clientId={clientOpen} onClose={closeClient} />
-                          </WindowGuard>
-                        )}
-                      </OpenClient.Provider>
-                    </OpenSection.Provider>
-                  </OpenDialog.Provider>
-                </PageHeading.Provider>
-              </MenuCodes.Provider>
-            </CardTurn.Provider>
-            <UndoBar place={section} />
-            <nav className="tabbar glass" aria-label={t.navLabel}>
-              {tabs.map((code) => (
-                <SectionButton
-                  key={code}
-                  code={code}
-                  role={me.role}
-                  current={code === section}
-                  onPick={pickMenu}
-                />
-              ))}
-              {rest.length > 0 && (
+                {!me.viewed && (
+                  <Account
+                    me={me}
+                    role={role}
+                    className="topbar-actions"
+                    onProfile={() => setProfile(true)}
+                    onLeave={() => void leave()}
+                  />
+                )}
+              </header>
+              <aside className="rail">
+                <div className="rail-brand" title={`${t.company} ${t.product}`}>
+                  <Mark />
+                  <Brand />
+                </div>
+                {canFind && (
+                  <button
+                    className="rail-find"
+                    type="button"
+                    title={t.find.button}
+                    onClick={() => setFinding(true)}
+                  >
+                    <Search aria-hidden="true" />
+                    <span>{t.find.title}</span>
+                  </button>
+                )}
+                <nav className="nav" aria-label={t.navLabel} ref={rail}>
+                  <RailItems
+                    entries={entries}
+                    role={me.role}
+                    section={section}
+                    wide={wide}
+                    onPick={pickMenu}
+                  />
+                </nav>
                 <button
                   type="button"
-                  aria-current={rest.includes(section) ? "page" : undefined}
-                  aria-haspopup="dialog"
-                  onClick={() => setMore(true)}
+                  className="rail-toggle"
+                  aria-expanded={wide}
+                  title={wide ? t.shell.railClose : t.shell.railOpen}
+                  onClick={toggleWide}
                 >
-                  <Ellipsis aria-hidden="true" />
-                  <span>{t.shell.more}</span>
-                  <NavCount codes={rest} />
+                  {wide ? (
+                    <PanelLeftClose aria-hidden="true" />
+                  ) : (
+                    <PanelLeftOpen aria-hidden="true" />
+                  )}
+                  <span>{wide ? t.shell.railClose : t.shell.railOpen}</span>
                 </button>
+                {/* Профиль сотрудника — его личное, «Выйти» закрыл бы вход смотрящего (S96). */}
+                {!me.viewed && (
+                  <Account
+                    me={me}
+                    role={role}
+                    className="who"
+                    wide={wide}
+                    onProfile={() => setProfile(true)}
+                    onLeave={() => void leave()}
+                  />
+                )}
+              </aside>
+              {column && (
+                <aside className="views" aria-label={t.shell.views} ref={viewsColumn}>
+                  <p className="views-title">{sectionName(section, me.role)}</p>
+                  {views && <ViewList views={{ ...views, pick: pickView }} kind="column" />}
+                </aside>
               )}
-            </nav>
-            {finding && (
-              <WindowGuard place="find" onClose={() => setFinding(false)}>
-                <FindWindow
-                  menu={me.menu}
-                  icons={ICONS}
-                  start={word}
-                  sums={["orders.work", "orders.all"].some((code) => me.actions.includes(code))}
-                  onGo={goFound}
-                  onClose={() => setFinding(false)}
-                />
-              </WindowGuard>
+              {/* 1 представление — выбирать не из чего: ряд капсул не нужен. */}
+              {views && views.items.length > 1 && (
+                <div className="views-bar">
+                  <p className="bar-title">{sectionName(section, me.role)}</p>
+                  <ViewList views={{ ...views, pick: pickView }} kind="chips" />
+                </div>
+              )}
+              <CardTurn.Provider value={cardTurn}>
+                <MenuCodes.Provider value={me.menu}>
+                  <PageHeading.Provider value={title}>
+                    <OpenDialog.Provider value={canChat ? openDialog : null}>
+                      <OpenSection.Provider value={pick}>
+                        <OpenClient.Provider
+                          value={me.menu.includes("clients") ? setClientOpen : null}
+                        >
+                          <OpenOrder.Provider
+                            value={me.menu.includes("orders") ? setOrderOpen : null}
+                          >
+                            <GoView.Provider value={goView}>
+                              <ViewsSlot.Provider value={setViews}>
+                                <StartView.Provider value={startView}>
+                                  <main
+                                    className={pageClass(section)}
+                                    key={`${section}|${listTurn}|${rightsTurn}`}
+                                  >
+                                    {/* Склад (S64): отметки без связи ждут и уходят на сервер в любом разделе. */}
+                                    {!me.viewed && me.actions.includes("orders.ship") && (
+                                      <StockOutbox who={me.id} />
+                                    )}
+                                    {error && (
+                                      <p className="error" role="alert">
+                                        {error}
+                                      </p>
+                                    )}
+                                    <Guard
+                                      place={() =>
+                                        [section, standing.current?.current]
+                                          .filter(Boolean)
+                                          .join("/")
+                                      }
+                                      fallen={(cause) => (
+                                        <FallenSection
+                                          cause={cause}
+                                          onShow={showStanding}
+                                          again={() => reopenSection(standing.current?.current)}
+                                        />
+                                      )}
+                                    >
+                                      {section === "clients" && <Clients me={me} />}
+                                      {section === "products" && <Products me={me} />}
+                                      {section === "access" && <Access />}
+                                      {section === "catalog_queue" && <CatalogQueue />}
+                                      {section === "my_day" && <MyDay me={me} />}
+                                      {section === "chat" && (
+                                        <TellUnread.Provider value={tellUnread}>
+                                          <Chat
+                                            key={chatTurn}
+                                            me={me}
+                                            start={
+                                              chatStart ?? {
+                                                id: null,
+                                                text: "",
+                                                kind: startView ?? "",
+                                              }
+                                            }
+                                          />
+                                        </TellUnread.Provider>
+                                      )}
+                                      {section === "console" && <Console />}
+                                      {section === "agent" && <Agent />}
+                                      {section === "documents" && <Documents me={me} />}
+                                      {section === "prices" && <Prices me={me} />}
+                                      {section === "orders" && <Orders me={me} />}
+                                      {section === "payments" && <Payments me={me} />}
+                                      {section === "audit" && <Audit me={me} />}
+                                      {section === "stock" && <Stock me={me} />}
+                                      {section === "reports" && <Reports me={me} />}
+                                      {section === "campaigns" && <Campaigns />}
+                                      {section === "site" && <Site />}
+                                      {section === "samples" && <Samples me={me} />}
+                                      {section === "claims" && <Claims me={me} />}
+                                      {section && !BUILT.includes(section) && (
+                                        <>
+                                          <PageTitle />
+                                          <p>{t.sectionInWork}</p>
+                                        </>
+                                      )}
+                                      {!section && <p>{t.noSections}</p>}
+                                    </Guard>
+                                  </main>
+                                </StartView.Provider>
+                              </ViewsSlot.Provider>
+                            </GoView.Provider>
+                          </OpenOrder.Provider>
+                          {orderOpen !== null && (
+                            <WindowGuard key={orderOpen} place="order" onClose={closeOrder}>
+                              <OrderWindow
+                                me={me}
+                                orderId={orderOpen}
+                                onOpen={setOrderOpen}
+                                onClose={closeOrder}
+                              />
+                            </WindowGuard>
+                          )}
+                          {linked && (
+                            <WindowGuard
+                              key={`linked-${linked.turn}`}
+                              place={linked.card.kind}
+                              onClose={closeLinked}
+                            >
+                              <LinkedCard
+                                me={me}
+                                card={linked.card}
+                                onOrder={(id) => openLinked({ kind: "order", id })}
+                                onClose={closeLinked}
+                              />
+                            </WindowGuard>
+                          )}
+                          {clientOpen !== null && (
+                            <WindowGuard
+                              key={`client-${clientOpen}`}
+                              place="client"
+                              onClose={closeClient}
+                            >
+                              <ClientWindow me={me} clientId={clientOpen} onClose={closeClient} />
+                            </WindowGuard>
+                          )}
+                        </OpenClient.Provider>
+                      </OpenSection.Provider>
+                    </OpenDialog.Provider>
+                  </PageHeading.Provider>
+                </MenuCodes.Provider>
+              </CardTurn.Provider>
+              <UndoBar place={section} />
+              <nav className="tabbar glass" aria-label={t.navLabel}>
+                {tabs.map((code) => (
+                  <SectionButton
+                    key={code}
+                    code={code}
+                    role={me.role}
+                    current={code === section}
+                    onPick={pickMenu}
+                  />
+                ))}
+                {rest.length > 0 && (
+                  <button
+                    type="button"
+                    aria-current={rest.includes(section) ? "page" : undefined}
+                    aria-haspopup="dialog"
+                    onClick={() => setMore(true)}
+                  >
+                    <Ellipsis aria-hidden="true" />
+                    <span>{t.shell.more}</span>
+                    <NavCount codes={rest} />
+                  </button>
+                )}
+              </nav>
+              {finding && (
+                <WindowGuard place="find" onClose={() => setFinding(false)}>
+                  <FindWindow
+                    menu={me.menu}
+                    icons={ICONS}
+                    start={word}
+                    sums={["orders.work", "orders.all"].some((code) => me.actions.includes(code))}
+                    onGo={goFound}
+                    onClose={() => setFinding(false)}
+                  />
+                </WindowGuard>
+              )}
+              {more && (
+                <Modal title={t.shell.moreTitle} onClose={() => setMore(false)}>
+                  <nav className="more-groups" aria-label={t.navLabel}>
+                    {moreGroups(rest).map((group) => (
+                      <section key={group.key || "rest"}>
+                        {group.key && <h3>{t.shell.groups[group.key] ?? group.key}</h3>}
+                        <div className="more-grid">
+                          {group.codes.map((code) => (
+                            <SectionButton
+                              key={code}
+                              code={code}
+                              role={me.role}
+                              current={code === section}
+                              onPick={pickMenu}
+                            />
+                          ))}
+                        </div>
+                      </section>
+                    ))}
+                  </nav>
+                </Modal>
+              )}
+              {profile && (
+                <WindowGuard place="profile" onClose={() => setProfile(false)}>
+                  <Profile
+                    me={me}
+                    onClose={() => setProfile(false)}
+                    onEmail={(email) => setMe({ ...me, email })}
+                    onMe={setMe}
+                    onGuide={repeatGuide}
+                  />
+                </WindowGuard>
+              )}
+            </div>
+            {guide && lessons.length > 0 && (
+              <Tour
+                key={guide}
+                chapter={guide}
+                steps={lessons}
+                first={guide === "start" ? startAt(lessons, me.guide?.start) : 0}
+                name={me.first_name}
+                role={me.role}
+                onStep={guideStep}
+                onEnd={endGuide}
+                onPause={() => setGuide(null)}
+              />
             )}
-            {more && (
-              <Modal title={t.shell.moreTitle} onClose={() => setMore(false)}>
-                <nav className="more-groups" aria-label={t.navLabel}>
-                  {moreGroups(rest).map((group) => (
-                    <section key={group.key || "rest"}>
-                      {group.key && <h3>{t.shell.groups[group.key] ?? group.key}</h3>}
-                      <div className="more-grid">
-                        {group.codes.map((code) => (
-                          <SectionButton
-                            key={code}
-                            code={code}
-                            role={me.role}
-                            current={code === section}
-                            onPick={pickMenu}
-                          />
-                        ))}
-                      </div>
-                    </section>
-                  ))}
-                </nav>
-              </Modal>
-            )}
-            {profile && (
-              <WindowGuard place="profile" onClose={() => setProfile(false)}>
-                <Profile
-                  me={me}
-                  onClose={() => setProfile(false)}
-                  onEmail={(email) => setMe({ ...me, email })}
-                  onMe={setMe}
-                />
-              </WindowGuard>
-            )}
-          </div>
-        </OnecSince.Provider>
-      </Waits.Provider>
-    </Unread.Provider>
+          </OnecSince.Provider>
+        </Waits.Provider>
+      </Unread.Provider>
+    </OfferGuide.Provider>
   );
 }
 

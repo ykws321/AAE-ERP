@@ -69,6 +69,8 @@ class User(AbstractUser):
     totp_pending = models.TextField(blank=True)  # ключ настройки до первого верного кода
     totp_on = models.DateTimeField(null=True, blank=True)
     totp_step = models.BigIntegerField(default=0)  # шаг последнего кода: код не идёт 2 раза
+    # Обучение на экране (T103, D-381): глава → «done», «skipped» или шаг, на котором человек встал.
+    guide = models.JSONField(default=dict, blank=True)
 
     USERNAME_FIELD = "email"
     REQUIRED_FIELDS = []

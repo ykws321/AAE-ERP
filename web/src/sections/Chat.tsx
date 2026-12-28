@@ -36,6 +36,7 @@ import {
   useSize,
   useStaysAtEnd,
 } from "../hooks";
+import { useGuide } from "../guide";
 import { useLayer } from "../place";
 import { dialogLabel, labelClass, labelTitle } from "../labels";
 import { fileLook } from "../links";
@@ -514,6 +515,7 @@ function Feed(props: {
 }) {
   const { dialogId, onChange } = props;
   const [feed, setFeed] = useState<ChatFeed | null>(null);
+  useGuide("dialog", feed !== null);
   const [older, setOlder] = useState<ChatMessage[]>([]);
   const [more, setMore] = useState(true);
   const fed = useRef<ChatMessage[]>([]); // прошлая страница ленты

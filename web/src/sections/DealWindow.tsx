@@ -34,6 +34,7 @@ import {
   useCardClosed,
   usePickedInView,
 } from "../hooks";
+import { useGuide } from "../guide";
 import { OpenClient } from "../nav";
 import { canWrite } from "../rights";
 import { t } from "../strings";
@@ -69,6 +70,7 @@ export default function DealWindow(props: {
   const openClient = useContext(OpenClient);
   const meta = useDealsMeta();
   const [deal, setDeal] = useState<DealFull | null>(null);
+  useGuide("deal", deal !== null);
   const [facts, setFacts] = useState<Record<string, string>>({});
   const [changed, setChanged] = useState(false);
   const [busy, setBusy] = useState(false);

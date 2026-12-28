@@ -37,8 +37,14 @@ type Person = {
   is_active: boolean;
   last_login: string | null;
   totp_on: string | null;
+  // Обучение при первом входе (T103): «done», «skipped», шаг или пусто.
+  guide?: string;
 };
 type People = { total: number; roles: string[]; me: number; items: Person[] };
+
+// Прошёл ли человек обучение: видно тому, кто открывал ему доступ.
+const guideState = (state: string) =>
+  t.guide.states[state] ?? (state ? t.guide.going : t.guide.none);
 
 function RoleSelect(props: {
   value: string;
@@ -139,6 +145,9 @@ function Staff() {
               </span>
               <span className="cell-date num">
                 {formatDate(person.last_login) || <i>{t.access.never}</i>}
+                {person.last_login && person.guide !== undefined && (
+                  <small className="muted">{guideState(person.guide)}</small>
+                )}
               </span>
             </button>
           ))}

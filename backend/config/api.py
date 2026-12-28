@@ -69,6 +69,7 @@ class MeOut(Schema):
     second_factor_required: bool
     second_factor_setup: bool
     viewed: bool
+    guide: dict[str, str]
 
 
 @api.get("/health", auth=None, response={200: HealthOut, 503: HealthOut})
@@ -105,6 +106,8 @@ def me_payload(user) -> dict:
         "second_factor_setup": totp_setup_needed(user),
         # Экран смотрит руководитель (S96): только чтение, сверху полоса «Вы смотрите экран …».
         "viewed": getattr(user, "viewed", False),
+        # Обучение на экране (T103): какие главы человек прошёл и где остановился.
+        "guide": user.guide,
     }
 
 

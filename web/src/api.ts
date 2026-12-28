@@ -16,6 +16,8 @@ export type Me = {
   second_factor_setup: boolean;
   // Экран сотрудника смотрит руководитель (S96): только чтение.
   viewed: boolean;
+  // Обучение (T103): глава → «done», «skipped» или шаг. Прежний сервер поля не шлёт.
+  guide?: Record<string, string>;
 };
 
 // Ответ на пароль: вход готов или нужен код приложения.
