@@ -238,3 +238,25 @@ def test_a_colleague_who_promised_the_goods_keeps_the_client(client, people):
     Order.objects.create(client=cafe, owner=people["dana"], stage_at=timezone.now())
     do_login(client, people["dana"].email)
     assert hand(client, cafe, people["timur"]).json() == {"error": "not_your_client"}
+
+
+@pytest.mark.django_db
+def test_a_merge_does_not_take_a_client_from_a_person_on_leave(client, people):
+    """Клиент Даны ждёт товар, сделок нет. Тимур замещает: слить карточку с пустой он не может,
+    а после слияния от РОП клиента всё равно не отдаст (проверка защиты 28.12)."""
+    cafe, blank = (Client.objects.create(name=name) for name in ("Кафе", "Кафе 2"))
+    goods = Product.objects.create(onec_ref="p-1", name="Начинка вишня", unit="кг",
+                                   synced_at=timezone.now())  # fmt: skip
+    Waiting.objects.create(client=cafe, owner=people["dana"], product=goods, quantity=5,
+                           docs="with")  # fmt: skip
+    do_login(client, people["head"].email)
+    work = f"/api/v1/deals/work/{people['dana'].pk}/transfer"
+    body = {"to_id": people["timur"].pk, "on_leave": True}
+    assert post_json(client, work, body).status_code == 200
+    assert dedup.needs_head(ClientPair(low=cafe, high=blank)) is True
+
+    dedup.merge(blank, cafe)
+    kept = Client.objects.get()
+    assert kept.pk == blank.pk
+    do_login(client, people["timur"].email)
+    assert hand(client, kept, people["asem"]).json() == {"error": "not_your_client"}

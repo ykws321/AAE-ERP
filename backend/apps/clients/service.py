@@ -173,9 +173,10 @@ def card_managers(rows) -> dict[int, set]:
             found[client.pk].add(people[client.manager_name] or text)
     for pk in replaced_managers(ids):
         found[pk].add(f"прежний менеджер карточки {pk}")
-    # Свой менеджер в отпуске: замещающий не сливает его клиента со своим и не отдаёт (T63).
+    # Свой менеджер в отпуске: замещающий не сливает его клиента и не отдаёт (T63). Имён 2: запрет
+    # действует, даже если другой работы у обеих карточек нет.
     for pk in deals.lent_clients(ids):
-        found[pk].add(f"менеджер карточки {pk} в отпуске")
+        found[pk] |= {f"менеджер карточки {pk} в отпуске", f"замещающий карточки {pk}"}
     return found
 
 
@@ -308,6 +309,13 @@ def joined_to(client_id: int) -> int:
         return client_id
     entry = MergeRecord.objects.filter(absorbed_id=client_id, undone_at=None).first()
     return entry.kept_id if entry else client_id
+
+
+def current_ids(client_ids) -> set[int]:
+    """Номера карточек сейчас: слитую заменяет та, что осталась. Отмена слияния вернёт прежнюю."""
+    rows = MergeRecord.objects.filter(absorbed_id__in=list(client_ids), undone_at=None)
+    joined = dict(rows.values_list("absorbed_id", "kept_id"))
+    return {joined.get(pk, pk) for pk in client_ids}
 
 
 def mobile_contact(client_id: int, contact_id: int | None = None) -> tuple[Client, Contact]:

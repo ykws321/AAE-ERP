@@ -1789,10 +1789,11 @@ def handed_clients(client_ids) -> dict[int, tuple[int, datetime]]:
 
 
 def lent_clients(client_ids) -> set[int]:
-    """Клиенты, которых ведут на время отпуска: они вернутся к своему менеджеру (D-302)."""
+    """Клиенты, которых ведут на время отпуска: они вернутся к своему менеджеру (D-302). Карточку
+    слили за это время — в отпуске та, что осталась."""
     rows = Handover.objects.filter(away=True, returned_at=None).values_list("items", flat=True)
     lent = {pk for items in rows for pk in items.get("clients", [])}
-    return lent & set(client_ids)
+    return clients.current_ids(lent) & set(client_ids)
 
 
 def _bought(row: Rhythm, deal: Deal, *, quiet: bool) -> bool:
